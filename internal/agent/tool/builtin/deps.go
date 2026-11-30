@@ -67,7 +67,8 @@ type Deps struct {
 	// Plan agent 计划的读写能力（create / get / update / delete_plan；list_plans 未注册，
 	// 当前会话的计划通过 SessionResources 列出）。
 	Plan planService
-	// SessionResources 读取当前会话产出的资源（list_session_resources）。
+	// SessionResources 会话资源关联的读写能力：
+	// 列出（list_session_resources）、添加（add_session_resource）、删除（delete_session_resource）。
 	SessionResources sessionResourceLister
 	// DatasetWriter 向数据集登记文件（add_file_to_dataset）。
 	DatasetWriter runtimecontext.DatasetWriter
@@ -149,6 +150,22 @@ func (d Deps) analysisCreator() runtimecontext.AnalysisCreator {
 func (d Deps) planSessionLinker() planSessionLinker {
 	if linker, ok := d.SessionResources.(planSessionLinker); ok {
 		return linker
+	}
+	return nil
+}
+
+// sessionResourceLinker 返回「记录会话 ↔ 资源关联」能力（add_session_resource）。
+func (d Deps) sessionResourceLinker() sessionResourceLinker {
+	if linker, ok := d.SessionResources.(sessionResourceLinker); ok {
+		return linker
+	}
+	return nil
+}
+
+// sessionResourceUnlinker 返回「查询 / 删除会话资源关联」能力（delete_session_resource）。
+func (d Deps) sessionResourceUnlinker() sessionResourceUnlinker {
+	if unlinker, ok := d.SessionResources.(sessionResourceUnlinker); ok {
+		return unlinker
 	}
 	return nil
 }

@@ -24,7 +24,10 @@ type SessionResourceListOutput struct {
 }
 
 // SessionResourceBrief 是会话资源的一条只读摘要。
+//
+// ID 是关联行主键（agent_session_resources.id），删除该关联时作为 delete_session_resource 的 id 传入。
 type SessionResourceBrief struct {
+	ID           int64  `json:"session_resource_id,string"`
 	ResourceType string `json:"resource_type"`
 	ResourceID   int64  `json:"resource_id,string"`
 }
@@ -37,7 +40,7 @@ type SessionResourceBrief struct {
 func ListSessionResources(svc sessionResourceLister) tool.Tool {
 	return tool.NewFunc(
 		ListSessionResourcesToolName,
-		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report / plan) with their IDs. Use the returned IDs to read each resource with its own tool when you need the actual results. Plans of the current session are listed here too: use the resource_id of resource_type=plan as plan_id for get_plan.",
+		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report / plan) with their IDs. Use the returned IDs to read each resource with its own tool when you need the actual results. Plans of the current session are listed here too: use the resource_id of resource_type=plan as plan_id for get_plan. To remove a resource from this session, pass its session_resource_id (and the session_id) to delete_session_resource.",
 		tool.Schema("列出当前会话资源的入参", map[string]any{}),
 		func(ctx context.Context, _ struct{}) (SessionResourceListOutput, error) {
 			sessionID := tool.SessionIDFrom(ctx)
@@ -54,6 +57,7 @@ func ListSessionResources(svc sessionResourceLister) tool.Tool {
 			out := make([]SessionResourceBrief, 0, len(rows))
 			for _, row := range rows {
 				out = append(out, SessionResourceBrief{
+					ID:           row.ID,
 					ResourceType: string(row.ResourceType),
 					ResourceID:   row.ResourceID,
 				})

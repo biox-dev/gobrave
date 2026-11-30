@@ -83,8 +83,12 @@ func All(d Deps) []tool.Tool {
 		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisBrowser),
 		RunAnalysisWorkflow(d.AnalysisRunner, d.AnalysisBrowser),
 
-		// 计划（plan）：agent 的步骤树（报告只是其中一种消费方式）。
+		// 会话资源关联：列出 / 添加 / 删除（目标会话均取自执行事实，模型不能越权到别的会话）。
 		ListSessionResources(d.SessionResources),
+		AddSessionResource(d.sessionResourceLinker()),
+		DeleteSessionResource(d.sessionResourceUnlinker()),
+
+		// 计划（plan）：agent 的步骤树（报告只是其中一种消费方式）。
 		CreatePlan(d.Plan, d.planSessionLinker()),
 		// list_plans 不注册：当前会话的计划由 list_session_resources（resource_type=plan）列出，
 		// 再用 get_plan 按 resource_id 读取，避免 agent 按项目枚举计划、绕过会话范围。

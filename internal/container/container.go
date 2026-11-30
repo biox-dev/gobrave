@@ -251,7 +251,7 @@ type agentToolDeps struct {
 	Messages agentinterfaces.MessageService
 	// Plan agent 计划读写（create / list / get / update / delete_plan）。
 	Plan agentinterfaces.PlanService
-	// SessionResources 读取当前会话产出的资源（list_session_resources）。
+	// SessionResources 会话资源关联的读写（list / add / delete_session_resource）。
 	SessionResources agentinterfaces.SessionResourceService
 }
 
