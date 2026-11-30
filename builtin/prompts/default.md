@@ -205,6 +205,11 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   执行，但每个节点的状态仍要上报（可合并到一次 `report_plan_progress` 调用）。
 - **进度与结构分开写**：进度只用 `report_plan_progress`；`update_plan` 只用于改计划结构（增删节点 /
   改标题 / 调顺序），不要用 `update_plan` 回写执行状态，也不要在上报进度时重发整棵树。
+- **报告生成类条目直接出报告，不建分析节点**：计划里「整合图组与汇总表」「回写项目报告」「生成报告」这类
+  条目，直接由你读上游节点产物（`get_analysis_node` 的 `output_files` / `output/` 下 TSV 与图路径）汇总后调用
+  `create_report` 写正文，**不要**为它再 `create_analysis_node_agent` 建一个「汇总 / 报告」节点；或已有报告时用
+  `update_report`。该条目完成后用 `report_plan_progress` 置 `completed`，`note` 里写 `report_id` 与关键结论。
+  只有用户明确要求「把报告也做成可复现节点 / 需要留档章节文件」时才建节点。
 
 ## 代码怎么写（create_analysis_node_agent）
 

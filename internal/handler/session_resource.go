@@ -56,12 +56,17 @@ func NewSessionResourceHandler(
 //
 // ID 是 agent_session_resources 关联行的主键（不是资源 ID）：前端「取消关联」时
 // 按它删除关联行，ResourceID 仍然用于打开对应资源。
+//
+// CreatedAt 是「会话 ↔ 资源」关联建立的时间（后端按它升序排序）；
+// UpdatedAt 是资源自身的最后修改时间（资源已删除时回退为关联行的更新时间），
+// 前端据此展示「更新于 x 分钟前」，资源不存在时省略该字段。
 type sessionResourceItem struct {
-	ID           int64     `json:"id,string"`
-	ResourceID   int64     `json:"resource_id,string"`
-	ResourceType string    `json:"resource_type"`
-	Name         string    `json:"name"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           int64      `json:"id,string"`
+	ResourceID   int64      `json:"resource_id,string"`
+	ResourceType string     `json:"resource_type"`
+	Name         string     `json:"name"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
 }
 
 // ListSessionResources godoc
@@ -200,68 +205,85 @@ func (h *SessionResourceHandler) ListAllSessionResources(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": groups})
 }
 
-// buildItems 把关联记录转换成返回项，并按资源主键补全展示名。
+// buildItems 把关联记录转换成返回项，并按资源主键补全展示名与资源更新时间。
 func (h *SessionResourceHandler) buildItems(ctx context.Context, rows []agenttypes.SessionResource) []sessionResourceItem {
 	items := make([]sessionResourceItem, 0, len(rows))
 	for _, row := range rows {
+		name, updatedAt := h.resolveMeta(ctx, row.ResourceType, row.ResourceID)
+		if updatedAt == nil && !row.UpdatedAt.IsZero() {
+			// 资源已被删除（或读取失败）时，退回关联行自己的更新时间，
+			// 至少还能给前端一个可展示的时间。
+			rowUpdated := row.UpdatedAt
+			updatedAt = &rowUpdated
+		}
 		items = append(items, sessionResourceItem{
 			ID:           row.ID,
 			ResourceID:   row.ResourceID,
 			ResourceType: string(row.ResourceType),
-			Name:         h.resolveName(ctx, row.ResourceType, row.ResourceID),
+			Name:         name,
 			CreatedAt:    row.CreatedAt,
+			UpdatedAt:    updatedAt,
 		})
 	}
 	return items
 }
 
-// resolveName 按资源类型补全展示名；资源已删除或读取失败时返回空串。
-func (h *SessionResourceHandler) resolveName(ctx context.Context, resourceType agenttypes.SessionResourceType, resourceID int64) string {
+// resolveMeta 按资源类型补全展示名与资源自身的最后修改时间。
+// 资源已删除或读取失败时返回 "" / nil，由调用方决定回退值。
+func (h *SessionResourceHandler) resolveMeta(ctx context.Context, resourceType agenttypes.SessionResourceType, resourceID int64) (string, *time.Time) {
 	switch resourceType {
 	case agenttypes.SessionResourceTypeScript:
 		if h.workflowSvc == nil {
-			return ""
+			return "", nil
 		}
 		if script, err := h.workflowSvc.GetScriptByID(ctx, resourceID); err == nil && script != nil {
-			return script.Name
+			return script.Name, nonZeroTime(script.UpdatedAt)
 		}
 	case agenttypes.SessionResourceTypeWorkflow:
 		if h.workflowSvc == nil {
-			return ""
+			return "", nil
 		}
 		if workflow, err := h.workflowSvc.GetWorkflowByID(ctx, resourceID); err == nil && workflow != nil {
-			return workflow.Name
+			return workflow.Name, nonZeroTime(workflow.UpdatedAt)
 		}
 	case agenttypes.SessionResourceTypeAnalysisNode:
 		if h.analysisRepo == nil {
-			return ""
+			return "", nil
 		}
 		if node, err := h.analysisRepo.GetAnalysisNodeByID(ctx, resourceID); err == nil && node != nil {
-			return node.Name
+			return node.Name, nonZeroTime(node.UpdatedAt)
 		}
 	case agenttypes.SessionResourceTypeAnalysis:
 		if h.analysisRepo == nil {
-			return ""
+			return "", nil
 		}
 		if analysis, err := h.analysisRepo.GetAnalysisByID(ctx, resourceID); err == nil && analysis != nil {
-			return strings.TrimSpace(analysis.Name)
+			return strings.TrimSpace(analysis.Name), nonZeroTime(analysis.UpdatedAt)
 		}
 	case agenttypes.SessionResourceTypeProjectReport:
 		if h.projects == nil {
-			return ""
+			return "", nil
 		}
 		if report, err := h.projects.GetProjectReportByID(ctx, resourceID); err == nil && report != nil {
-			return strings.TrimSpace(report.Title)
+			return strings.TrimSpace(report.Title), nonZeroTime(report.UpdatedAt)
 		}
 	case agenttypes.SessionResourceTypePlan:
 		if h.plans == nil {
-			return ""
+			return "", nil
 		}
 		if plan, err := h.plans.Get(ctx, resourceID); err == nil && plan != nil {
-			return strings.TrimSpace(plan.Title)
+			return strings.TrimSpace(plan.Title), nonZeroTime(plan.UpdatedAt)
 		}
 	}
-	return ""
+	return "", nil
+}
+
+// nonZeroTime 把零值时间转成 nil，配合 `json:"updated_at,omitempty"` 省略空时间。
+func nonZeroTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 // sessionResourceUnlinkBody 是「取消会话资源关联」的请求体。

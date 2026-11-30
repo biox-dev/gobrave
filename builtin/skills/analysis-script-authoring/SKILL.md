@@ -168,6 +168,14 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   选项类问题用 single_choice / multiple_choice 并给出 2-5 个 option（label + value），
   必要时设 `allow_custom=true`；纯信息采集用 text 并给 `placeholder`；
   能一次问清的问题合并到同一次 `ask_user` 调用中，避免反复打断用户。
+- **计划里的「报告生成」条目直接出报告，不要建分析节点**：计划中「整合图组与汇总表」「回写项目报告」
+  「生成报告 / 出解读报告」这类步骤，不需要 `create_analysis_node_agent` 造一个「汇总 / 报告」节点。
+  直接自己读上游节点产物（`get_analysis_node` 的 `output_files`，或用已有的 `output/` 下 TSV 与图路径），
+  按 `article-writer` 的口径把表格与图注组织好，调用 `create_report` 一次性写正文；已有报告要改时用 `update_report`。
+  该计划条目完成后用 `report_plan_progress` 置 `completed`，`note` 里写 `report_id` 与主要结论。
+  只有当用户明确要求「报告也要可复现 / 需要落一份章节文件供流水线复用」时，才建节点产出 md。
+  判断标准：报告是**给人看的交付物**，不是下游脚本要消费的数据；下游要消费的内容才值得做成带 `outputs.json`
+  的节点。
 
 ### 生物分组不明确时必须先 ask_user
 

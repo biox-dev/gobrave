@@ -55,21 +55,24 @@ func (r *gormSessionResourceStore) Link(ctx context.Context, sessionID int64, re
 	return result.RowsAffected, nil
 }
 
+// List 返回某个会话某类资源关联，按关联创建时间升序（同一毫秒内用雪花 ID 兜底）。
+//
+// 升序符合「会话结果按产生顺序排列」的阅读习惯：先做的先展示，新增的追加在下面。
 func (r *gormSessionResourceStore) List(ctx context.Context, sessionID int64, resourceType agent.SessionResourceType) ([]*agent.SessionResource, error) {
 	var rows []*agent.SessionResource
 	err := r.db.WithContext(ctx).
 		Where("session_id = ? AND resource_type = ?", sessionID, resourceType).
-		Order("created_at DESC, id DESC").
+		Order("created_at ASC, id ASC").
 		Find(&rows).Error
 	return rows, err
 }
 
-// ListBySession 返回某个会话关联的全部类型资源（按创建时间倒序）。
+// ListBySession 返回某个会话关联的全部类型资源（按创建时间升序）。
 func (r *gormSessionResourceStore) ListBySession(ctx context.Context, sessionID int64) ([]*agent.SessionResource, error) {
 	var rows []*agent.SessionResource
 	err := r.db.WithContext(ctx).
 		Where("session_id = ?", sessionID).
-		Order("created_at DESC, id DESC").
+		Order("created_at ASC, id ASC").
 		Find(&rows).Error
 	return rows, err
 }
