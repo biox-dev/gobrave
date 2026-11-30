@@ -400,6 +400,9 @@ func RegisterAnalysisRoutes(r *gin.RouterGroup, handler *handler.AnalysisHandler
 	// run.sh（analysis_nodes.command_path）查看 / 编辑。
 	r.GET("/analysis/:analysisNodeId/command", handler.GetAnalysisNodeCommand)
 	r.POST("/analysis/:analysisNodeId/command", handler.UpdateAnalysisNodeCommand)
+	// 节点脚本文件（main.sh / main.R / main.py，types.AnalysisNode.ScriptFile）查看 / 编辑。
+	r.GET("/analysis/:analysisNodeId/script-file", handler.GetAnalysisNodeScriptFile)
+	r.POST("/analysis/:analysisNodeId/script-file", handler.UpdateAnalysisNodeScriptFile)
 	r.POST("/analysis/controller", handler.SaveAnalysisController)
 	r.POST("/analysis/controller-script", handler.SaveAnalysisNodeControllerWithScript)
 	// 手动创建命令型分析节点（无脚本，等价于 create_analysis_node_agent 的建节点部分）。

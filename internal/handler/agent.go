@@ -1313,6 +1313,7 @@ func (h *AgentHandler) ForkSession(c *gin.Context) {
 		Title:           strings.TrimSpace(req.Title),
 		UpToSeq:         req.UpToSeq,
 		CopyFiles:       req.CopyFiles,
+		CopyResources:   true,
 	})
 	if err != nil {
 		handleAgentError(c, err, "failed to fork session")

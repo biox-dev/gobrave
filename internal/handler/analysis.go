@@ -1855,6 +1855,133 @@ func (h *AnalysisHandler) UpdateAnalysisNodeCommand(c *gin.Context) {
 	})
 }
 
+// AnalysisNodeScriptFileResponse 是节点脚本文件（ScriptFile：main.sh / main.R / main.py）的读写响应。
+type AnalysisNodeScriptFileResponse struct {
+	AnalysisNodeID string `json:"analysis_node_id"`
+	// ScriptPath 是节点脚本文件的绝对路径（<Dir>/main.sh | main.R | main.py）。
+	ScriptPath string `json:"script_path"`
+	// Language 是节点脚本语言（shell / R / python），前端据此选择语法高亮。
+	Language string `json:"language"`
+	Content  string `json:"content"`
+	// Exists 为 false 表示脚本文件尚未生成。
+	Exists bool `json:"exists"`
+}
+
+type updateAnalysisNodeScriptFileRequest struct {
+	Content string `json:"content"`
+}
+
+// GetAnalysisNodeScriptFile godoc
+// @Summary      读取分析节点脚本文件
+// @Description  返回 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）的绝对路径与内容；文件尚未生成时 exists=false
+// @Tags         分析
+// @Produce      json
+// @Param        analysisNodeId  path      string  true  "分析节点 ID"
+// @Success      200             {object}  handler.AnalysisNodeScriptFileResponse
+// @Failure      400             {object}  errors.AppError
+// @Failure      401             {object}  errors.AppError
+// @Failure      404             {object}  errors.AppError
+// @Failure      500             {object}  errors.AppError
+// @Security     Bearer
+// @Router       /analysis/{analysisNodeId}/script-file [get]
+func (h *AnalysisHandler) GetAnalysisNodeScriptFile(c *gin.Context) {
+	analysisNode := h.GetAnalysisNode(c)
+	if analysisNode == nil {
+		return
+	}
+
+	scriptPath := strings.TrimSpace(analysisNode.ScriptFile())
+	if scriptPath == "" {
+		c.Error(errors.NewValidationError("script_path is empty: unsupported language " + strconv.Quote(string(analysisNode.Language))))
+		return
+	}
+
+	content, err := os.ReadFile(scriptPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			c.JSON(http.StatusOK, AnalysisNodeScriptFileResponse{
+				AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
+				ScriptPath:     scriptPath,
+				Language:       string(analysisNode.Language),
+				Content:        "",
+				Exists:         false,
+			})
+			return
+		}
+		c.Error(errors.NewInternalServerError("failed to read script file").WithDetails(err.Error()))
+		return
+	}
+
+	c.JSON(http.StatusOK, AnalysisNodeScriptFileResponse{
+		AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
+		ScriptPath:     scriptPath,
+		Language:       string(analysisNode.Language),
+		Content:        string(content),
+		Exists:         true,
+	})
+}
+
+// UpdateAnalysisNodeScriptFile godoc
+// @Summary      保存分析节点脚本文件
+// @Description  把内容写入 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）；run.sh 由 Prepare 按语言重新生成
+// @Tags         分析
+// @Accept       json
+// @Produce      json
+// @Param        analysisNodeId  path      string                                   true  "分析节点 ID"
+// @Param        request         body      handler.updateAnalysisNodeScriptFileRequest  true  "脚本文件内容"
+// @Success      200             {object}  handler.AnalysisNodeScriptFileResponse
+// @Failure      400             {object}  errors.AppError
+// @Failure      401             {object}  errors.AppError
+// @Failure      404             {object}  errors.AppError
+// @Failure      500             {object}  errors.AppError
+// @Security     Bearer
+// @Router       /analysis/{analysisNodeId}/script-file [post]
+func (h *AnalysisHandler) UpdateAnalysisNodeScriptFile(c *gin.Context) {
+	analysisNode := h.GetAnalysisNode(c)
+	if analysisNode == nil {
+		return
+	}
+
+	var req updateAnalysisNodeScriptFileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request body").WithDetails(err.Error()))
+		return
+	}
+
+	// 只有命令节点把脚本正文写在自己的 ScriptFile 里；脚本节点的同名文件是指向绑定脚本
+	// （script_id）的软链，直接覆盖会替换掉软链，且下一次 Prepare 会重新链接回来。
+	// 脚本节点的正文请走脚本编辑入口，这里只允许命令节点。
+	if !analysisNode.IsCommandNode() {
+		c.Error(errors.NewValidationError("only command nodes have an editable script file; edit the bound script (script_id) instead"))
+		return
+	}
+
+	scriptPath := strings.TrimSpace(analysisNode.ScriptFile())
+	if scriptPath == "" {
+		c.Error(errors.NewValidationError("script_path is empty: unsupported language " + strconv.Quote(string(analysisNode.Language))))
+		return
+	}
+
+	if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
+		c.Error(errors.NewInternalServerError("failed to create script dir").WithDetails(err.Error()))
+		return
+	}
+	// 与创建 / 更新命令节点共用同一口径：去首尾空白并补齐结尾换行（见 prepare.WriteNodeScript）。
+	// 正文为空时返回校验错误，避免把节点脚本写成空文件。
+	if err := prepare.WriteNodeScript(scriptPath, req.Content); err != nil {
+		c.Error(errors.NewValidationError(err.Error()))
+		return
+	}
+
+	c.JSON(http.StatusOK, AnalysisNodeScriptFileResponse{
+		AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
+		ScriptPath:     scriptPath,
+		Language:       string(analysisNode.Language),
+		Content:        prepare.ScriptContent(req.Content),
+		Exists:         true,
+	})
+}
+
 // ListAnalysisTree godoc
 // @Summary      分析树列表
 // @Description  兼容 Python /list-analysis-tree，按 workflow(relation) 分组返回分析树，子节点 key 使用 analysis_id
