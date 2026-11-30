@@ -200,7 +200,7 @@ const DefaultProjectReportFilename = utils.DefaultProjectReportFilename
 //
 // 报告正文由 agent 工具（create_report / update_report）直接撰写。报告不绑定某一份计划：
 // 一份报告可能综合多份 AgentPlan 的内容，具体依据哪些计划由用户在消息中指定、
-// agent 通过计划工具（get_plan / list_plans）自行查询。
+// agent 用 list_session_resources 找到本会话的计划（resource_type=plan）后再用 get_plan 查询。
 type ProjectReport struct {
 	ID        int64     `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
 	ProjectID int64     `json:"project_id,string" gorm:"type:bigint;not null;index"`

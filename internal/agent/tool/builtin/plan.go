@@ -117,7 +117,7 @@ func UpdatePlan(svc planService, linker planSessionLinker) tool.Tool {
 func GetPlan(svc planService) tool.Tool {
 	return tool.NewFunc(
 		GetPlanToolName,
-		"Get one plan by plan_id: title, goal and the item tree (id, parent_id, title, summary, sort_order, status). The plan stores only the step structure, never resource details.",
+		"Get one plan by plan_id: title, goal and the item tree (id, parent_id, title, summary, sort_order, status). The plan stores only the step structure, never resource details. For a plan of the CURRENT session, first call list_session_resources and use the resource_id of resource_type=plan as plan_id.",
 		tool.Schema("读取计划的入参", map[string]any{
 			"plan_id": tool.StringProperty("计划 ID（必填，支持 @plan:<id> 形式）。"),
 		}, "plan_id"),
@@ -139,6 +139,9 @@ func GetPlan(svc planService) tool.Tool {
 }
 
 // ListPlans 列出当前项目的计划。
+//
+// 注意：ListPlans 目前未在 All() 注册（builtin.go 里被注释掉）。按项目列举计划会绕过
+// 会话范围，agent 应先用 list_session_resources 取本会话的 plan 资源，再用 get_plan 读取。
 func ListPlans(svc planService) tool.Tool {
 	return tool.NewFunc(
 		ListPlansToolName,

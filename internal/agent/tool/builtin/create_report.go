@@ -39,7 +39,7 @@ type ReportWriteOutput struct {
 func CreateReport(writer runtimecontext.ProjectReportWriter) tool.Tool {
 	return tool.NewFunc(
 		CreateReportToolName,
-		"Create a project report in the CURRENT project: inserts a report record (title) and writes the report body to its markdown file (output.md). This tool ONLY writes report content; reports are not bound to any plan. When the user says which plans the report should be based on, use the plan tools (list_plans / get_plan) to read those plans yourself, then pass the full markdown body in `content`; when omitted a `# <title>` heading is written. A diff is shown for approval before writing.",
+		"Create a project report in the CURRENT project: inserts a report record (title) and writes the report body to its markdown file (output.md). This tool ONLY writes report content; reports are not bound to any plan. When the user says which plans the report should be based on, use list_session_resources to find the session's plans (resource_type=plan) and get_plan to read them yourself, then pass the full markdown body in `content`; when omitted a `# <title>` heading is written. A diff is shown for approval before writing.",
 		tool.Schema("创建项目报告的入参", map[string]any{
 			"title":   tool.StringProperty("报告标题（必填）。"),
 			"content": tool.StringProperty("报告正文（markdown，写入 output.md）。留空时写入 \"# <title>\"。"),

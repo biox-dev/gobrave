@@ -64,7 +64,8 @@ type Deps struct {
 	AppSessions runtimecontext.AppSessionCreator
 	// ReportBrowser 按 ID 查看项目报告及正文（get_report）。
 	ReportBrowser runtimecontext.ProjectReportBrowser
-	// Plan agent 计划的读写能力（create / list / get / update / delete_plan）。
+	// Plan agent 计划的读写能力（create / get / update / delete_plan；list_plans 未注册，
+	// 当前会话的计划通过 SessionResources 列出）。
 	Plan planService
 	// SessionResources 读取当前会话产出的资源（list_session_resources）。
 	SessionResources sessionResourceLister

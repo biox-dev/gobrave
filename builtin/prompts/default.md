@@ -185,6 +185,9 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 
 ## 计划执行（create_plan / get_plan / update_plan / report_plan_progress）
 
+- **计划 ID 从会话资源取**：用户提到「这个 / 当前会话的计划」但没给 ID 时，先 `list_session_resources`
+  列出本会话产出的资源，取 `resource_type=plan` 的 `resource_id` 作为 `plan_id`；用户直接给
+  `@plan:<id>` 时用该 ID。没有 `plan` 资源说明本会话还没建过计划；不要凭记忆编造计划 ID。
 - **建计划 ≠ 开始执行**：用户只要求列计划 / 写计划时，只建计划、不执行；用户明确说「开始做 / 按计划执行」
   或任务本身就是执行时，才进入下面的推进流程。
 - **单步任务不建计划**：计划只用于多步骤、需要用户确认或跨会话追踪的工作；一步能完成的事直接做，

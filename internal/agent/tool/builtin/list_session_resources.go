@@ -29,13 +29,15 @@ type SessionResourceBrief struct {
 	ResourceID   int64  `json:"resource_id,string"`
 }
 
-// ListSessionResources 列当前会话产出的资源（脚本 / 工作流 / 分析节点 / 分析运行 / 报告）。
+// ListSessionResources 列当前会话产出的资源（脚本 / 工作流 / 分析节点 / 分析运行 / 报告 / 计划）。
 //
-// agent 用它确认本会话产出了哪些资源，再用资源 ID 逐个读取详情后撰写报告。
+// agent 用它确认本会话产出了哪些资源，再用资源 ID 逐个读取详情后撰写报告；
+// 它也是「当前会话有哪些计划」的唯一入口：取 resource_type=plan 的 resource_id
+// 作为 plan_id 传给 get_plan（list_plans 不注册，避免绕过会话范围）。
 func ListSessionResources(svc sessionResourceLister) tool.Tool {
 	return tool.NewFunc(
 		ListSessionResourcesToolName,
-		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report) with their IDs. Use the returned IDs to read each resource with its own tool when you need the actual results.",
+		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report / plan) with their IDs. Use the returned IDs to read each resource with its own tool when you need the actual results. Plans of the current session are listed here too: use the resource_id of resource_type=plan as plan_id for get_plan.",
 		tool.Schema("列出当前会话资源的入参", map[string]any{}),
 		func(ctx context.Context, _ struct{}) (SessionResourceListOutput, error) {
 			sessionID := tool.SessionIDFrom(ctx)

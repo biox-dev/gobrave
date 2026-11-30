@@ -86,7 +86,9 @@ func All(d Deps) []tool.Tool {
 		// 计划（plan）：agent 的步骤树（报告只是其中一种消费方式）。
 		ListSessionResources(d.SessionResources),
 		CreatePlan(d.Plan, d.planSessionLinker()),
-		ListPlans(d.Plan),
+		// list_plans 不注册：当前会话的计划由 list_session_resources（resource_type=plan）列出，
+		// 再用 get_plan 按 resource_id 读取，避免 agent 按项目枚举计划、绕过会话范围。
+		// ListPlans(d.Plan),
 		GetPlan(d.Plan),
 		UpdatePlan(d.Plan, d.planSessionLinker()),
 		DeletePlan(d.Plan),
