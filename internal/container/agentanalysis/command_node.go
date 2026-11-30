@@ -15,12 +15,12 @@ import (
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
 
-// agentRunAnalysis 实现 runtimecontext.AgentAnalysisRunner：把「名称 + 容器模板 + 命令」的模型请求
-// 转换成一条命令型 AnalysisNode，并复用通用节点链路运行、等待与读取日志。
+// agentRunAnalysis 实现 runtimecontext.AgentAnalysisRunner：把「名称 + 容器模板 + 语言 + 脚本正文」的
+// 模型请求转换成一条命令型 AnalysisNode，并复用通用节点链路运行、等待与读取日志。
 //
-// 与脚本节点唯一的区别是：命令节点没有脚本，容器模板取节点上的 ContainerTemplateID，
-// run.sh 由本执行器在 Prepare 之后直接写盘（prepare.WriteCommandRunScript）——命令不再
-// 落库，因此运行 / 停止 / 缓存 / 日志口径与普通分析节点完全一致。
+// 与脚本节点唯一的区别是：命令节点没有绑定脚本，容器模板取节点上的 ContainerTemplateID；
+// 脚本正文写入 node.ScriptFile()（main.sh / main.R / main.py），run.sh 由 Prepare 按语言生成
+// （见 prepare.writeNodeCommand）—— 因此运行 / 停止 / 缓存 / 日志口径与普通分析节点完全一致。
 type agentRunAnalysis struct {
 	analysisRepo  interfaces.AnalysisRepository
 	containerRepo interfaces.ContainerRepository
@@ -64,9 +64,9 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	if name == "" {
 		return result, fmt.Errorf("name is required")
 	}
-	command := strings.TrimSpace(in.Command)
+	command := strings.TrimSpace(in.Code)
 	if command == "" {
-		return result, fmt.Errorf("command is required")
+		return result, fmt.Errorf("code is required")
 	}
 	if r.analysisRepo == nil || r.preparer == nil || r.nodeRunner == nil {
 		return result, fmt.Errorf("agent analysis services are not configured")
@@ -80,7 +80,8 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	node, err := analysisform.NewAnalysisNodeFromCommand(analysisform.CommandNodeSpec{
 		ProjectID:           in.ProjectID,
 		ContainerTemplateID: templateID,
-		Command:             command,
+		Language:            types.NormalizeScriptLanguage(in.Language),
+		Code:                command,
 		NodeName:            name,
 		BaseDir:             r.storageBaseDir(),
 	})
@@ -94,12 +95,12 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	if r.resources != nil {
 		_ = r.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysisNode, node.ID)
 	}
+	// 脚本正文写入节点脚本文件（main.sh / main.R / main.py），Prepare 再据此生成 run.sh。
+	if err := prepare.WriteNodeScript(node.ScriptFile(), command); err != nil {
+		return result, fmt.Errorf("write node script: %w", err)
+	}
 	if err := r.preparer.Prepare(ctx, node); err != nil {
 		return result, fmt.Errorf("prepare node workspace: %w", err)
-	}
-	// 命令不再落库：Prepare 只建目录 / params.json / env.sh，run.sh 由这里直接写入。
-	if err := prepare.WriteCommandRunScript(node.CommandFile(), command); err != nil {
-		return result, fmt.Errorf("write node run.sh: %w", err)
 	}
 
 	// Run 可选且默认为运行：nil / true 表示创建后立即运行，false 表示只创建节点。
@@ -109,6 +110,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 			Status:          node.Status,
 			Ran:             false,
 			WorkspaceDir:    node.Dir(),
+			ScriptPath:      node.ScriptFile(),
 			CommandPath:     node.CommandFile(),
 		}
 		r.fillRuntimeFacts(ctx, node.ID, &result)
@@ -124,6 +126,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 		Log:             runResult.Log,
 		LogPath:         runResult.LogPath,
 		WorkspaceDir:    runResult.WorkspaceDir,
+		ScriptPath:      node.ScriptFile(),
 		CommandPath:     runResult.CommandPath,
 	}
 	r.fillRuntimeFacts(ctx, node.ID, &result)

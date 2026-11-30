@@ -10,6 +10,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/agent/tool/coder/diff"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
+	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 )
 
@@ -20,22 +21,26 @@ import (
 // （file_path / diff）。上层 agent.operationFromToolPermission 会把它们提到
 // Operation.Metadata，前端便能在用户批准前渲染 diff —— 与 coder edit / write 一致。
 
-// runScriptContent 返回写入命令节点 run.sh 的标准正文（与 prepare.WriteCommandRunScript
-// 同一口径）：去掉首尾空白后的命令 + 结尾换行（命令为空时返回空串）。
-func runScriptContent(command string) string {
-	return prepare.RunScriptContent(command)
+// nodeScriptContent 返回写入命令节点脚本文件的标准正文（与 prepare.WriteNodeScript
+// 同一口径）：去掉首尾空白后的正文 + 结尾换行（正文为空时返回空串）。
+func nodeScriptContent(code string) string {
+	return prepare.ScriptContent(code)
 }
 
-// runScriptPath 返回命令型节点 run.sh 的展示路径：优先用节点派生路径，
-// 其次按工作目录推导，最后回退到相对文件名（节点尚未创建时）。
-func runScriptPath(commandPath, workspaceDir string) string {
-	if commandPath != "" {
-		return commandPath
+// nodeScriptPath 返回命令节点脚本文件的展示路径：优先用节点派生路径，
+// 其次按工作目录 + 语言的脚本文件名推导，最后回退到 main.sh（节点尚未创建时）。
+func nodeScriptPath(scriptPath, workspaceDir, language string) string {
+	if scriptPath != "" {
+		return scriptPath
+	}
+	name := types.ScriptLanguage(language).MainFileName()
+	if name == "" {
+		name = "main.sh"
 	}
 	if workspaceDir != "" {
-		return filepath.Join(workspaceDir, "run.sh")
+		return filepath.Join(workspaceDir, name)
 	}
-	return "run.sh"
+	return name
 }
 
 // paramsJSONContent 按 params.json 的落盘口径（两空格缩进 + 结尾换行）序列化参数。

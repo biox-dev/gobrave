@@ -13,12 +13,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// UpdateAgentAnalysis 更新命令型（Agent 创建、无脚本）分析节点。
+// UpdateAgentAnalysis 更新命令型（Agent 创建、无绑定脚本）分析节点。
 //
-// 可更新字段：node_name / command / container_template_id；未给出的字段保持原值。
-// command 不再落库（AnalysisNode 没有 Command 字段），而是直接写入节点 run.sh；
-// 命令变更后重新生成 env.sh / params.json，并清空节点输出目录（旧命令的结果已失效），
-// 保证下一次运行使用新命令且不复用上一轮残留产物。
+// 可更新字段：node_name / code / container_template_id；未给出的字段保持原值。
+// 脚本正文不落库，而是写入节点脚本文件（main.sh / main.R / main.py），run.sh 由
+// Prepare 按语言从脚本文件派生；脚本变更后重新生成 env.sh / params.json / run.sh，
+// 并清空节点输出目录（旧脚本的结果已失效），保证下一次运行用新脚本且不复用残留产物。
 func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtimecontext.AgentAnalysisUpdateInput) (runtimecontext.AgentAnalysisUpdateResult, error) {
 	result := runtimecontext.AgentAnalysisUpdateResult{AnalysisNodeID: in.AnalysisNodeID}
 
@@ -32,11 +32,11 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 		return result, fmt.Errorf("update_analysis_node_agent: required services are not configured")
 	}
 	fileEdit := runtimecontext.ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
-	if in.NodeName == nil && in.Command == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
-		return result, fmt.Errorf("update_analysis_node_agent: at least one of node_name / command / container_template_id / file edit must be provided")
+	if in.NodeName == nil && in.Code == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
+		return result, fmt.Errorf("update_analysis_node_agent: at least one of node_name / code / container_template_id / script edit must be provided")
 	}
-	if !fileEdit.IsZero() && fileEdit.File != runtimecontext.ResourceFileCommand {
-		return result, fmt.Errorf("update_analysis_node_agent: unsupported file %q (expected command)", fileEdit.File)
+	if !fileEdit.IsZero() && fileEdit.File != runtimecontext.ResourceFileScript {
+		return result, fmt.Errorf("update_analysis_node_agent: unsupported file %q (expected script_file)", fileEdit.File)
 	}
 
 	node, err := u.loadNodeForProject(ctx, in.ProjectID, in.AnalysisNodeID, "update_analysis_node_agent")
@@ -46,13 +46,12 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	if node.NodeType() != types.AnalysisNodeCreationSourceAgent {
 		return result, fmt.Errorf("update_analysis_node_agent: analysis node %d is a %s node; only agent (command) nodes can be updated with this tool, use update_analysis_node_script for script / scheduler nodes", node.ID, node.NodeTypeDescription())
 	}
-	// 派生路径以 WorkspaceDir 为准随时推导（见 node.CommandFile()），下面比较 / 写入 run.sh 都要用到。
-
+	// 脚本路径与 run.sh 路径都由节点自身字段推导（见 node.ScriptFile / node.CommandFile）。
 	update := make(map[string]any, 3)
 	changed := make([]string, 0, 3)
 	reprepare := false
-	// commandText 记录需要写入 run.sh 的新命令（空串表示本次不改命令）。
-	var commandText string
+	// codeText 记录需要写入节点脚本的新正文（空串表示本次不改脚本）。
+	var codeText string
 
 	if in.NodeName != nil {
 		name := strings.TrimSpace(*in.NodeName)
@@ -66,33 +65,37 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 		}
 	}
 
-	command := ""
-	if in.Command != nil {
-		command = strings.TrimSpace(*in.Command)
-		if command == "" && fileEdit.IsZero() {
-			return result, fmt.Errorf("update_analysis_node_agent: command must not be empty")
+	scriptPath := node.ScriptFile()
+	if scriptPath == "" {
+		return result, fmt.Errorf("update_analysis_node_agent: analysis node %d has no script file (unsupported language %q)", node.ID, node.Language)
+	}
+	code := ""
+	if in.Code != nil {
+		code = strings.TrimSpace(*in.Code)
+		if code == "" && fileEdit.IsZero() {
+			return result, fmt.Errorf("update_analysis_node_agent: code must not be empty")
 		}
 	}
 	if !fileEdit.IsZero() {
-		// 文件编辑以 run.sh 当前正文为基准：Content 覆盖，或 old_string → new_string 唯一替换。
-		current, readErr := prepare.ReadCommandRunScript(node.CommandFile())
+		// 文件编辑以节点脚本当前正文为基准：Content 覆盖，或 old_string → new_string 唯一替换。
+		current, readErr := prepare.ReadNodeScript(scriptPath)
 		if readErr != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: failed to read run.sh of node %d: %w", node.ID, readErr)
+			return result, fmt.Errorf("update_analysis_node_agent: failed to read script of node %d: %w", node.ID, readErr)
 		}
 		after, applyErr := fileEdit.Apply(current)
 		if applyErr != nil {
 			return result, fmt.Errorf("update_analysis_node_agent: %w", applyErr)
 		}
-		command = strings.TrimSpace(after)
+		code = strings.TrimSpace(after)
 	}
-	if command != "" {
-		current, readErr := prepare.ReadCommandRunScript(node.CommandFile())
+	if code != "" {
+		current, readErr := prepare.ReadNodeScript(scriptPath)
 		if readErr != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: failed to read run.sh of node %d: %w", node.ID, readErr)
+			return result, fmt.Errorf("update_analysis_node_agent: failed to read script of node %d: %w", node.ID, readErr)
 		}
-		commandText = command
-		if command != strings.TrimSpace(current) {
-			changed = append(changed, "command")
+		codeText = code
+		if code != strings.TrimSpace(current) {
+			changed = append(changed, "code")
 			reprepare = true
 		}
 	}
@@ -118,28 +121,28 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 		}
 	}
 
+	// 脚本变更时先写脚本文件：run.sh 由 Prepare 按语言从脚本文件派生。
+	if codeText != "" {
+		if err := prepare.WriteNodeScript(scriptPath, codeText); err != nil {
+			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to write script: %w", node.ID, err)
+		}
+	}
+
 	if reprepare {
 		if u.preparer == nil {
 			return result, fmt.Errorf("update_analysis_node_agent: node runtime preparer is not configured")
 		}
-		// 不携带 prepare.WithSkipCleanOutput：命令变更后旧输出已失效，重建运行期文件时
-		// 一并清空 output，避免后续把上一轮结果当成新命令的结果。
+		// 不携带 prepare.WithSkipCleanOutput：脚本变更后旧输出已失效，重建运行期文件时
+		// 一并清空 output，避免后续把上一轮结果当成新脚本的结果。
 		if err := u.preparer.Prepare(ctx, node); err != nil {
 			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to regenerate runtime files: %w", node.ID, err)
 		}
 	}
 
-	// 命令变更时把新正文直接写入 run.sh（Prepare 只负责目录 / params.json / env.sh）。
-	if commandText != "" {
-		if err := prepare.WriteCommandRunScript(node.CommandFile(), commandText); err != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to write run.sh: %w", node.ID, err)
-		}
-	}
-
-	// 回传当前 run.sh 正文（读失败时留空，不影响已经完成的更新）。
-	currentCommand := ""
-	if content, readErr := prepare.ReadCommandRunScript(node.CommandFile()); readErr == nil {
-		currentCommand = strings.TrimSpace(content)
+	// 回传当前脚本正文（读失败时留空，不影响已经完成的更新）。
+	currentCode := ""
+	if content, readErr := prepare.ReadNodeScript(scriptPath); readErr == nil {
+		currentCode = strings.TrimSpace(content)
 	}
 	// 记录「当前会话修改了该分析节点」：别的会话修改同一节点时会各记一条关联。
 	if u.resources != nil {
@@ -148,9 +151,10 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	return runtimecontext.AgentAnalysisUpdateResult{
 		AnalysisNodeID:      node.ID,
 		NodeName:            node.NodeName,
-		Command:             currentCommand,
+		Code:                currentCode,
 		ContainerTemplateID: node.ContainerTemplateID,
 		WorkspaceDir:        node.Dir(),
+		ScriptPath:          node.ScriptFile(),
 		CommandPath:         node.CommandFile(),
 		ParamsPath:          node.ParamsFile(),
 		Changed:             changed,

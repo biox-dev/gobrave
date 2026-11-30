@@ -235,6 +235,11 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 		OutputDir:           node.OutputDirectory(),
 		RequestParam:        agentanalysis.DecodeRequestParam(node.RequestParam),
 	}
+	// 只有命令节点自带脚本（main.sh / main.R / main.py）；脚本节点的入口以绑定脚本为准。
+	if node.IsCommandNode() {
+		brief.Language = string(node.Language)
+		brief.ScriptPath = node.ScriptFile()
+	}
 
 	summary := runtimecontext.AnalysisNodeSummary{
 		AnalysisNodeBrief: brief,

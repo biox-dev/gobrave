@@ -164,7 +164,7 @@ func toString(v any) string {
 //
 // 与 AnalysisNodeRunner 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 type AgentAnalysisRunner interface {
-	// CreateAgentAnalysis 创建一条命令型 AnalysisNode（工作目录、run.sh、容器模板）；
+	// CreateAgentAnalysis 创建一条命令型 AnalysisNode（工作目录、节点脚本、run.sh、容器模板）；
 	// Run 为 nil / true 时复用通用节点链路运行到终态并返回状态、退出码与命令日志，
 	// Run 为 false 时只创建节点。超时 / 取消时返回错误。
 	CreateAgentAnalysis(ctx context.Context, in AgentAnalysisInput) (AgentAnalysisResult, error)
@@ -178,8 +178,10 @@ type AgentAnalysisInput struct {
 	Name string
 	// ContainerTemplateID 是模型选择的容器模板；必须 > 0（不回退到系统默认模板）。
 	ContainerTemplateID int64
-	// Command 是要执行的 shell 命令，由实现写入节点工作目录的 run.sh。
-	Command string
+	// Language 是节点脚本语言（shell / R / python），空值按 shell。
+	Language string
+	// Code 是脚本正文，由实现写入节点工作目录的 main.sh / main.R / main.py。
+	Code string
 	// Run 控制创建后是否立即运行：nil / true 表示运行（默认），false 表示只创建节点。
 	Run *bool
 	// TimeoutSeconds <= 0 时使用实现默认超时。
@@ -200,7 +202,10 @@ type AgentAnalysisResult struct {
 	Log          string `json:"log,omitempty"`
 	LogPath      string `json:"log_path,omitempty"`
 	WorkspaceDir string `json:"workspace_dir,omitempty"`
-	CommandPath  string `json:"command_path,omitempty"`
+	// ScriptPath 是节点脚本文件（main.sh / main.R / main.py）的绝对路径。
+	ScriptPath string `json:"script_path,omitempty"`
+	// CommandPath 是 Prepare 由节点脚本生成的 run.sh 绝对路径。
+	CommandPath string `json:"command_path,omitempty"`
 }
 
 // ContainerTerminalRunner 抽象「向当前用户激活项目下的容器模板临时终端写入命令」
@@ -504,11 +509,12 @@ type AgentAnalysisUpdateInput struct {
 	AnalysisNodeID int64 `json:"analysis_node_id,string"`
 	// NodeName 为 nil 表示不修改；非 nil 时覆盖节点名称（不能为空）。
 	NodeName *string `json:"node_name,omitempty"`
-	// Command 为 nil 表示不修改；非 nil 时覆盖 run.sh 正文（不能为空）。
-	Command *string `json:"command,omitempty"`
+	// Code 为 nil 表示不修改；非 nil 时覆盖节点脚本正文（不能为空）。
+	Code *string `json:"code,omitempty"`
 	// ContainerTemplateID 为 nil 表示不修改；非 nil 时覆盖节点容器模板（必须为正数）。
 	ContainerTemplateID *int64 `json:"container_template_id,omitempty,string"`
-	// File 固定为 command（run.sh）；非空时按 Content / OldString → NewString 编辑 run.sh。
+	// File 固定为 script_file（节点脚本 main.sh / main.R / main.py）；
+	// 非空时按 Content / OldString → NewString 编辑脚本。
 	File      ResourceFile `json:"file,omitempty"`
 	Content   *string      `json:"content,omitempty"`
 	OldString string       `json:"old_string,omitempty"`
@@ -519,12 +525,13 @@ type AgentAnalysisUpdateInput struct {
 type AgentAnalysisUpdateResult struct {
 	AnalysisNodeID      int64  `json:"analysis_node_id,string"`
 	NodeName            string `json:"node_name"`
-	Command             string `json:"command,omitempty"`
+	Code                string `json:"code,omitempty"`
 	ContainerTemplateID int64  `json:"container_template_id,string,omitempty"`
 	WorkspaceDir        string `json:"workspace_dir,omitempty"`
+	ScriptPath          string `json:"script_path,omitempty"`
 	CommandPath         string `json:"command_path,omitempty"`
 	ParamsPath          string `json:"params_path,omitempty"`
-	// Changed 列出本次实际被修改的字段（node_name / command / container_template_id）。
+	// Changed 列出本次实际被修改的字段（node_name / code / container_template_id）。
 	Changed []string `json:"changed,omitempty"`
 }
 
@@ -602,7 +609,7 @@ type AnalysisNodeBrowser interface {
 	// 返回的 WorkspaceDir 是绝对路径，ParamsPath 与 OutputDir 均由 WorkspaceDir 派生。
 	GetAnalysisNodeByID(ctx context.Context, projectID int64, nodeID int64) (AnalysisNodeBrief, error)
 
-	// ReadAnalysisNodeFile 直接读取节点工作目录下指定文件的正文（command / params）。
+	// ReadAnalysisNodeFile 直接读取节点工作目录下指定文件的正文（script_file / params / output）。
 	ReadAnalysisNodeFile(ctx context.Context, projectID int64, nodeID int64, file ResourceFile) (ResourceFileContent, error)
 
 	// ListAnalysisNodeFiles 返回节点由系统自动登记到 go_file 的产物文件。
@@ -1209,8 +1216,13 @@ type AnalysisNodeBrief struct {
 	NodeTypeDescription string `json:"node_type_description,omitempty"`
 	ScriptID            int64  `json:"script_id,omitempty"`
 	WorkspaceDir        string `json:"workspace_dir"`
-	CommandPath         string `json:"command_path,omitempty"`
-	ParamsPath          string `json:"params_path"`
+	// Language 是命令节点的脚本语言（shell / R / python）；script / scheduler 节点为空。
+	Language string `json:"language,omitempty"`
+	// ScriptPath 是命令节点的脚本文件（main.sh / main.R / main.py）绝对路径。
+	ScriptPath string `json:"script_path,omitempty"`
+	// CommandPath 是 Prepare 由节点脚本生成并由执行器运行的 run.sh 绝对路径。
+	CommandPath string `json:"command_path,omitempty"`
+	ParamsPath  string `json:"params_path"`
 	// OutputDir 是节点输出目录的绝对路径（WorkspaceDir/output），每次运行前会被清空。
 	OutputDir    string         `json:"output_dir"`
 	RequestParam map[string]any `json:"request_param,omitempty"`

@@ -216,7 +216,7 @@ func (b *projectResourceBrowser) GetAnalysisNodeByID(ctx context.Context, projec
 		return runtimecontext.AnalysisNodeBrief{}, fmt.Errorf("get_analysis_node: analysis node %d does not belong to the active project %d", node.ID, projectID)
 	}
 
-	return runtimecontext.AnalysisNodeBrief{
+	brief := runtimecontext.AnalysisNodeBrief{
 		AnalysisNodeID:      node.ID,
 		NodeName:            node.NodeName,
 		CreationSource:      node.CreationSource,
@@ -228,7 +228,13 @@ func (b *projectResourceBrowser) GetAnalysisNodeByID(ctx context.Context, projec
 		ParamsPath:          node.ParamsFile(),
 		OutputDir:           node.OutputDirectory(),
 		RequestParam:        agentanalysis.DecodeRequestParam(node.RequestParam),
-	}, nil
+	}
+	// 只有命令节点自带脚本（main.sh / main.R / main.py）；脚本节点的入口以绑定脚本为准。
+	if node.IsCommandNode() {
+		brief.Language = string(node.Language)
+		brief.ScriptPath = node.ScriptFile()
+	}
+	return brief, nil
 }
 
 // ListAnalysisNodeFiles 返回节点由系统自动登记到 go_file 的产物文件。
@@ -292,13 +298,14 @@ func (b *projectResourceBrowser) ListAnalysisNodeFiles(ctx context.Context, proj
 	return out, nil
 }
 
-// ReadAnalysisNodeFile 直接读取节点工作目录下指定文件的正文（command / params / output）。
+// ReadAnalysisNodeFile 直接读取节点工作目录下指定文件的正文（script_file / command / params / output）。
 //
+// script_file 是命令节点的脚本（main.sh / main.R / main.py），command 是由它派生的 run.sh。
 // output 不是单个文件：它读取节点 output 目录下的产物正文（先用 output.md，再按登记顺序
 // 拼接 go_file 中该节点已登记的产物），多个文件以 "===== <path> =====" 分隔，见
 // readAnalysisNodeOutputBundle。
 func (b *projectResourceBrowser) ReadAnalysisNodeFile(ctx context.Context, projectID int64, nodeID int64, file runtimecontext.ResourceFile) (runtimecontext.ResourceFileContent, error) {
-	if !isOneOfResourceFile(file, runtimecontext.ResourceFileCommand, runtimecontext.ResourceFileParams, runtimecontext.ResourceFileOutput) {
+	if !isOneOfResourceFile(file, runtimecontext.ResourceFileScript, runtimecontext.ResourceFileCommand, runtimecontext.ResourceFileParams, runtimecontext.ResourceFileOutput) {
 		return runtimecontext.ResourceFileContent{}, fmt.Errorf("read analysis node file: unsupported file %q", file)
 	}
 	if b.analysisRepo == nil {
@@ -322,7 +329,10 @@ func (b *projectResourceBrowser) ReadAnalysisNodeFile(ctx context.Context, proje
 		return b.readAnalysisNodeOutputBundle(ctx, node)
 	}
 	path := node.CommandFile()
-	if file == runtimecontext.ResourceFileParams {
+	switch file {
+	case runtimecontext.ResourceFileScript:
+		path = node.ScriptFile()
+	case runtimecontext.ResourceFileParams:
 		path = node.ParamsFile()
 	}
 	data, err := readFileIfExists(path)

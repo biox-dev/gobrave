@@ -337,6 +337,43 @@ func (AnalysisWorkflow) TableName() string {
 	return "nextflow"
 }
 
+// ScriptLanguage 是分析节点的脚本语言，决定节点脚本文件名与运行方式
+// （main.sh / main.R / main.py，分别用 bash / Rscript / python 执行）。
+//
+// 枚举而不是自由文本：节点脚本文件名与解释器都只由它决定，
+// 映射统一收敛在 utils.ScriptMainFileName 与 dag/prepare 的 RunScriptBuilder
+// （与 types.Script 的 script_type 同一份）。
+type ScriptLanguage string
+
+const (
+	ScriptLanguageShell  ScriptLanguage = "shell"
+	ScriptLanguageR      ScriptLanguage = "R"
+	ScriptLanguagePython ScriptLanguage = "python"
+)
+
+// NormalizeScriptLanguage 把原始字符串归一化为合法 ScriptLanguage（大小写与首尾空白
+// 不敏感，"py" 视同 python，"bash" / "sh" 视同 shell）；空值或未知取值返回 ""。
+func NormalizeScriptLanguage(raw string) ScriptLanguage {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "shell", "bash", "sh":
+		return ScriptLanguageShell
+	case "r":
+		return ScriptLanguageR
+	case "python", "py":
+		return ScriptLanguagePython
+	default:
+		return ""
+	}
+}
+
+// MainFileName 返回该语言的主脚本文件名（main.R / main.py）；未知语言返回空串。
+func (l ScriptLanguage) MainFileName() string {
+	if l == "" {
+		return ""
+	}
+	return utils.ScriptMainFileName(string(l))
+}
+
 // AnalysisNode maps to Python brave's analysis_nodes table.
 type AnalysisNode struct {
 	// ID                     uint       `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -352,6 +389,9 @@ type AnalysisNode struct {
 	SampleID   string `json:"sample_id" gorm:"column:sample_id;type:varchar(255)"`
 	// ScriptID       string `json:"script_id" gorm:"column:script_id;type:varchar(255)"`
 	ScriptID int64 `json:"script_id,string" gorm:"column:script_id;type:bigint"`
+	// Language 是节点脚本语言（shell / R / python）：决定脚本文件名
+	// main.sh / main.R / main.py，以及 run.sh 里调用的解释器。见 ScriptFile。
+	Language ScriptLanguage `json:"language" gorm:"column:language;type:varchar(16);default:'shell'"`
 	// ContainerTemplateID 是节点级容器模板（go_container_template_definition 主键）。
 	//
 	// 由 Agent 创建的「命令节点」没有脚本，直接用它启动容器；由脚本创建的节点保持 0，
@@ -461,6 +501,19 @@ func (t *AnalysisNode) ParamsFile() string { return t.layout().ParamsPath }
 // CommandFile 返回节点运行脚本（<Dir>/run.sh）。
 func (t *AnalysisNode) CommandFile() string { return t.layout().CommandPath }
 
+// ScriptFile 返回节点脚本文件的绝对路径（<Dir>/main.sh、main.R 或 main.py）。
+//
+// 命令型节点的正文写在这个文件里，run.sh 由它派生（见 prepare 的 writeNodeCommand）。
+// 文件名只由 Language 决定（见 ScriptLanguage.MainFileName），与 types.Script.MainFile
+// 同一口径；目录无法推导或语言未知时返回空串，避免产生悬空的路径。
+func (t *AnalysisNode) ScriptFile() string {
+	dir, name := t.Dir(), t.Language.MainFileName()
+	if dir == "" || name == "" {
+		return ""
+	}
+	return filepath.Join(dir, name)
+}
+
 // LogFile 返回节点命令日志（<Dir>/command.log）。
 func (t *AnalysisNode) LogFile() string { return t.layout().LogPath }
 
@@ -519,9 +572,9 @@ func (t AnalysisNode) MarshalJSON() ([]byte, error) {
 
 // IsCommandNode 报告该节点是否为 Agent 创建的命令节点。
 //
-// 命令节点没有脚本：它的容器模板由节点自身承载（ContainerTemplateID），run.sh 由
-// 创建 / 更新入口直接写盘（见 prepare.WriteCommandRunScript），因此运行期跳过脚本
-// 相关的解析与软链。
+// 命令节点没有绑定脚本：容器模板由节点自身承载（ContainerTemplateID），脚本正文写在
+// ScriptFile（main.sh / main.R / main.py），run.sh 由它派生（见 prepare.writeNodeCommand），
+// 因此运行期不走「绑定脚本 + io_schema」这条链路。
 func (t *AnalysisNode) IsCommandNode() bool {
 	return t != nil && t.ScriptID <= 0 && t.ContainerTemplateID > 0
 }

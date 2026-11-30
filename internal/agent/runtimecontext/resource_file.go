@@ -22,7 +22,8 @@ import (
 // 取值按资源域复用，但含义明确：
 //   - 脚本：script_file（主文件）/ io_schema / readme；
 //   - 工作流：dag_definition / io_schema / readme；
-//   - 分析节点：command（run.sh）/ params（params.json）/ output（已登记的产物文件正文）；
+//   - 分析节点：script_file（main.sh / main.R / main.py）/ params（params.json）/ output（已登记的产物文件正文）；
+//     command（run.sh）是 Prepare 由脚本派生的只读文件。
 //   - 分析运行：params（params.json）。
 type ResourceFile string
 
@@ -37,7 +38,7 @@ const (
 	ResourceFileDagDefinition ResourceFile = "dag_definition"
 	// ResourceFileParams 是 params.json（节点 / 分析运行的运行参数）。
 	ResourceFileParams ResourceFile = "params"
-	// ResourceFileCommand 是命令型节点的 run.sh。
+	// ResourceFileCommand 是命令型节点由节点脚本派生的 run.sh（只读）。
 	ResourceFileCommand ResourceFile = "command"
 	// ResourceFileOutput 是节点 output 目录下的产物正文：优先分析报告 output.md，
 	// 再按登记顺序拼接 go_file 中该节点已登记的产物文件（跳过二进制 / 不存在的文件）。
@@ -50,7 +51,7 @@ var resourceFileDescriptions = map[ResourceFile]string{
 	ResourceFileReadme:        "README.md（说明文档）",
 	ResourceFileDagDefinition: "dag_definition.json（DAG 定义）",
 	ResourceFileParams:        "params.json（运行参数）",
-	ResourceFileCommand:       "command（命令型节点 run.sh）",
+	ResourceFileCommand:       "command（命令型节点 run.sh，由节点脚本派生）",
 	ResourceFileOutput:        "output（节点产物文件正文，含 output.md）",
 }
 
@@ -72,6 +73,7 @@ func (f ResourceFile) Description() string {
 // 便于模型直接传 script_file_path / io_schema_path / readme_file 等字段名。
 var resourceFileAliases = map[ResourceFile]ResourceFile{
 	"script_file_path":    ResourceFileScript,
+	"script_path":         ResourceFileScript,
 	"io_schema_path":      ResourceFileIOSchema,
 	"readme_file":         ResourceFileReadme,
 	"dag_definition_path": ResourceFileDagDefinition,

@@ -7,35 +7,34 @@ import (
 )
 
 var (
-	errEmptyCommandPath = errors.New("command path is empty")
-	errEmptyCommand     = errors.New("command is empty")
+	errEmptyScriptPath = errors.New("node script path is empty")
+	errEmptyScript     = errors.New("node script content is empty")
 )
 
-// WriteCommandRunScript 把命令正文写入命令节点的 run.sh。
+// WriteNodeScript 把命令型节点的脚本正文写入 node.ScriptFile()（main.sh / main.R / main.py）。
 //
-// 命令节点的命令不再落库（AnalysisNode 没有 Command 字段）：创建 / 更新入口
-// （create_analysis_node_agent、update_analysis_node_agent、手动建节点）直接调用本函数写盘，
-// Prepare 只负责目录、params.json 与 env.sh，不会覆盖 run.sh。
+// 命令节点的脚本正文既不落库、也不写成 run.sh：创建 / 更新入口只写这个脚本文件，
+// run.sh 是派生产物，由 Prepare 按节点语言生成（见 writeNodeCommand）。
 //
-// 内容口径：去掉首尾空白后补齐结尾换行；命令为空时返回错误，避免写出空脚本。
-func WriteCommandRunScript(commandPath, command string) error {
-	path := strings.TrimSpace(commandPath)
+// 内容口径：去掉首尾空白后补齐结尾换行；正文为空时返回错误，避免写出空脚本。
+func WriteNodeScript(scriptPath, content string) error {
+	path := strings.TrimSpace(scriptPath)
 	if path == "" {
-		return errEmptyCommandPath
+		return errEmptyScriptPath
 	}
-	content := RunScriptContent(command)
+	content = ScriptContent(content)
 	if content == "" {
-		return errEmptyCommand
+		return errEmptyScript
 	}
-	return writeTextAtomic(path, content, 0o755)
+	return writeTextAtomic(path, content, 0o644)
 }
 
-// ReadCommandRunScript 读取命令节点 run.sh 的正文。
+// ReadNodeScript 读取命令型节点脚本正文。
 //
-// 路径为空或文件尚未生成时返回空串与 nil，调用方据此按「还没有命令」处理
+// 路径为空或文件尚未生成时返回空串与 nil，调用方据此按「还没有脚本」处理
 // （例如授权预览里的旧值 diff、更新前的变更判断）。
-func ReadCommandRunScript(commandPath string) (string, error) {
-	path := strings.TrimSpace(commandPath)
+func ReadNodeScript(scriptPath string) (string, error) {
+	path := strings.TrimSpace(scriptPath)
 	if path == "" {
 		return "", nil
 	}
@@ -49,15 +48,15 @@ func ReadCommandRunScript(commandPath string) (string, error) {
 	return string(content), nil
 }
 
-// RunScriptContent 返回命令写入 run.sh 的标准正文：去掉首尾空白并补齐结尾换行
-// （命令为空时返回空串）。写入与授权预览共用同一口径，避免 diff 与实际文件不一致。
-func RunScriptContent(command string) string {
-	command = strings.TrimSpace(command)
-	if command == "" {
+// ScriptContent 返回脚本正文的标准形式：去掉首尾空白并补齐结尾换行
+// （正文为空时返回空串）。写入与授权预览共用同一口径，避免 diff 与实际文件不一致。
+func ScriptContent(content string) string {
+	content = strings.TrimSpace(content)
+	if content == "" {
 		return ""
 	}
-	if !strings.HasSuffix(command, "\n") {
-		command += "\n"
+	if !strings.HasSuffix(content, "\n") {
+		content += "\n"
 	}
-	return command
+	return content
 }

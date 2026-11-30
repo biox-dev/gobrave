@@ -194,11 +194,11 @@ create_analysis_node_script(
 
 拿到答复后：
 
-- **`agent_analysis`** → 按 `create_analysis_node_agent` 的工具描述写 `command`：
-  以 `mkdir -p output` 开头，成果写到 `output/` 第一级，中间文件放 `output/tmp/`；
+- **`agent_analysis`** → 按 `create_analysis_node_agent` 的工具描述写 `code`（`language` 默认 shell，
+  也可以是 R / python）：以 `mkdir -p output` 开头，成果写到 `output/` 第一级，中间文件放 `output/tmp/`；
   重要表格 / 文本产物登记到 `output/outputs.json`（不登记图片与日志）；输入路径直接用
   `get_file` 返回的 `file_path`。创建后默认立即运行，失败先读 `log_path`，
-  再用 `update_analysis_node_agent` 或改 `command_path` 后 `run_analysis_node` 修复，不要反复新建节点。
+  再用 `update_analysis_node_agent` 或改 `script_path` 后 `run_analysis_node` 修复，不要反复新建节点。
 - **`script`** → 按 `analysis-script-authoring` 技能的固定流程推进：
   `create_script`（一次给出真实 inputs / outputs，或直接传 `script_content` / `io_schema` / `readme`）→ 确认 io_schema 契约 →
   用 `update_script`（`file=script_file`）写脚本主体 → **`file=readme` 写 README.md**：

@@ -19,10 +19,10 @@ const UpdateAnalysisNodeAgentToolName = "update_analysis_node_agent"
 type UpdateAnalysisNodeAgentInput struct {
 	AnalysisNodeID      string  `json:"analysis_node_id"`      // 分析节点 ID（必填，字符串以保精度）
 	NodeName            string  `json:"node_name"`             // 新节点名称，留空表示不修改
-	Command             string  `json:"command"`               // 新 shell 命令（写入 run.sh），留空表示不修改
+	Code                string  `json:"code"`                  // 新脚本正文（写入 main.sh / main.R / main.py），留空表示不修改
 	ContainerTemplateID string  `json:"container_template_id"` // 新容器模板 ID（字符串以保精度），留空表示不修改
-	File                string  `json:"file"`                  // 固定为 command（run.sh 文件编辑）
-	Content             *string `json:"content"`               // 整体覆盖 run.sh 正文
+	File                string  `json:"file"`                  // 固定为 script_file（节点脚本文件编辑）
+	Content             *string `json:"content"`               // 整体覆盖脚本正文
 	OldString           string  `json:"old_string"`            // 文本替换原文
 	NewString           string  `json:"new_string"`            // 文本替换后的内容
 	// Run 可选：更新后是否立即运行该节点。nil / true 表示运行（默认），false 表示只更新不运行。
@@ -35,9 +35,10 @@ type UpdateAnalysisNodeAgentInput struct {
 type UpdateAnalysisNodeAgentOutput struct {
 	AnalysisNodeID      int64    `json:"analysis_node_id,string"`
 	NodeName            string   `json:"node_name,omitempty"`
-	Command             string   `json:"command,omitempty"`
+	Code                string   `json:"code,omitempty"`
 	ContainerTemplateID int64    `json:"container_template_id,string,omitempty"`
 	WorkspaceDir        string   `json:"workspace_dir,omitempty"`
+	ScriptPath          string   `json:"script_path,omitempty"`
 	CommandPath         string   `json:"command_path,omitempty"`
 	ParamsPath          string   `json:"params_path,omitempty"`
 	Changed             []string `json:"changed,omitempty"`
@@ -55,24 +56,28 @@ type UpdateAnalysisNodeAgentOutput struct {
 //
 // 描述里写清适用节点类型、可更新字段、「更新后默认运行」，以及 agent 命令节点的
 // 产物如何被系统登记为 get_analysis_node 的 output_files、要新增 / 调整登记产物时
-// 应改 command 后重跑（而不是新建节点）。
+// 应改 code 后重跑（而不是新建节点）。
 func updateAnalysisNodeAgentDescription() string {
 	return `## 用途
 
-更新 Agent 命令节点（creation_source=agent，无绑定脚本，run.sh 由 Agent 生成），默认更新后运行。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
+更新 Agent 命令节点（creation_source=agent，无绑定脚本；脚本正文在节点工作目录的 main.sh / main.R / main.py，run.sh 由脚本派生），默认更新后运行。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 
 ## 入参
 
 - **analysis_node_id**（必填）：要更新的节点 ID（整数，字符串以保精度）。
 - 下列可更新字段至少给出一个，未给出的保持原值：
   - **node_name**：新的节点名称；
-  - **command**：新的 shell 命令（多行可用换行分隔），会写入节点 run.sh；
+  - **code**：新的脚本正文（整体覆盖 main.sh / main.R / main.py）；
   - **container_template_id**：新的容器模板 ID（必须是已存在的容器模板）；
-  - **file / content / old_string / new_string**：直接编辑 run.sh（content 整体覆盖，或 old_string → new_string 唯一替换）。
+  - **file / content / old_string / new_string**：直接编辑脚本文件（file 固定 script_file；content 整体覆盖，或 old_string → new_string 唯一替换）。
 - **run**（可选，默认 true）：为 true 时更新成功后立即运行并等待结束，返回状态、执行日志与日志路径；为 false 时只更新不运行（之后可用 run_analysis_node）。
 - **timeout_seconds**（可选，默认 600；run=false 时忽略）。
 
-command 会直接写入节点 run.sh（命令不落库），并重建 env.sh / params.json、清空节点输出目录（output）。
+## 不要编辑 run.sh
+
+run.sh 是系统按节点语言（shell / R / python）从脚本生成的派生产物，每次准备运行都会重建，直接改它会在下次运行时被覆盖。要改执行行为，请改 code 或 file=script_file 指向的脚本文件。
+
+更新脚本后会重建 env.sh / params.json / run.sh，并清空节点输出目录（output）。
 
 ## 产物登记（output_files）：让文件出现在 get_analysis_node 的结果里
 
@@ -80,8 +85,8 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 
 要让新增 / 修改后的产物出现在 output_files 中：
 
-1. 用 command（或 file/old_string/new_string 编辑 run.sh）让命令把产物写到 workspace_dir/output/ 下；
-2. 在命令最后写 output/outputs.json（key 为语义化名称，value 为产物绝对路径）；
+1. 用 code（或 file/old_string/new_string 编辑脚本）让脚本把产物写到 workspace_dir/output/ 下；
+2. 在脚本最后写 output/outputs.json（key 为语义化名称，value 为产物绝对路径）；
 3. 保持 run=true（默认）重新运行。运行失败或路径不存在的条目不登记。
 
 未登记进 outputs.json 的文件不会出现在 output_files 里，也无法被下游节点 / 数据集直接引用。`
@@ -90,14 +95,14 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 // UpdateAnalysisNodeAgent 返回一个「更新 Agent 命令节点」工具。
 //
 // 适用节点类型：仅 creation_source=agent（get_analysis_node 返回 node_type=agent）的
-// 命令型节点，即 create_analysis_node_agent 创建、无绑定脚本、run.sh 由 Agent 生成的节点。
-// script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
+// 命令型节点，即 create_analysis_node_agent 创建、无绑定脚本、脚本写在 main.sh /
+// main.R / main.py 的节点。script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 //
 // 行为：
-//   - analysis_node_id 必填；node_name / command / container_template_id 至少给出一个；
+//   - analysis_node_id 必填；node_name / code / container_template_id 至少给出一个；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），节点必须属于当前激活项目；
 //   - 只更新给出的字段，未给出的保持原值；
-//   - command 会直接写入节点 run.sh（命令不落库），并重建 env.sh / params.json、
+//   - code 写入节点脚本文件（脚本正文不落库），并重建 env.sh / params.json / run.sh、
 //     清空节点输出目录（output）；
 //   - run 可选且默认为 true：更新成功后立即运行该节点并等待结束，返回状态与执行日志；
 //     run=false 时只更新节点，不提交运行。
@@ -110,12 +115,12 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 		tool.Schema("更新 agent（命令）节点的入参", map[string]any{
 			"analysis_node_id": tool.StringProperty("要更新的分析节点 ID（必填，整数，字符串以保精度）。"),
 			"node_name":        tool.StringProperty("新的节点名称，留空表示不修改。"),
-			"command":          tool.StringProperty("新的 shell 命令（多行可用换行分隔），留空表示不修改。命令会写入节点 run.sh，更新后立即生效。"),
+			"code":             tool.StringProperty("新的脚本正文（整体覆盖 main.sh / main.R / main.py），留空表示不修改。更新后立即生效。"),
 			"container_template_id": tool.StringProperty(
 				"新的容器模板 ID（整数，字符串以保精度），留空表示不修改；给出时必须是已存在的容器模板。"),
-			"file":            tool.StringProperty("要直接编辑的文件：command（run.sh）。留空表示不改文件。"),
-			"content":         tool.StringProperty("整体覆盖 run.sh 正文；与 old_string/new_string 二选一。"),
-			"old_string":      tool.StringProperty("文本替换模式：要替换的原文，必须在 run.sh 中唯一出现。"),
+			"file":            tool.StringProperty("要直接编辑的文件：script_file（节点脚本 main.sh / main.R / main.py）。留空表示不改文件。"),
+			"content":         tool.StringProperty("整体覆盖脚本正文；与 old_string/new_string 二选一。"),
+			"old_string":      tool.StringProperty("文本替换模式：要替换的原文，必须在脚本中唯一出现。"),
 			"new_string":      tool.StringProperty("文本替换模式：替换后的文本。"),
 			"run":             tool.BooleanProperty("是否在更新后立即运行，可选，默认 true。传 false 时只更新节点，不提交运行。"),
 			"timeout_seconds": tool.IntegerProperty("等待节点完成的超时（秒），可选，默认 600；run=false 时忽略。"),
@@ -132,7 +137,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 			}
 
 			name := strings.TrimSpace(in.NodeName)
-			command := strings.TrimSpace(in.Command)
+			code := strings.TrimSpace(in.Code)
 
 			var templateID *int64
 			if strings.TrimSpace(in.ContainerTemplateID) != "" {
@@ -146,7 +151,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				templateID = &id
 			}
 
-			file, err := parseResourceFile(in.File, UpdateAnalysisNodeAgentToolName, runtimecontext.ResourceFileCommand)
+			file, err := parseResourceFile(in.File, UpdateAnalysisNodeAgentToolName, runtimecontext.ResourceFileScript)
 			if err != nil {
 				return UpdateAnalysisNodeAgentOutput{}, err
 			}
@@ -155,15 +160,15 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				return UpdateAnalysisNodeAgentOutput{}, err
 			}
 
-			if name == "" && command == "" && templateID == nil && edit.IsZero() {
-				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: at least one of node_name / command / container_template_id / file edit must be provided", UpdateAnalysisNodeAgentToolName)
+			if name == "" && code == "" && templateID == nil && edit.IsZero() {
+				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: at least one of node_name / code / container_template_id / file edit must be provided", UpdateAnalysisNodeAgentToolName)
 			}
 
 			if updater == nil {
 				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: analysis node updater is not available in this runtime", UpdateAnalysisNodeAgentToolName)
 			}
 
-			preview, err := previewUpdateAnalysisNodeAgent(ctx, browser, projectID, nodeID, command, edit)
+			preview, err := previewUpdateAnalysisNodeAgent(ctx, browser, projectID, nodeID, code, edit)
 			if err != nil {
 				return UpdateAnalysisNodeAgentOutput{AnalysisNodeID: nodeID, Error: err.Error()}, nil
 			}
@@ -183,8 +188,8 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 			if name != "" {
 				input.NodeName = &name
 			}
-			if command != "" {
-				input.Command = &command
+			if code != "" {
+				input.Code = &code
 			}
 
 			result, err := updater.UpdateAgentAnalysis(ctx, input)
@@ -204,9 +209,10 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 			out := UpdateAnalysisNodeAgentOutput{
 				AnalysisNodeID:      result.AnalysisNodeID,
 				NodeName:            result.NodeName,
-				Command:             result.Command,
+				Code:                result.Code,
 				ContainerTemplateID: result.ContainerTemplateID,
 				WorkspaceDir:        result.WorkspaceDir,
+				ScriptPath:          result.ScriptPath,
 				CommandPath:         result.CommandPath,
 				ParamsPath:          result.ParamsPath,
 				Changed:             result.Changed,
@@ -242,31 +248,28 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 	)
 }
 
-// previewUpdateAnalysisNodeAgent 生成批准前预览：run.sh 旧内容 → 新内容的 diff。
+// previewUpdateAnalysisNodeAgent 生成批准前预览：节点脚本旧内容 → 新内容的 diff。
 //
-// 旧内容通过浏览器直接读取（命令不再落库）；读取失败时退化为「新增 / 覆盖 run.sh」的预览。
-func previewUpdateAnalysisNodeAgent(ctx context.Context, browser runtimecontext.AnalysisNodeBrowser, projectID, nodeID int64, command string, edit runtimecontext.ResourceFileEdit) (tool.PermissionPreview, error) {
-	if edit.IsZero() && strings.TrimSpace(command) == "" {
+// 旧内容通过浏览器直接读取（脚本正文不落库）；读取失败时退化为「新增 / 覆盖脚本」的预览。
+func previewUpdateAnalysisNodeAgent(ctx context.Context, browser runtimecontext.AnalysisNodeBrowser, projectID, nodeID int64, code string, edit runtimecontext.ResourceFileEdit) (tool.PermissionPreview, error) {
+	if edit.IsZero() && strings.TrimSpace(code) == "" {
 		return tool.PermissionPreview{}, nil
 	}
 	if browser == nil {
 		// 无浏览器时退化为「无旧值」的预览，不影响授权与写入本身。
 		if !edit.IsZero() && edit.Content != nil {
-			return textDiffPreview("run.sh", "", runScriptContent(*edit.Content)), nil
+			return textDiffPreview(nodeScriptPath("", "", ""), "", nodeScriptContent(*edit.Content)), nil
 		}
 		if edit.IsZero() {
-			return textDiffPreview("run.sh", "", runScriptContent(command)), nil
+			return textDiffPreview(nodeScriptPath("", "", ""), "", nodeScriptContent(code)), nil
 		}
 		return tool.PermissionPreview{}, nil
 	}
-	current, err := browser.ReadAnalysisNodeFile(ctx, projectID, nodeID, runtimecontext.ResourceFileCommand)
+	current, err := browser.ReadAnalysisNodeFile(ctx, projectID, nodeID, runtimecontext.ResourceFileScript)
 	if err != nil {
 		return tool.PermissionPreview{}, err
 	}
-	path := current.Path
-	if path == "" {
-		path = runScriptPath("", "")
-	}
+	path := nodeScriptPath(current.Path, "", "")
 	after := ""
 	if !edit.IsZero() {
 		after, err = edit.Apply(current.Content)
@@ -274,7 +277,7 @@ func previewUpdateAnalysisNodeAgent(ctx context.Context, browser runtimecontext.
 			return tool.PermissionPreview{}, err
 		}
 	} else {
-		after = runScriptContent(command)
+		after = nodeScriptContent(code)
 	}
 	return textDiffPreview(path, current.Content, after), nil
 }

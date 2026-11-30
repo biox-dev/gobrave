@@ -221,8 +221,9 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 
 ## 产物输出目录（create_analysis_node_agent）
 
-- `create_analysis_node_agent` 的 `command` 即节点工作目录下的 run.sh，工作目录就是工具返回的
-  `workspace_dir`。命令必须以 `mkdir -p output` 开头，把**所有结果文件统一写入运行目录下的
+- `create_analysis_node_agent` 的 `code` 会写入节点工作目录下的 `main.sh` / `main.R` / `main.py`
+  （由 `language` 决定，默认 shell），工作目录就是工具返回的 `workspace_dir`；`run.sh` 由系统按语言从
+  脚本生成，不要直接编辑。脚本必须先 `mkdir -p output`，把**所有结果文件统一写入运行目录下的
   `output/`**。
 - **重要文件（最终交付产物、结果表、报告、图等）必须直接放在 `output/` 第一级**，即写成
   `output/<文件名>`，不要在 `output/` 下再套子目录。子目录只允许存放中间文件 / 临时文件
@@ -236,9 +237,10 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 `create_analysis_node_agent` 返回 `success=false` 或带 `error` 时，先读 `log_path` 定位原因，然后在
 原有节点上修复，不要反复新建节点。修复方式二选一：
 
-- 直接修改返回的 `command_path`（节点工作目录下的 run.sh）文件内容，再调用 `run_analysis_node`
-  （`analysis_node_id` 用返回的 `agent_analysis_id`）重新运行；节点每次运行都会执行最新的 run.sh。
-- 或调用 `update_analysis_node_agent`（`analysis_node_id` + 新的 `command`）更新命令（会重写 run.sh）；
+- 直接修改返回的 `script_path`（节点工作目录下的 main.sh / main.R / main.py）文件内容，再调用
+  `run_analysis_node`（`analysis_node_id` 用返回的 `agent_analysis_id`）重新运行；系统每次运行前都会
+  按语言从脚本重新生成 run.sh。
+- 或调用 `update_analysis_node_agent`（`analysis_node_id` + 新的 `code`）更新脚本（会重建 run.sh）；
   它默认更新后立即运行并返回 status / success / log，无需再调用 `run_analysis_node`
   （只想更新、稍后再运行时传 `run=false`）。
 

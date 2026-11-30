@@ -170,23 +170,25 @@ func NewAnalysisNodeFromScript(
 
 // CommandNodeSpec 描述「由 Agent 会话构建一个命令型分析节点」所需的事实。
 //
-// 命令节点没有脚本：容器模板与 run.sh 正文都由节点自身承载，因此不需要 io_schema。
-// 注意：Command 不再落库（AnalysisNode 没有 Command 字段），这里只做非空校验；
-// 调用方拿到节点后需自行调用 prepare.WriteCommandRunScript 写入 run.sh。
+// 命令节点不绑定脚本：容器模板由节点承载，脚本正文写在 node.ScriptFile()
+// （main.sh / main.R / main.py），run.sh 由语言派生（见 prepare.writeNodeCommand），
+// 因此不需要 io_schema。
 type CommandNodeSpec struct {
 	// ProjectID 是节点所属项目（必须为正数）。
 	ProjectID int64
 	// ContainerTemplateID 是该节点使用的容器模板（go_container_template_definition 主键）。
 	ContainerTemplateID int64
-	// Command 是待写入 run.sh 的 shell 命令（仅用于校验）。
-	Command string
+	// Language 是节点脚本语言（shell / R / python）；为空时按 shell。
+	Language types.ScriptLanguage
+	// Code 是待写入节点脚本文件的正文（仅用于校验，落盘由调用方完成）。
+	Code string
 	// NodeName 是节点名称，为空时回落到 "agent-analysis"。
 	NodeName string
 	// BaseDir 是存储根目录（为空时用 "."）。
 	BaseDir string
 }
 
-// NewAnalysisNodeFromCommand 由 Agent 会话的「容器模板 + 命令」构建一个尚未落库的命令节点。
+// NewAnalysisNodeFromCommand 由 Agent 会话的「容器模板 + 语言 + 脚本正文」构建一个尚未落库的命令节点。
 //
 // 与脚本节点共用同一套派生口径：工作目录仍为 joinNodeWorkspace(...)，其余路径由它派生，
 // 状态 ready、executor container，运行 / 停止完全复用通用节点链路。
@@ -197,9 +199,15 @@ func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, erro
 	if spec.ContainerTemplateID <= 0 {
 		return nil, fmt.Errorf("container_template_id is required")
 	}
-	command := strings.TrimSpace(spec.Command)
-	if command == "" {
-		return nil, fmt.Errorf("command is required")
+	if strings.TrimSpace(spec.Code) == "" {
+		return nil, fmt.Errorf("code is required")
+	}
+	language := spec.Language
+	if language == "" {
+		language = types.ScriptLanguageShell
+	}
+	if types.NormalizeScriptLanguage(string(language)) == "" {
+		return nil, fmt.Errorf("unsupported language %q (supported: shell / R / python)", language)
 	}
 	nodeName := strings.TrimSpace(spec.NodeName)
 	if nodeName == "" {
@@ -212,6 +220,7 @@ func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, erro
 		ProjectID:              spec.ProjectID,
 		NodeID:                 "node-" + uuid.NewString(),
 		NodeName:               nodeName,
+		Language:               types.NormalizeScriptLanguage(string(language)),
 		ContainerTemplateID:    spec.ContainerTemplateID,
 		InputsPatterns:         types.JSONMap{},
 		OutputPatterns:         types.JSONMap{},

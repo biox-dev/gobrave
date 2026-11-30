@@ -13,19 +13,21 @@ import (
 
 // createCommandNodeRequest 是「手动创建命令型分析节点」的入参。
 //
-// 与内置工具 create_analysis_node_agent 的入参保持一致：节点没有脚本，容器模板与 run.sh
-// 正文都由节点自身承载。run=true 时创建后立即提交执行。
+// 与内置工具 create_analysis_node_agent 的入参保持一致：节点不绑定脚本，容器模板由节点承载，
+// 脚本正文写到 main.sh / main.R / main.py（由 language 决定）。run=true 时创建后立即提交执行。
 type createCommandNodeRequest struct {
 	Name                string `json:"name" binding:"required"`
 	ContainerTemplateID string `json:"container_template_id" binding:"required"`
-	Command             string `json:"command" binding:"required"`
+	Language            string `json:"language"` // shell（默认）/ R / python
+	Code                string `json:"code" binding:"required"`
 	Run                 bool   `json:"run"`
 }
 
-// CreateCommandAnalysisNode 手动创建一个命令型 AnalysisNode（无脚本）。
+// CreateCommandAnalysisNode 手动创建一个命令型 AnalysisNode（无绑定脚本）。
 //
-// 它等价于 Agent 工具 create_analysis_node_agent 的「建节点 + 写 run.sh」，只是由用户在
-// 分析节点列表里主动触发；节点创建后与普通分析节点共用运行 / 停止 / 日志链路。
+// 它等价于 Agent 工具 create_analysis_node_agent 的「建节点 + 写节点脚本」，只是由用户在
+// 分析节点列表里主动触发；run.sh 由 Prepare 按语言从脚本生成，节点创建后与普通分析节点
+// 共用运行 / 停止 / 日志链路。
 func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 	userID, ok := getCurrentUserID(c)
 	if !ok {
@@ -51,7 +53,8 @@ func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 	node, err := analysisform.NewAnalysisNodeFromCommand(analysisform.CommandNodeSpec{
 		ProjectID:           project.ID,
 		ContainerTemplateID: templateID,
-		Command:             strings.TrimSpace(req.Command),
+		Language:            types.NormalizeScriptLanguage(req.Language),
+		Code:                strings.TrimSpace(req.Code),
 		NodeName:            strings.TrimSpace(req.Name),
 		BaseDir:             standaloneStorageBaseDir(h.config),
 	})
@@ -64,6 +67,12 @@ func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to create command analysis node").WithDetails(err.Error()))
 		return
 	}
+	// 脚本正文写入节点脚本文件（main.sh / main.R / main.py）；run.sh 由 Prepare 按语言生成。
+	if err := prepare.WriteNodeScript(node.ScriptFile(), req.Code); err != nil {
+		_ = h.analysisRepo.DeleteAnalysisNodeByID(c.Request.Context(), node.ID)
+		c.Error(errors.NewInternalServerError("failed to write command analysis node script").WithDetails(err.Error()))
+		return
+	}
 	if h.preparer != nil {
 		if err := h.preparer.Prepare(prepare.WithSkipCleanOutput(c.Request.Context()), node); err != nil {
 			// 节点已落库但运行期文件生成失败：回滚记录，避免留下跑不通的空节点。
@@ -71,12 +80,6 @@ func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 			c.Error(errors.NewInternalServerError("failed to prepare command analysis node").WithDetails(err.Error()))
 			return
 		}
-	}
-	// 命令不再落库：Prepare 只建目录 / params.json / env.sh，run.sh 由这里直接写入。
-	if err := prepare.WriteCommandRunScript(node.CommandFile(), req.Command); err != nil {
-		_ = h.analysisRepo.DeleteAnalysisNodeByID(c.Request.Context(), node.ID)
-		c.Error(errors.NewInternalServerError("failed to write command analysis node run.sh").WithDetails(err.Error()))
-		return
 	}
 
 	if req.Run && h.nodeOrchestrator != nil {

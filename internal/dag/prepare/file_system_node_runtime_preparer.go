@@ -161,9 +161,9 @@ func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types
 
 // prepareCommandNode 为 Agent 命令节点准备运行期文件。
 //
-// 命令节点没有脚本 / io_schema：params.json 只带公共路径参数，不需要脚本软链与
-// RunScriptBuilder。run.sh 不在这里生成 —— 命令不再落库，由创建 / 更新入口直接写盘
-// （见 WriteCommandRunScript），Prepare 只负责目录、params.json 与 env.sh。
+// 命令节点没有绑定脚本 / io_schema：params.json 只带公共路径参数，不需要脚本软链。
+// 脚本正文由创建 / 更新入口写入 node.ScriptFile()（main.sh / main.R / main.py），
+// run.sh 由 writeNodeCommand 按节点语言生成，因此 Prepare 每次都重建 run.sh。
 func (p *FileSystemNodeRuntimePreparer) prepareCommandNode(ctx context.Context, node *types.AnalysisNode) error {
 	project, err := p.projectRepo.GetProjectByID(ctx, node.ProjectID)
 	if err != nil {
@@ -193,6 +193,10 @@ func (p *FileSystemNodeRuntimePreparer) prepareCommandNode(ctx context.Context, 
 	projectDir := utils.GetProjectDir(p.baseDir(), project.ID)
 	if err := p.WriteEnvFile(ctx, utils.GetAnalysisNodeEnvFile(node.Dir()), node, projectDir); err != nil {
 		return fmt.Errorf("write env.sh failed: %w", err)
+	}
+	// run.sh 是派生产物：由节点脚本（main.sh / main.R / main.py）与语言生成。
+	if err := p.writeNodeCommand(node, paramsPayload); err != nil {
+		return err
 	}
 
 	if !shouldSkipCleanOutput(ctx) {
@@ -261,11 +265,34 @@ func (p *FileSystemNodeRuntimePreparer) resolveBaseParams(ctx context.Context, n
 	return p.buildNodeParams(ctx, node, analysis)
 }
 
+// WriteCommand 为脚本节点生成 run.sh：脚本类型取自绑定脚本（r / python / shell / qmd / jupyter）。
 func (p *FileSystemNodeRuntimePreparer) WriteCommand(node *types.AnalysisNode, scriptType, scriptPath, scriptWorkspacePath string, params map[string]any) error {
+	return p.writeRunScript(node, scriptType, scriptPath, scriptWorkspacePath, params)
+}
 
+// writeNodeCommand 为命令型节点生成 run.sh：脚本类型取自节点语言，脚本就是 node.ScriptFile()
+// （main.sh / main.R / main.py）。
+//
+// 命令节点没有绑定脚本，run.sh 是派生产物，每次 Prepare 都按语言重建，
+// 因此 Agent 只编辑脚本文件、不改 run.sh：
+//   - shell：直接执行脚本正文（支持 pongo2 模板渲染）；
+//   - R / python：Rscript main.R / python main.py，并传入 params.json 与 output 目录。
+func (p *FileSystemNodeRuntimePreparer) writeNodeCommand(node *types.AnalysisNode, params map[string]any) error {
+	scriptPath := node.ScriptFile()
+	if scriptPath == "" {
+		return fmt.Errorf("node script file is unknown: unsupported language %q", node.Language)
+	}
+	return p.writeRunScript(node, string(node.Language), scriptPath, scriptPath, params)
+}
+
+// writeRunScript 读取脚本正文、按脚本类型解析 RunScriptBuilder，并把生成的 run.sh 写盘。
+func (p *FileSystemNodeRuntimePreparer) writeRunScript(node *types.AnalysisNode, scriptType, scriptPath, scriptWorkspacePath string, params map[string]any) error {
 	scriptContent, err := os.ReadFile(scriptPath)
 	if err != nil {
-		return fmt.Errorf("read script file failed: %w", err)
+		return fmt.Errorf("read script file %s failed: %w", scriptPath, err)
+	}
+	if p.builders == nil {
+		return fmt.Errorf("run script builder registry is not configured")
 	}
 	builder := p.builders.Resolve(scriptType)
 	if builder == nil {
