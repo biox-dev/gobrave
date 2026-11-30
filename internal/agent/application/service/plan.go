@@ -163,7 +163,7 @@ func planProgressSummary(items []PlanItem) map[string]int {
 	return summary
 }
 
-// NormalizePlanItems 清洗计划节点树：补齐 ID、去空白、丢弃空标题、校验来源类型、
+// NormalizePlanItems 清洗计划节点树：补齐 ID、去空白、丢弃空标题、
 // 断开悬空 / 自引用的父节点（提升为根）、补默认状态。同级顺序由调用方维护。
 func NormalizePlanItems(items []PlanItem) []PlanItem {
 	if len(items) == 0 {
@@ -185,12 +185,6 @@ func NormalizePlanItems(items []PlanItem) []PlanItem {
 			continue
 		}
 		item.Summary = strings.TrimSpace(item.Summary)
-		if !item.Source.Valid() {
-			item.Source = PlanSourceCustom
-		}
-		if item.Source == PlanSourceCustom {
-			item.SourceID = 0
-		}
 		if _, ok := existing[item.ParentID]; !ok || item.ParentID == item.ID {
 			item.ParentID = 0
 		}

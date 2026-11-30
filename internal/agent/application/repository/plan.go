@@ -68,8 +68,6 @@ func syncPlanItems(tx *gorm.DB, plan *agent.AgentPlan) error {
 				"parent_id":  item.ParentID,
 				"title":      item.Title,
 				"summary":    item.Summary,
-				"source":     item.Source,
-				"source_id":  item.SourceID,
 				"sort_order": item.SortOrder,
 				"updated_at": item.UpdatedAt,
 			})

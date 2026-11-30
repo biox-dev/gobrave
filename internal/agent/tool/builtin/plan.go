@@ -46,13 +46,10 @@ const (
 // PlanItemInput 是计划节点的工具入参。
 type PlanItemInput struct {
 	// ItemID 可为空：新节点留空由后端生成，更新已有节点时传 get_plan 返回的 id。
-	ItemID   string `json:"item_id,omitempty"`
-	ParentID string `json:"parent_id,omitempty"`
-	Title    string `json:"title"`
-	Summary  string `json:"summary,omitempty"`
-	// Source 取 custom / analysis / analysis_node / script / workflow，与会话资源类型一致。
-	Source    string `json:"source,omitempty"`
-	SourceID  string `json:"source_id,omitempty"`
+	ItemID    string `json:"item_id,omitempty"`
+	ParentID  string `json:"parent_id,omitempty"`
+	Title     string `json:"title"`
+	Summary   string `json:"summary,omitempty"`
 	SortOrder int    `json:"sort_order,omitempty"`
 }
 
@@ -78,12 +75,12 @@ type PlanBrief struct {
 
 // CreatePlan 创建计划（也可一次性写入完整节点树）。
 //
-// 写操作在执行前先算出计划预览（节点标题 + 来源资源 ID）请求用户批准，
+// 写操作在执行前先算出计划预览（节点标题 + 层级）请求用户批准，
 // 落库后再把「本会话 ↔ 计划」关联写进会话资源表（多会话协作时每个会话各一条）。
 func CreatePlan(svc planService, linker planSessionLinker) tool.Tool {
 	return tool.NewFunc(
 		CreatePlanToolName,
-		"Create a plan in the CURRENT project: a tree of steps (items) where each step may reference a session resource by source + source_id. The plan stores NO resource details — only titles and resource IDs; use get_plan to read it back and then fetch each resource with its own tool. Call list_session_resources first to get real resource IDs. Use it for multi-session work; a report can later be written by reading this plan (and others) with get_plan.",
+		"Create a plan in the CURRENT project: a tree of steps (items) with title, summary, parent_id and sort_order. The plan stores only the step structure, never resource details. Use get_plan to read it back. Use it for multi-session work; a report can later be written by reading this plan (and others) with get_plan.",
 		tool.Schema("创建计划的入参", map[string]any{
 			"title": tool.StringProperty("计划标题（必填）。"),
 			"goal":  tool.StringProperty("计划目标 / 执行要求（可选）。"),
@@ -120,7 +117,7 @@ func UpdatePlan(svc planService, linker planSessionLinker) tool.Tool {
 func GetPlan(svc planService) tool.Tool {
 	return tool.NewFunc(
 		GetPlanToolName,
-		"Get one plan by plan_id: title, goal and the item tree with source / source_id. Items only carry resource IDs, never resource details — fetch each referenced resource with its own tool (get_analysis_node / get_script / get_workflow / get_analysis_workflow) when you need the actual results.",
+		"Get one plan by plan_id: title, goal and the item tree (id, parent_id, title, summary, sort_order, status). The plan stores only the step structure, never resource details.",
 		tool.Schema("读取计划的入参", map[string]any{
 			"plan_id": tool.StringProperty("计划 ID（必填，支持 @plan:<id> 形式）。"),
 		}, "plan_id"),
@@ -201,6 +198,9 @@ func DeletePlan(svc planService) tool.Tool {
 }
 
 // ReportPlanProgress 上报计划节点的执行状态（pending / in_progress / completed / skipped）。
+//
+// 一次调用可上报多个节点：只传本次状态发生变化的节点（items 数组），
+// 不需要重发整棵树，也不会误伤未提及的节点。
 //
 // 这是执行过程中的「进度上报」，不是内容写操作：它只改运行态，不动计划结构，
 // 因此**不请求写授权**——否则 agent 每推进一步都会弹一次确认，把循环打断。
@@ -304,7 +304,7 @@ func newPlanOutput(ctx context.Context, plan *agenttypes.AgentPlan) PlanOutput {
 // savePlanFromInput 把工具入参转为计划实体并保存（新建或覆盖）。
 //
 // 顺序：校验入参 → 算出计划预览并请求写授权 → 落库 → 记录会话资源关联。
-// 授权放在落库之前，因此被拒绝时不会留下任何写入；预览里的节点标题 / 来源 ID
+// 授权放在落库之前，因此被拒绝时不会留下任何写入；预览里的节点标题 / 层级
 // 就是用户批准前能看到的内容（计划不落文件，没有 diff 可用）。
 func savePlanFromInput(ctx context.Context, svc planService, linker planSessionLinker, toolName string, planID int64, in planWriteInput) (PlanOutput, error) {
 	if svc == nil {
@@ -350,7 +350,7 @@ func savePlanFromInput(ctx context.Context, svc planService, linker planSessionL
 //
 // 计划没有磁盘文件，因此不用 unified diff（Diff 里的行会被前端当作代码着色）；
 // 这里把节点树以缩进文本写进 Diff，并附一个可读的伪路径，让用户在批准前
-// 看清「将创建 / 覆盖哪些步骤、每步引用哪个资源」。
+// 看清「将创建 / 覆盖哪些步骤」。
 func previewPlan(title, goal string, items []agenttypes.PlanItem) tool.PermissionPreview {
 	var b strings.Builder
 	fmt.Fprintf(&b, "+ # %s\n", title)
@@ -361,11 +361,7 @@ func previewPlan(title, goal string, items []agenttypes.PlanItem) tool.Permissio
 	depth := planItemDepths(items)
 	for _, item := range items {
 		indent := strings.Repeat("  ", depth[item.ID])
-		source := "custom"
-		if item.Source != "" && item.Source != agenttypes.PlanSourceCustom && item.SourceID > 0 {
-			source = fmt.Sprintf("%s:%d", item.Source, item.SourceID)
-		}
-		fmt.Fprintf(&b, "+ %s- %s (%s)\n", indent, item.Title, source)
+		fmt.Fprintf(&b, "+ %s- %s\n", indent, item.Title)
 	}
 	return tool.PermissionPreview{FilePath: "plan.md", Diff: b.String()}
 }
@@ -406,7 +402,6 @@ func toPlanItems(in []PlanItemInput) ([]agenttypes.PlanItem, error) {
 		step := agenttypes.PlanItem{
 			Title:     item.Title,
 			Summary:   item.Summary,
-			Source:    agenttypes.PlanSource(strings.ToLower(strings.TrimSpace(item.Source))),
 			SortOrder: item.SortOrder,
 		}
 		if strings.TrimSpace(item.ItemID) != "" {
@@ -422,13 +417,6 @@ func toPlanItems(in []PlanItemInput) ([]agenttypes.PlanItem, error) {
 				return nil, err
 			}
 			step.ParentID = id
-		}
-		if strings.TrimSpace(item.SourceID) != "" {
-			id, err := parsePositiveID(item.SourceID, "source_id")
-			if err != nil {
-				return nil, err
-			}
-			step.SourceID = id
 		}
 		out = append(out, step)
 	}
@@ -447,8 +435,6 @@ func planItemsProperty() map[string]any {
 				"parent_id":  tool.StringProperty("父节点 ID（根节点留空）。"),
 				"title":      tool.StringProperty("节点标题（必填）。"),
 				"summary":    tool.StringProperty("该步骤要做什么（可选）。"),
-				"source":     tool.StringProperty("来源：custom（无资源）| analysis | analysis_node | script | workflow。"),
-				"source_id":  tool.StringProperty("来源资源 ID（source=custom 时留空）。来自 list_session_resources。"),
 				"sort_order": map[string]any{"type": "integer", "description": "同级顺序（从 0 开始）。"},
 			},
 			"required": []string{"title"},

@@ -15,9 +15,9 @@ import (
 
 // 计划（plan）HTTP 层。
 //
-// 计划是 agent 的通用产物（按树组织的步骤，可引用会话资源 ID），不是报告的一部分：
+// 计划是 agent 的通用产物（按树组织的步骤），不是报告的一部分：
 // agent 通过 create/list/get/update/delete_plan 工具读写，前端通过这组接口渲染
-// 可拖拽的节点树。计划不保存资源详情，节点只带 source + source_id。
+// 可拖拽的节点树。计划只保存步骤结构，不保存资源详情。
 
 type planDetailRequest struct {
 	ID int64 `form:"id" binding:"required"`

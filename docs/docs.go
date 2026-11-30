@@ -17992,13 +17992,6 @@ const docTemplate = `{
                 "sort_order": {
                     "type": "integer"
                 },
-                "source": {
-                    "$ref": "#/definitions/types.PlanSource"
-                },
-                "source_id": {
-                    "type": "string",
-                    "example": "0"
-                },
                 "status": {
                     "description": "Status 是节点执行状态（空值等价于 pending）。",
                     "allOf": [
@@ -18031,23 +18024,6 @@ const docTemplate = `{
                 "PlanItemInProgress",
                 "PlanItemCompleted",
                 "PlanItemSkipped"
-            ]
-        },
-        "types.PlanSource": {
-            "type": "string",
-            "enum": [
-                "custom",
-                "analysis",
-                "analysis_node",
-                "script",
-                "workflow"
-            ],
-            "x-enum-varnames": [
-                "PlanSourceCustom",
-                "PlanSourceAnalysis",
-                "PlanSourceAnalysisNode",
-                "PlanSourceScript",
-                "PlanSourceWorkflow"
             ]
         },
         "types.Profile": {

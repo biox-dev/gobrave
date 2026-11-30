@@ -31,12 +31,11 @@ type SessionResourceBrief struct {
 
 // ListSessionResources 列当前会话产出的资源（脚本 / 工作流 / 分析节点 / 分析运行 / 报告）。
 //
-// 简单任务（单个会话完成）中，agent 用它拿到本会话的资源 ID，然后直接写报告；
-// 复杂任务中，它用于把本会话资源登记进大纲章节的 source_id。
+// agent 用它确认本会话产出了哪些资源，再用资源 ID 逐个读取详情后撰写报告。
 func ListSessionResources(svc sessionResourceLister) tool.Tool {
 	return tool.NewFunc(
 		ListSessionResourcesToolName,
-		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report) with their IDs. Use the returned IDs to fill report plan section source_id, or to decide what to summarize when writing a report for a simple single-session task.",
+		"List resources produced by the CURRENT session (script / workflow / analysis_node / analysis / project_report) with their IDs. Use the returned IDs to read each resource with its own tool when you need the actual results.",
 		tool.Schema("列出当前会话资源的入参", map[string]any{}),
 		func(ctx context.Context, _ struct{}) (SessionResourceListOutput, error) {
 			sessionID := tool.SessionIDFrom(ctx)

@@ -31,18 +31,16 @@ func (s PlanItemStatus) Valid() bool {
 // ParentID 指向同一计划内的父节点（0 表示根），SortOrder 为同级顺序：前端据此渲染
 // 可拖拽的树，agent 据此按顺序执行 / 撰写。
 //
-// 结构与运行态在**同一行**、按列更新：update_plan 只写结构列（标题 / 来源 / 排序 /
-// 父子），report_plan_progress 只写 status 列，因此用户编辑计划不会清掉执行进度。
+// 结构与运行态在**同一行**、按列更新：update_plan 只写结构列（标题 / 排序 / 父子），
+// report_plan_progress 只写 status 列，因此用户编辑计划不会清掉执行进度。
 type PlanItem struct {
 	// ID 是节点主键（雪花 ID），也是「执行结果 ↔ 计划节点」关联的引用目标。
-	ID        int64      `json:"id,string" gorm:"column:id;primaryKey;type:bigint;autoIncrement:false"`
-	PlanID    int64      `json:"plan_id,string" gorm:"column:plan_id;type:bigint;not null;index"`
-	ParentID  int64      `json:"parent_id,string" gorm:"column:parent_id;type:bigint;not null"`
-	Title     string     `json:"title" gorm:"column:title;type:varchar(255);not null"`
-	Summary   string     `json:"summary,omitempty" gorm:"column:summary;type:text"`
-	Source    PlanSource `json:"source" gorm:"column:source;type:varchar(32)"`
-	SourceID  int64      `json:"source_id,string" gorm:"column:source_id;type:bigint"`
-	SortOrder int        `json:"sort_order" gorm:"column:sort_order;type:int;not null"`
+	ID        int64  `json:"id,string" gorm:"column:id;primaryKey;type:bigint;autoIncrement:false"`
+	PlanID    int64  `json:"plan_id,string" gorm:"column:plan_id;type:bigint;not null;index"`
+	ParentID  int64  `json:"parent_id,string" gorm:"column:parent_id;type:bigint;not null"`
+	Title     string `json:"title" gorm:"column:title;type:varchar(255);not null"`
+	Summary   string `json:"summary,omitempty" gorm:"column:summary;type:text"`
+	SortOrder int    `json:"sort_order" gorm:"column:sort_order;type:int;not null"`
 	// Status 是节点执行状态（空值等价于 pending）。
 	Status PlanItemStatus `json:"status" gorm:"column:status;type:varchar(32);not null;default:pending"`
 	// SessionID 是推进该状态所在的会话，便于多会话协作时追溯「谁做的」。

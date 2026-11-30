@@ -46,8 +46,6 @@ func (f *fakePlanStore) Save(_ context.Context, plan *agenttypes.AgentPlan) erro
 		existing.ParentID = item.ParentID
 		existing.Title = item.Title
 		existing.Summary = item.Summary
-		existing.Source = item.Source
-		existing.SourceID = item.SourceID
 		existing.SortOrder = item.SortOrder
 	}
 	for id := range f.items {

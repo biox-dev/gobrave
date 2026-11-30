@@ -14,41 +14,10 @@ var ErrPlanNotFound = errors.New("plan: not found")
 // ErrPlanItemNotFound 表示节点不存在（或不属于该计划）。
 var ErrPlanItemNotFound = errors.New("plan: item not found")
 
-// PlanSource 标识计划节点的内容来源类型。
+// AgentPlan 是 agent 的计划：一组按树组织的步骤。
 //
-// 取值与 SessionResourceType 一致（custom 除外），因此计划节点可以直接引用
-// 「某个会话产出的资源」；计划只保存来源类型与资源 ID，不保存资源详情——
-// agent 拿到 ID 后自行调用对应工具（get_analysis_node / get_script 等）查询详情。
-type PlanSource string
-
-const (
-	// PlanSourceCustom 是自定义节点（不引用外部资源）。
-	PlanSourceCustom PlanSource = "custom"
-	// PlanSourceAnalysis 指向一次分析运行（Analysis）。
-	PlanSourceAnalysis PlanSource = "analysis"
-	// PlanSourceAnalysisNode 指向一个分析节点（AnalysisNode）。
-	PlanSourceAnalysisNode PlanSource = "analysis_node"
-	// PlanSourceScript 指向一个脚本（Script）。
-	PlanSourceScript PlanSource = "script"
-	// PlanSourceWorkflow 指向一个工作流（Workflow）。
-	PlanSourceWorkflow PlanSource = "workflow"
-)
-
-// Valid 计划来源类型是否是受支持的取值。
-func (s PlanSource) Valid() bool {
-	switch s {
-	case PlanSourceCustom, PlanSourceAnalysis, PlanSourceAnalysisNode,
-		PlanSourceScript, PlanSourceWorkflow:
-		return true
-	default:
-		return false
-	}
-}
-
-// AgentPlan 是 agent 的计划：一组按树组织、可引用会话资源的步骤。
-//
-// 计划本身不生成报告，也不保存资源详情：它只描述「要做哪些步骤、每步依据哪个资源」，
-// 因此 agent 可以跨会话查询它，再按节点来源 ID 去查询资源详情。
+// 计划本身不生成报告，也不保存任何资源详情：它只描述「要做哪些步骤」，
+// 因此 agent 可以跨会话查询它。
 // 报告撰写只是计划的一种消费方式：报告不保存计划 ID，撰写时由 agent 按用户消息
 // 指定的计划（可多份）自行查询并取素材。
 //

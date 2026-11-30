@@ -3284,11 +3284,6 @@ definitions:
         type: string
       sort_order:
         type: integer
-      source:
-        $ref: '#/definitions/types.PlanSource'
-      source_id:
-        example: "0"
-        type: string
       status:
         allOf:
         - $ref: '#/definitions/types.PlanItemStatus'
@@ -3312,20 +3307,6 @@ definitions:
     - PlanItemInProgress
     - PlanItemCompleted
     - PlanItemSkipped
-  types.PlanSource:
-    enum:
-    - custom
-    - analysis
-    - analysis_node
-    - script
-    - workflow
-    type: string
-    x-enum-varnames:
-    - PlanSourceCustom
-    - PlanSourceAnalysis
-    - PlanSourceAnalysisNode
-    - PlanSourceScript
-    - PlanSourceWorkflow
   types.Profile:
     properties:
       context:
