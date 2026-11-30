@@ -127,7 +127,9 @@ Before writing the script, please follow these steps:
    后重新运行；run.sh 是派生产物，不要直接编辑。
 
 7. Usage notes:
- - name 必填，简短英文 / 数字，同时用作容器资源名。
+ - name 必填，必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA、
+   脾脏基因计数_SP_vs_SA差异分析；不要用 node1 / analysis 这类无意义名称。name 同时用作容器资源名
+   （中文等非字母数字字符会被规整为短横线）。
  - container_template_id 必填：必须显式传入已存在的容器模板 ID，不会回退到系统默认模板；用户消息里
    有 @container:<id> 时直接用该 ID，没有时先用 list_container_templates 查看，再用 ask_user 让
    用户选择，不要猜测、不要省略。
@@ -155,7 +157,7 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner) tool.Too
 		CreateAnalysisNodeAgentToolName,
 		createAnalysisNodeAgentDescription(),
 		tool.Schema("创建命令型分析节点的入参", map[string]any{
-			"name":                  tool.StringProperty("节点名称（简短英文/数字，也用作容器资源名）。"),
+			"name":                  tool.StringProperty("节点名称（必填），必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA 或 脾脏基因计数_SP_vs_SA差异分析；同时用作容器资源名。"),
 			"container_template_id": tool.StringProperty("容器模板 ID（整数，字符串以保精度），必填，必须是已存在的容器模板；可直接使用用户消息里的 @container:<id>（冒号后的 ID）。未指定时先 list_container_templates 再用 ask_user 让用户选择，不要留空（不会回退到系统默认模板）。"),
 			"language":              tool.StringProperty("脚本语言，可选，默认 shell；取值 shell / R / python。决定脚本文件名（main.sh / main.R / main.py）与解释器，需与容器模板里的工具链一致。"),
 			"code":                  tool.StringProperty("脚本正文（不是 shell 命令片段拼字符串）。shell 直接执行；R / python 的位置参数依次为 params.json 路径与 output 目录。"),

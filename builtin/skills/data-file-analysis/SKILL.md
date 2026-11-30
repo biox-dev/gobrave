@@ -1,6 +1,6 @@
 ---
 name: data-file-analysis
-description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必须以输入文件名去扩展名为前缀，如 spleen_gene_count_SP_vs_SA），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。用户拖入数据文件说「帮我分析这个数据」且未指定脚本时使用。
+description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必填，必须是有意义的中文或英文，建议带输入文件名与分析内容，多组比较时再加组名前缀，如 spleen_gene_count_SP_vs_SA_DEG 或 脾脏基因计数_SP_vs_SA差异分析），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。用户拖入数据文件说「帮我分析这个数据」且未指定脚本时使用。
 ---
 
 # 数据文件驱动的分析入口
@@ -68,12 +68,17 @@ create_analysis_node_script(request_param, run=true)  →  出结果
 
 原则：能被脚本一行兜住的问题，不要升级成一次数据体检或一次追问。
 
-### 5. 节点名一律带输入文件名前缀
+### 5. 节点名必填且必须是有意义的中文或英文
 
-`create_analysis_node_script` 的 `name` 必须写成 **`<输入文件名去扩展名>_<分析命名>`**
-（如 `spleen_gene_count_SP_vs_SA`），让同一脚本在不同数据上的节点在列表里一眼可辨。
+`create_analysis_node_script` 的 `name` **必填**，且必须是能说明本次分析的有意义名称（中文或英文），
+不允许留空，也不要用 `node1` / `analysis` 这类无意义名称。建议写成
+**`<输入文件名去扩展名>_<分析命名>`**（如 `spleen_gene_count_SP_vs_SA`），或直接使用可读的中文
+（如 `脾脏基因计数_SP_vs_SA差异分析`），让同一脚本在不同数据上的节点在列表里一眼可辨。
+若**有可能存在多组比较**（≥3 组、或同一数据要跑多组两两比较），必须在文件名后**加上组名前缀**再接分析命名，
+格式为 **`<输入文件名去扩展名>_<组名>_<分析命名>`**（组名用 `A_vs_B` 或 `组A_组B` 形式），
+如 `spleen_gene_count_SP_vs_SA_DEG`、`spleen_gene_count_SP_vs_BL_DEG`，避免多组比较的节点名互相撞车、无法分辨。
 文件名取 `get_file` 的 `file_name`，多个输入时取主数据文件名。这条对
-`create_analysis_node_agent` 同样适用（命令型节点命名也带文件名前缀）。
+`create_analysis_node_agent` 同样适用（命令型节点命名也必须是有意义的中文或英文）。
 
 ---
 
@@ -148,21 +153,26 @@ README 里通常会写明：输入数据要求、参数表（键 / 类型 / 说�
 ```
 create_analysis_node_script(
   script_id: "<匹配到的脚本 ID>",
-  name: "<输入文件名去掉扩展名>_<本次分析命名>",
+  name: "<有意义的中文或英文节点名，如 脾脏基因计数_SP_vs_SA差异分析；多组比较时带组名前缀>",
   request_param: <按上面组织好的参数>,
   run: true
 )
 ```
 
-**`name` 必须以输入文件名前缀开头**：取 `get_file` 返回的 `file_name` 去掉扩展名
+**`name` 必填且必须有意义**：用能说明本次分析的中文或英文名称（如 `脾脏基因计数_SP_vs_SA差异分析`、
+`spleen_gene_count_SP_vs_SA`）。建议以输入文件名前缀开头：取 `get_file` 返回的 `file_name` 去掉扩展名
 （如 `spleen_gene_count.xls` → `spleen_gene_count`），后面接分析命名，用 `_` 连接，
 例如 `spleen_gene_count_SP_vs_SA`、`lung_tpm_PCA`。多个输入文件时用主数据（表达矩阵 /
 变异表）的文件名；文件名过长或含空格 / 特殊字符时先规整成下划线形式。
-不要只用分析名（如 `SP_vs_SA`）或脚本名当节点名。
+**有可能多组比较时（≥3 组，或同一数据要跑多组两两比较）必须加组名前缀**：
+格式为 `<输入文件名>_<组名>_<分析命名>`，组名取比较的两组（`A_vs_B` / `组A_组B`），
+每组比较的节点名都带自己的组名，如 `spleen_gene_count_SP_vs_SA_DEG`、`spleen_gene_count_SP_vs_BL_DEG`。
+不要留空、不要只用分析名（如 `SP_vs_SA`）或脚本名当节点名，也不要用 `node1` 这类无意义名称。
 
 - `run` 默认 `true`：一次建好就跑完并返回 status / success / log。**不要先 run=false 再补
   `build_analysis_node_params` + `run_analysis_node`**；大文件可加大 `timeout_seconds`。
-- 同一脚本多次比较：每次建独立节点、各给不同的 `name` 与命名类参数（如 `analysis_name`），
+- 同一脚本多次比较：每次建独立节点、各给不同的 `name`（**必须带组名前缀**，如
+  `spleen_gene_count_SP_vs_SA_DEG` / `spleen_gene_count_SP_vs_BL_DEG`）与命名类参数（如 `analysis_name`），
   产物文件名互不覆盖；这些互不依赖的节点可以在同一轮并行发出。
 
 ### 5. 失败迭代
@@ -222,4 +232,7 @@ create_analysis_node_script(
 - 建节点前用 `awk` / `uniq -d` / `sort -u` 做数据体检（重名、空值、唯一性、分组分布），
   或因为「可能有重名基因」就停下来追问用户；这类问题交给脚本 `make.unique()` / 回退 `gene_id` 兜住。
 - 只建了脚本或节点就宣布完成：任务完成的标准是节点运行 `success=true` 且产物符合 `outputs`。
-- 建节点时 `name` 只用分析名 / 脚本名，不带输入文件名前缀（正确形如 `spleen_gene_count_SP_vs_SA`）。
+- 建节点时 `name` 留空、只用脚本名 / 分析名，或使用 `node1` 这类无意义名称（必须是有意义的中文或英文，
+  如 `spleen_gene_count_SP_vs_SA`、`脾脏基因计数_SP_vs_SA差异分析`）。
+- 多组比较（≥3 组或多组两两比较）时节点名不加组名前缀，导致多个比较的节点名重复、无法区分
+  （应为 `<输入文件名>_<组名>_<分析命名>`，如 `spleen_gene_count_SP_vs_SA_DEG`）。
