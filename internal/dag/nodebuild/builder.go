@@ -167,7 +167,7 @@ func Materialize(req MaterializeRequest) (*types.AnalysisNode, error) {
 		AnalysisID:             req.Analysis.ID,
 		ProjectID:              req.Analysis.ProjectID,
 		NodeID:                 strings.TrimSpace(req.Spec.NodeID),
-		NodeName:               req.Spec.NodeName,
+		Name:                   req.Spec.NodeName,
 		SampleID:               req.Spec.SampleID,
 		ScriptID:               req.Spec.ScriptID,
 		InputsPatterns:         cloneJSONMap(req.Spec.InputsPatterns),
@@ -216,7 +216,7 @@ func Probe(req ProbeRequest) (*types.AnalysisNode, error) {
 	}
 
 	probe := *req.Existing
-	probe.NodeName = req.Spec.NodeName
+	probe.Name = req.Spec.NodeName
 	probe.SampleID = req.Spec.SampleID
 	probe.Executor = req.Spec.Executor
 	if req.Spec.ScriptID > 0 {

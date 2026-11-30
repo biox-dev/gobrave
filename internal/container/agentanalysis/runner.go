@@ -187,7 +187,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	built, err := analysisform.NewAnalysisNodeFromScript(ctx, r.dataSvc, r.workflowSvc, script, analysisform.AnalysisNodeSpec{
 		ProjectID:    node.ProjectID,
 		RequestParam: effectiveRequestParam,
-		NodeName:     node.NodeName,
+		Name:         node.Name,
 		Executor:     node.Executor,
 		BaseDir:      r.storageBaseDir(),
 	})

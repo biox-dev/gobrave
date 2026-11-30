@@ -55,7 +55,7 @@ func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 		ContainerTemplateID: templateID,
 		Language:            types.NormalizeScriptLanguage(req.Language),
 		Code:                strings.TrimSpace(req.Code),
-		NodeName:            strings.TrimSpace(req.Name),
+		Name:                strings.TrimSpace(req.Name),
 		BaseDir:             standaloneStorageBaseDir(h.config),
 	})
 	if err != nil {

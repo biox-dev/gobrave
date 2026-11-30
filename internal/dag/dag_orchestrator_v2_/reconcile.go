@@ -346,7 +346,7 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 	}
 
 	updates := map[string]any{
-		"node_name":                probe.NodeName,
+		"node_name":                probe.Name,
 		"sample_id":                probe.SampleID,
 		"script_id":                probe.ScriptID,
 		"inputs_patterns":          probe.InputsPatterns,
@@ -412,7 +412,7 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 // applyRerunToNode mirrors a successful rerun reset into the in-memory view so
 // the rest of the run observes the same state as the database.
 func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, reason string) {
-	existing.NodeName = probe.NodeName
+	existing.Name = probe.Name
 	existing.SampleID = probe.SampleID
 	existing.ScriptID = probe.ScriptID
 	existing.InputsPatterns = probe.InputsPatterns

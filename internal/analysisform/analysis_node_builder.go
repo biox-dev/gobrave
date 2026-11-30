@@ -39,12 +39,12 @@ const nodeExecutionStatusReady = "ready"
 type AnalysisNodeSpec struct {
 	// ProjectID 是节点所属项目（必须为正数）。
 	ProjectID int64
-	// Script 是节点绑定的脚本；只有 ID / ProjectID / ScriptID / NodeName 会被读取。
+	// Script 是节点绑定的脚本；只有 ID / ProjectID / ScriptID / Name 会被读取。
 	Script *types.Script
 	// RequestParam 是请求参数；为空时只按脚本 io_schema 刷新 patterns，不解析 resolved_inputs。
 	RequestParam map[string]any
-	// NodeName 为空时回落到脚本名称。
-	NodeName string
+	// Name 为空时回落到脚本名称。
+	Name string
 	// Executor 为空时为 local。
 	Executor string
 	// CreationSource 是节点来源（agent / script / scheduler），为空时按 script。
@@ -101,7 +101,7 @@ func NewAnalysisNodeFromScript(
 		requestParam = map[string]any{}
 	}
 
-	nodeName := strings.TrimSpace(spec.NodeName)
+	nodeName := strings.TrimSpace(spec.Name)
 	if nodeName == "" {
 		nodeName = strings.TrimSpace(script.Name)
 	}
@@ -130,7 +130,7 @@ func NewAnalysisNodeFromScript(
 		AnalysisNodeID:         "node-" + uuid.NewString(),
 		ProjectID:              spec.ProjectID,
 		NodeID:                 "node-" + uuid.NewString(),
-		NodeName:               nodeName,
+		Name:                   nodeName,
 		ScriptID:               script.ID,
 		InputsPatterns:         types.JSONMap(utils.FormatIOSchemaItems(scriptIOSchema["inputs"])),
 		OutputPatterns:         types.JSONMap(utils.FormatIOSchemaItems(scriptIOSchema["outputs"])),
@@ -182,8 +182,8 @@ type CommandNodeSpec struct {
 	Language types.ScriptLanguage
 	// Code 是待写入节点脚本文件的正文（仅用于校验，落盘由调用方完成）。
 	Code string
-	// NodeName 是节点名称，为空时回落到 "agent-analysis"。
-	NodeName string
+	// Name 是节点名称，为空时回落到 "agent-analysis"。
+	Name string
 	// BaseDir 是存储根目录（为空时用 "."）。
 	BaseDir string
 }
@@ -209,7 +209,7 @@ func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, erro
 	if types.NormalizeScriptLanguage(string(language)) == "" {
 		return nil, fmt.Errorf("unsupported language %q (supported: shell / R / python)", language)
 	}
-	nodeName := strings.TrimSpace(spec.NodeName)
+	nodeName := strings.TrimSpace(spec.Name)
 	if nodeName == "" {
 		nodeName = "agent-analysis"
 	}
@@ -219,7 +219,7 @@ func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, erro
 		AnalysisNodeID:         "node-" + uuid.NewString(),
 		ProjectID:              spec.ProjectID,
 		NodeID:                 "node-" + uuid.NewString(),
-		NodeName:               nodeName,
+		Name:                   nodeName,
 		Language:               types.NormalizeScriptLanguage(string(language)),
 		ContainerTemplateID:    spec.ContainerTemplateID,
 		InputsPatterns:         types.JSONMap{},

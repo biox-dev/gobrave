@@ -218,7 +218,7 @@ func (b *projectResourceBrowser) GetAnalysisNodeByID(ctx context.Context, projec
 
 	brief := runtimecontext.AnalysisNodeBrief{
 		AnalysisNodeID:      node.ID,
-		NodeName:            node.NodeName,
+		Name:                node.Name,
 		CreationSource:      node.CreationSource,
 		NodeType:            node.NodeType(),
 		NodeTypeDescription: node.NodeTypeDescription(),
@@ -629,7 +629,7 @@ func (b *projectResourceBrowser) GetAnalysisByID(ctx context.Context, projectID 
 	brief := runtimecontext.AnalysisBrief{
 		AnalysisID:    analysis.ID,
 		AnalysisKey:   analysis.AnalysisID,
-		AnalysisName:  analysis.AnalysisName,
+		AnalysisName:  analysis.Name,
 		ProjectID:     analysis.ProjectID,
 		WorkflowID:    analysis.WorkflowID,
 		JobStatus:     analysis.JobStatus,

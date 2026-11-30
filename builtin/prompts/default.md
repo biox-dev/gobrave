@@ -245,7 +245,7 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   （只想更新、稍后再运行时传 `run=false`）。
 
 两种方式都不需要重建节点；只有需要改节点名称或容器模板时才用 `update_analysis_node_agent` 的
-`node_name` / `container_template_id`。
+`name` / `container_template_id`。
 
 ## 运行环境（容器）
 

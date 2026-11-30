@@ -102,7 +102,7 @@ func (m *analysisManager) UpdateAnalysis(ctx context.Context, in runtimecontext.
 	if err != nil {
 		return runtimecontext.AnalysisUpdateResult{}, err
 	}
-	originalName := prepared.analysis.AnalysisName
+	originalName := prepared.analysis.Name
 
 	saved, _, _, err := m.save(ctx, prepared, "update_analysis_workflow")
 	if err != nil {
@@ -231,7 +231,7 @@ func (m *analysisManager) prepare(ctx context.Context, in analysisUpdateRequest,
 	}
 
 	// 本次生效的名称：给出时覆盖，否则沿用库中值。
-	name := analysis.AnalysisName
+	name := analysis.Name
 	if in.analysisName != nil {
 		name = strings.TrimSpace(*in.analysisName)
 	}
@@ -287,7 +287,7 @@ func (m *analysisManager) save(
 		ParseAnalysisResult: parseResult,
 		AnalysisID:          analysis.ID,
 		WorkflowID:          analysis.WorkflowID,
-		NodeName:            prepared.name,
+		Name:                prepared.name,
 		CacheType:           prepared.cacheType,
 		// 保留原调度器归属：更新参数不应把分析重新分配给别的调度器。
 		SchedulerMode: prepared.orchestrator.Name(),
@@ -341,7 +341,7 @@ func (m *analysisManager) brief(ctx context.Context, analysis *types.AnalysisWor
 	brief := runtimecontext.AnalysisBrief{
 		AnalysisID:    analysis.ID,
 		AnalysisKey:   analysis.AnalysisID,
-		AnalysisName:  analysis.AnalysisName,
+		AnalysisName:  analysis.Name,
 		ProjectID:     analysis.ProjectID,
 		WorkflowID:    analysis.WorkflowID,
 		JobStatus:     analysis.JobStatus,

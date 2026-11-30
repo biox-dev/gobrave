@@ -3805,6 +3805,132 @@ const docTemplate = `{
                 }
             }
         },
+        "/analysis/{analysisNodeId}/script-file": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "返回 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）的绝对路径与内容；文件尚未生成时 exists=false",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "读取分析节点脚本文件",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析节点 ID",
+                        "name": "analysisNodeId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodeScriptFileResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "把内容写入 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）；run.sh 由 Prepare 按语言重新生成",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "保存分析节点脚本文件",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析节点 ID",
+                        "name": "analysisNodeId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "脚本文件内容",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.updateAnalysisNodeScriptFileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodeScriptFileResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/agent-config": {
             "post": {
                 "security": [
@@ -5572,6 +5698,40 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/container/template-definition/languages": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "返回绑定行 languages 字段的合法取值（R / PYTHON / CONDA），供前端多选框使用。\n选中某个语言后，创建容器时会注入对应的包目录变量（R_PACKAGE_DIR / PYTHON_PACKAGE_DIR / CONDA_PACKAGE_DIR）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "容器管理"
+                ],
+                "summary": "查询容器模板支持的程序语言选项",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/types.TemplateLanguageOption"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -14008,6 +14168,29 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.AnalysisNodeScriptFileResponse": {
+            "type": "object",
+            "properties": {
+                "analysis_node_id": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "exists": {
+                    "description": "Exists 为 false 表示脚本文件尚未生成。",
+                    "type": "boolean"
+                },
+                "language": {
+                    "description": "Language 是节点脚本语言（shell / R / python），前端据此选择语法高亮。",
+                    "type": "string"
+                },
+                "script_path": {
+                    "description": "ScriptPath 是节点脚本文件的绝对路径（\u003cDir\u003e/main.sh | main.R | main.py）。",
+                    "type": "string"
+                }
+            }
+        },
         "handler.ContainerTerminalSessionCreateRequest": {
             "type": "object",
             "required": [
@@ -14036,6 +14219,7 @@ const docTemplate = `{
                     "example": "0"
                 },
                 "analysis_name": {
+                    "description": "AnalysisName 是节点所属分析运行的名称（nextflow.analysis_name）。",
                     "type": "string"
                 },
                 "analysis_node_id": {
@@ -14055,7 +14239,8 @@ const docTemplate = `{
                 "is_report": {
                     "type": "boolean"
                 },
-                "node_name": {
+                "name": {
+                    "description": "Name 是节点自身的名称（analysis_nodes.node_name）。",
                     "type": "string"
                 },
                 "request_param": {
@@ -14080,9 +14265,6 @@ const docTemplate = `{
                 "analysis_id": {
                     "type": "string"
                 },
-                "analysis_name": {
-                    "type": "string"
-                },
                 "analysis_result": {
                     "type": "object",
                     "additionalProperties": true
@@ -14096,6 +14278,9 @@ const docTemplate = `{
                 },
                 "is_report": {
                     "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
                 },
                 "request_param": {
                     "type": "object",
@@ -14191,7 +14376,7 @@ const docTemplate = `{
                 "analysis_id": {
                     "type": "string"
                 },
-                "analysis_name": {
+                "name": {
                     "type": "string"
                 },
                 "result": {
@@ -16114,6 +16299,14 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.updateAnalysisNodeScriptFileRequest": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.updateConfigSectionRequest": {
             "type": "object",
             "required": [
@@ -16492,6 +16685,14 @@ const docTemplate = `{
                     "allOf": [
                         {
                             "$ref": "#/definitions/service.ActiveTaskStatus"
+                        }
+                    ]
+                },
+                "active_task_status": {
+                    "description": "ActiveTaskStatus 是 CurrentTaskID 指向任务的当前状态（running / waiting_permission /\nfailed / canceled 等），由会话列表接口批量回填（gorm:\"-\" 不落库）。\n\n不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时\n该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.TaskStatus"
                         }
                     ]
                 },
@@ -16899,16 +17100,25 @@ const docTemplate = `{
                 "job_id": {
                     "type": "string"
                 },
+                "language": {
+                    "description": "Language 是节点脚本语言（shell / R / python）：决定脚本文件名\nmain.sh / main.R / main.py，以及 run.sh 里调用的解释器。见 ScriptFile。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.ScriptLanguage"
+                        }
+                    ]
+                },
                 "max_retry": {
                     "type": "integer"
                 },
                 "memory": {
                     "type": "string"
                 },
-                "node_id": {
+                "name": {
+                    "description": "Name 是节点名称，落库到列 node_name（列名保持不变以免迁移存量数据）。",
                     "type": "string"
                 },
-                "node_name": {
+                "node_id": {
                     "type": "string"
                 },
                 "output_file_ids": {
@@ -16979,10 +17189,6 @@ const docTemplate = `{
                 "upstream_ids": {
                     "type": "array",
                     "items": {}
-                },
-                "workspace_dir": {
-                    "description": "WorkspaceDir 是节点根目录。落库时相对 storage.base_dir 存储，\n读取时由 repository 还原成绝对路径。其余路径全部由它派生。",
-                    "type": "string"
                 }
             }
         },
@@ -17276,6 +17482,13 @@ const docTemplate = `{
                         "type": "integer"
                     }
                 },
+                "languages": {
+                    "description": "Languages / UseSharedDir 原样取自绑定行，供创建容器时决定包目录变量与位置。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.TemplateLanguage"
+                    }
+                },
                 "memory": {
                     "type": "integer"
                 },
@@ -17307,6 +17520,9 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "use_shared_dir": {
+                    "type": "boolean"
                 }
             }
         },
@@ -17346,6 +17562,13 @@ const docTemplate = `{
                     "description": "ImageName 是完整镜像名（含 registry / namespace / tag），如 docker.io/rocker/rstudio:4.4。\n同一运行配置下不允许重复绑定同一镜像由服务层校验（不用唯一索引，便于旧数据迁移）。",
                     "type": "string"
                 },
+                "languages": {
+                    "description": "Languages 是该模板支持的程序语言（见 TemplateLanguage*），决定创建容器时注入\n哪些包目录变量：R → R_PACKAGE_DIR、PYTHON → PYTHON_PACKAGE_DIR、\nCONDA → CONDA_PACKAGE_DIR。空列表表示不注入任何包目录变量。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.TemplateLanguage"
+                    }
+                },
                 "name": {
                     "description": "Name 是该绑定行（一个可直接运行的容器模板）的展示名，与共享运行配置的\nContainerTemplateSpec.Name（描述“怎么跑”）相互独立：同一套配置绑定不同镜像时，\n每个绑定行都可以有自己的展示名；为空时展示层可回退到 spec.Name。\n\n物理列沿用历史名 display_name，避免仅字段改名就引入一次数据迁移。",
                     "type": "string"
@@ -17360,6 +17583,10 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "use_shared_dir": {
+                    "description": "UseSharedDir 为 true 时包目录放在 \u003cbaseDir\u003e/shared/package 下（跨项目共享）；\nfalse 时放在项目数据目录 \u003cbaseDir\u003e/data/\u003cprojectID\u003e/package 下。",
+                    "type": "boolean"
                 }
             }
         },
@@ -18552,6 +18779,19 @@ const docTemplate = `{
                 }
             }
         },
+        "types.ScriptLanguage": {
+            "type": "string",
+            "enum": [
+                "shell",
+                "R",
+                "python"
+            ],
+            "x-enum-varnames": [
+                "ScriptLanguageShell",
+                "ScriptLanguageR",
+                "ScriptLanguagePython"
+            ]
+        },
         "types.ScriptPageQuery": {
             "type": "object",
             "properties": {
@@ -18667,7 +18907,7 @@ const docTemplate = `{
                     "example": "0"
                 },
                 "script_path": {
-                    "description": "ScriptPath 是脚本目录（不是主文件路径），前端用作标题与定位；\n主文件 / io_schema.json / README.md 的完整路径见 Script.Files(baseDir)。",
+                    "description": "ScriptPath 是脚本目录（不是主文件路径），前端用作标题与定位；\n主文件 / io_schema.json / README.md 的完整路径见\nScript.MainFile / Script.IOSchemaFile / Script.ReadmeFile。",
                     "type": "string"
                 },
                 "script_type": {
@@ -18845,6 +19085,30 @@ const docTemplate = `{
                 "TaskFailed",
                 "TaskCanceled"
             ]
+        },
+        "types.TemplateLanguage": {
+            "type": "string",
+            "enum": [
+                "R",
+                "PYTHON",
+                "CONDA"
+            ],
+            "x-enum-varnames": [
+                "TemplateLanguageR",
+                "TemplateLanguagePython",
+                "TemplateLanguageConda"
+            ]
+        },
+        "types.TemplateLanguageOption": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "type": "string"
+                },
+                "value": {
+                    "$ref": "#/definitions/types.TemplateLanguage"
+                }
+            }
         },
         "types.UpdateDatasetRequest": {
             "type": "object",

@@ -34,8 +34,8 @@ func (u *analysisNodeUpdater) UpdateScriptAnalysis(ctx context.Context, in runti
 		return result, fmt.Errorf("update_analysis_node_script: required services are not configured")
 	}
 	fileEdit := runtimecontext.ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
-	if in.NodeName == nil && in.RequestParam == nil && fileEdit.IsZero() {
-		return result, fmt.Errorf("update_analysis_node_script: at least one of node_name / request_param / file edit must be provided")
+	if in.Name == nil && in.RequestParam == nil && fileEdit.IsZero() {
+		return result, fmt.Errorf("update_analysis_node_script: at least one of name / request_param / file edit must be provided")
 	}
 	if !fileEdit.IsZero() && fileEdit.File != runtimecontext.ResourceFileParams {
 		return result, fmt.Errorf("update_analysis_node_script: unsupported file %q (expected params)", fileEdit.File)
@@ -73,15 +73,15 @@ func (u *analysisNodeUpdater) UpdateScriptAnalysis(ctx context.Context, in runti
 	update := make(map[string]any, 6)
 	changed := make([]string, 0, 2)
 
-	if in.NodeName != nil {
-		name := strings.TrimSpace(*in.NodeName)
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
 		if name == "" {
-			return result, fmt.Errorf("update_analysis_node_script: node_name must not be empty")
+			return result, fmt.Errorf("update_analysis_node_script: name must not be empty")
 		}
-		if name != node.NodeName {
+		if name != node.Name {
 			update["node_name"] = name
-			node.NodeName = name
-			changed = append(changed, "node_name")
+			node.Name = name
+			changed = append(changed, "name")
 		}
 	}
 
@@ -95,7 +95,7 @@ func (u *analysisNodeUpdater) UpdateScriptAnalysis(ctx context.Context, in runti
 			return result, fmt.Errorf("update_analysis_node_script: failed to load script form (io_schema.json): %w", err)
 		}
 
-		resolvedInputs, err := analysisform.BuildParseAnalysisResult(ctx, u.dataSvc, in.RequestParam, formJSONWrap, node.NodeName)
+		resolvedInputs, err := analysisform.BuildParseAnalysisResult(ctx, u.dataSvc, in.RequestParam, formJSONWrap, node.Name)
 		if err != nil {
 			return result, fmt.Errorf("update_analysis_node_script: failed to parse request_param with script io_schema: %w", err)
 		}
@@ -158,7 +158,7 @@ func (u *analysisNodeUpdater) UpdateScriptAnalysis(ctx context.Context, in runti
 
 	return runtimecontext.ScriptAnalysisUpdateResult{
 		AnalysisNodeID: node.ID,
-		NodeName:       node.NodeName,
+		Name:           node.Name,
 		ScriptID:       node.ScriptID,
 		WorkspaceDir:   node.Dir(),
 		ParamsPath:     node.ParamsFile(),

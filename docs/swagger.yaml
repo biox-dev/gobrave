@@ -321,6 +321,22 @@ definitions:
         description: Exists 为 false 表示 run.sh 尚未生成（节点还没被 prepare 过）。
         type: boolean
     type: object
+  handler.AnalysisNodeScriptFileResponse:
+    properties:
+      analysis_node_id:
+        type: string
+      content:
+        type: string
+      exists:
+        description: Exists 为 false 表示脚本文件尚未生成。
+        type: boolean
+      language:
+        description: Language 是节点脚本语言（shell / R / python），前端据此选择语法高亮。
+        type: string
+      script_path:
+        description: ScriptPath 是节点脚本文件的绝对路径（<Dir>/main.sh | main.R | main.py）。
+        type: string
+    type: object
   handler.ContainerTerminalSessionCreateRequest:
     properties:
       cols:
@@ -344,6 +360,7 @@ definitions:
         example: "0"
         type: string
       analysis_name:
+        description: AnalysisName 是节点所属分析运行的名称（nextflow.analysis_name）。
         type: string
       analysis_node_id:
         type: string
@@ -357,7 +374,8 @@ definitions:
         type: array
       is_report:
         type: boolean
-      node_name:
+      name:
+        description: Name 是节点自身的名称（analysis_nodes.node_name）。
         type: string
       request_param:
         additionalProperties: true
@@ -374,8 +392,6 @@ definitions:
     properties:
       analysis_id:
         type: string
-      analysis_name:
-        type: string
       analysis_result:
         additionalProperties: true
         type: object
@@ -386,6 +402,8 @@ definitions:
         type: array
       is_report:
         type: boolean
+      name:
+        type: string
       request_param:
         additionalProperties: true
         type: object
@@ -456,7 +474,7 @@ definitions:
     properties:
       analysis_id:
         type: string
-      analysis_name:
+      name:
         type: string
       result:
         items:
@@ -1845,6 +1863,11 @@ definitions:
       content:
         type: string
     type: object
+  handler.updateAnalysisNodeScriptFileRequest:
+    properties:
+      content:
+        type: string
+    type: object
   handler.updateConfigSectionRequest:
     properties:
       section:
@@ -2126,6 +2149,15 @@ definitions:
         description: |-
           ActiveTask 是 CurrentTaskID 指向的任务状态快照（仅当 CurrentTaskID 非 0 时返回）。
           前端据此一次请求即可判断「运行中 / 等待授权 / 可续跑」，无需再按 taskId 查任务。
+      active_task_status:
+        allOf:
+        - $ref: '#/definitions/types.TaskStatus'
+        description: |-
+          ActiveTaskStatus 是 CurrentTaskID 指向任务的当前状态（running / waiting_permission /
+          failed / canceled 等），由会话列表接口批量回填（gorm:"-" 不落库）。
+
+          不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时
+          该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
       created_at:
         type: string
       current_task_id:
@@ -2442,13 +2474,20 @@ definitions:
         $ref: '#/definitions/types.JSONMap'
       job_id:
         type: string
+      language:
+        allOf:
+        - $ref: '#/definitions/types.ScriptLanguage'
+        description: |-
+          Language 是节点脚本语言（shell / R / python）：决定脚本文件名
+          main.sh / main.R / main.py，以及 run.sh 里调用的解释器。见 ScriptFile。
       max_retry:
         type: integer
       memory:
         type: string
-      node_id:
+      name:
+        description: Name 是节点名称，落库到列 node_name（列名保持不变以免迁移存量数据）。
         type: string
-      node_name:
+      node_id:
         type: string
       output_file_ids:
         allOf:
@@ -2500,11 +2539,6 @@ definitions:
       upstream_ids:
         items: {}
         type: array
-      workspace_dir:
-        description: |-
-          WorkspaceDir 是节点根目录。落库时相对 storage.base_dir 存储，
-          读取时由 repository 还原成绝对路径。其余路径全部由它派生。
-        type: string
     type: object
   types.AnalysisQuey:
     properties:
@@ -2731,6 +2765,11 @@ definitions:
         items:
           type: integer
         type: array
+      languages:
+        description: Languages / UseSharedDir 原样取自绑定行，供创建容器时决定包目录变量与位置。
+        items:
+          $ref: '#/definitions/types.TemplateLanguage'
+        type: array
       memory:
         type: integer
       mounts:
@@ -2753,6 +2792,8 @@ definitions:
         type: string
       updated_at:
         type: string
+      use_shared_dir:
+        type: boolean
     type: object
   types.ContainerTemplateBundle:
     properties:
@@ -2784,6 +2825,14 @@ definitions:
           ImageName 是完整镜像名（含 registry / namespace / tag），如 docker.io/rocker/rstudio:4.4。
           同一运行配置下不允许重复绑定同一镜像由服务层校验（不用唯一索引，便于旧数据迁移）。
         type: string
+      languages:
+        description: |-
+          Languages 是该模板支持的程序语言（见 TemplateLanguage*），决定创建容器时注入
+          哪些包目录变量：R → R_PACKAGE_DIR、PYTHON → PYTHON_PACKAGE_DIR、
+          CONDA → CONDA_PACKAGE_DIR。空列表表示不注入任何包目录变量。
+        items:
+          $ref: '#/definitions/types.TemplateLanguage'
+        type: array
       name:
         description: |-
           Name 是该绑定行（一个可直接运行的容器模板）的展示名，与共享运行配置的
@@ -2803,6 +2852,11 @@ definitions:
         type: string
       updated_at:
         type: string
+      use_shared_dir:
+        description: |-
+          UseSharedDir 为 true 时包目录放在 <baseDir>/shared/package 下（跨项目共享）；
+          false 时放在项目数据目录 <baseDir>/data/<projectID>/package 下。
+        type: boolean
     type: object
   types.ContainerTemplateSpec:
     properties:
@@ -3718,6 +3772,16 @@ definitions:
       updated_at:
         type: string
     type: object
+  types.ScriptLanguage:
+    enum:
+    - shell
+    - R
+    - python
+    type: string
+    x-enum-varnames:
+    - ScriptLanguageShell
+    - ScriptLanguageR
+    - ScriptLanguagePython
   types.ScriptPageQuery:
     properties:
       category:
@@ -3808,7 +3872,8 @@ definitions:
       script_path:
         description: |-
           ScriptPath 是脚本目录（不是主文件路径），前端用作标题与定位；
-          主文件 / io_schema.json / README.md 的完整路径见 Script.Files(baseDir)。
+          主文件 / io_schema.json / README.md 的完整路径见
+          Script.MainFile / Script.IOSchemaFile / Script.ReadmeFile。
         type: string
       script_type:
         type: string
@@ -3950,6 +4015,23 @@ definitions:
     - TaskCompleted
     - TaskFailed
     - TaskCanceled
+  types.TemplateLanguage:
+    enum:
+    - R
+    - PYTHON
+    - CONDA
+    type: string
+    x-enum-varnames:
+    - TemplateLanguageR
+    - TemplateLanguagePython
+    - TemplateLanguageConda
+  types.TemplateLanguageOption:
+    properties:
+      label:
+        type: string
+      value:
+        $ref: '#/definitions/types.TemplateLanguage'
+    type: object
   types.UpdateDatasetRequest:
     properties:
       dataset_key:
@@ -6305,6 +6387,89 @@ paths:
       summary: 保存分析节点 run.sh
       tags:
       - 分析
+  /analysis/{analysisNodeId}/script-file:
+    get:
+      description: 返回 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）的绝对路径与内容；文件尚未生成时
+        exists=false
+      parameters:
+      - description: 分析节点 ID
+        in: path
+        name: analysisNodeId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodeScriptFileResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 读取分析节点脚本文件
+      tags:
+      - 分析
+    post:
+      consumes:
+      - application/json
+      description: 把内容写入 AnalysisNode.ScriptFile()（main.sh / main.R / main.py）；run.sh
+        由 Prepare 按语言重新生成
+      parameters:
+      - description: 分析节点 ID
+        in: path
+        name: analysisNodeId
+        required: true
+        type: string
+      - description: 脚本文件内容
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.updateAnalysisNodeScriptFileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodeScriptFileResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 保存分析节点脚本文件
+      tags:
+      - 分析
   /analysis/delete/{analysisId}:
     post:
       description: 按 analysisId 删除分析任务，同时清理关联的 analysis_nodes、analysis_edges、container_instances
@@ -7795,6 +7960,29 @@ paths:
       security:
       - Bearer: []
       summary: 删除容器模板（绑定行）
+      tags:
+      - 容器管理
+  /container/template-definition/languages:
+    get:
+      description: |-
+        返回绑定行 languages 字段的合法取值（R / PYTHON / CONDA），供前端多选框使用。
+        选中某个语言后，创建容器时会注入对应的包目录变量（R_PACKAGE_DIR / PYTHON_PACKAGE_DIR / CONDA_PACKAGE_DIR）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/types.TemplateLanguageOption'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 查询容器模板支持的程序语言选项
       tags:
       - 容器管理
   /container/template-definition/update:

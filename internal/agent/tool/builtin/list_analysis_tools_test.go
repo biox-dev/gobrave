@@ -154,7 +154,7 @@ func TestListProjectAnalysisNodesTool(t *testing.T) {
 		{
 			AnalysisNodeBrief: runtimecontext.AnalysisNodeBrief{
 				AnalysisNodeID: 31,
-				NodeName:       "fastqc",
+				Name:           "fastqc",
 				NodeType:       "script",
 				ScriptID:       7,
 				WorkspaceDir:   "/data/node",

@@ -764,7 +764,7 @@ func outputStringField(fields map[string]any, key string) string {
 // SelectAssay inputs reference in `{"files": "<id>"}`.
 func (c *NodeCompletionCoordinator) upsertNodeOutputFile(ctx context.Context, node *types.AnalysisNode, path, fileKey string, role types.Role) (string, error) {
 	existing, err := c.dataRepo.GetFileByAnalysisNodeIDAndFileKey(ctx, node.ID, fileKey)
-	fileName := fmt.Sprintf("%s (%s)", node.NodeName, filepath.Base(path))
+	fileName := fmt.Sprintf("%s (%s)", node.Name, filepath.Base(path))
 	switch {
 	case err == nil:
 		existing.Path = path

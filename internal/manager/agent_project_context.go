@@ -139,7 +139,7 @@ func formatAnalysisNodesContext(project *types.Project, nodes []*types.AnalysisN
 			continue
 		}
 		b.WriteString("- ")
-		b.WriteString(n.NodeName)
+		b.WriteString(n.Name)
 		if strings.TrimSpace(n.NodeID) != "" {
 			b.WriteString(" (node_id=")
 			b.WriteString(n.NodeID)

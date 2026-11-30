@@ -366,8 +366,8 @@ type AnalysisNodeCreateInput struct {
 	ProjectID int64 `json:"project_id,string"`
 	// ScriptID 是 Script 主键（pipeline_components.id）。
 	ScriptID int64 `json:"script_id,string"`
-	// NodeName 为节点名称，为空时回落脚本名称。
-	NodeName string `json:"node_name,omitempty"`
+	// Name 为节点名称，为空时回落脚本名称。
+	Name string `json:"name,omitempty"`
 	// RequestParam 是初始请求参数（键为 io_schema inputs 的 name）；为空时节点只带 patterns。
 	RequestParam map[string]any `json:"request_param,omitempty"`
 }
@@ -379,7 +379,7 @@ type AnalysisNodeCreateInput struct {
 // get_script / read_file 定位这些文件。
 type AnalysisNodeCreateResult struct {
 	AnalysisNodeID int64  `json:"analysis_node_id,string"`
-	NodeName       string `json:"node_name"`
+	Name           string `json:"name"`
 	ScriptID       int64  `json:"script_id,string"`
 	// ScriptName / ScriptType 是脚本的基本信息（便于模型确认节点绑定哪个脚本）。
 	ScriptName string `json:"script_name,omitempty"`
@@ -477,8 +477,8 @@ type ScriptUpdateResult struct {
 // AnalysisNodeUpdater 抽象「更新已有分析节点」的业务能力。
 //
 // 按节点类型拆成两个入口（节点类型取自 analysis_nodes.creation_source，只有三种）：
-//   - UpdateAgentAnalysis：更新 agent 节点（命令节点，无脚本），可改 node_name / command / container_template_id；
-//   - UpdateScriptAnalysis：更新 script / scheduler 节点（绑定脚本），可改 node_name / request_param。
+//   - UpdateAgentAnalysis：更新 agent 节点（命令节点，无脚本），可改 name / command / container_template_id；
+//   - UpdateScriptAnalysis：更新 script / scheduler 节点（绑定脚本），可改 name / request_param。
 //
 // 实现是「读改写」：先按 analysis_node_id 读出节点，只覆盖请求中给出的字段再回写；
 // 命令 / 参数的变更还会重新生成 run.sh / params.json 等运行期文件。
@@ -487,13 +487,13 @@ type ScriptUpdateResult struct {
 type AnalysisNodeUpdater interface {
 	// UpdateAgentAnalysis 更新 agent 节点（命令节点，无脚本）。
 	//
-	// 可更新 node_name / command / container_template_id；未给出的字段保持原值。
+	// 可更新 name / command / container_template_id；未给出的字段保持原值。
 	// command 变更后会重新生成 run.sh。节点必须属于 projectID，且节点类型必须为 agent。
 	UpdateAgentAnalysis(ctx context.Context, input AgentAnalysisUpdateInput) (AgentAnalysisUpdateResult, error)
 
 	// UpdateScriptAnalysis 更新 script / scheduler 节点（绑定脚本）。
 	//
-	// 可更新 node_name / request_param；request_param 非 nil 时按脚本最新 io_schema 重新解析
+	// 可更新 name / request_param；request_param 非 nil 时按脚本最新 io_schema 重新解析
 	// resolved_inputs 并重新生成 params.json（空对象表示清空参数）。
 	// 节点必须属于 projectID，且节点必须绑定脚本（类型为 script 或 scheduler）。
 	UpdateScriptAnalysis(ctx context.Context, input ScriptAnalysisUpdateInput) (ScriptAnalysisUpdateResult, error)
@@ -507,8 +507,8 @@ type AgentAnalysisUpdateInput struct {
 	ProjectID int64 `json:"project_id,string"`
 	// AnalysisNodeID 是分析节点主键，必须为正数。
 	AnalysisNodeID int64 `json:"analysis_node_id,string"`
-	// NodeName 为 nil 表示不修改；非 nil 时覆盖节点名称（不能为空）。
-	NodeName *string `json:"node_name,omitempty"`
+	// Name 为 nil 表示不修改；非 nil 时覆盖节点名称（不能为空）。
+	Name *string `json:"name,omitempty"`
 	// Code 为 nil 表示不修改；非 nil 时覆盖节点脚本正文（不能为空）。
 	Code *string `json:"code,omitempty"`
 	// ContainerTemplateID 为 nil 表示不修改；非 nil 时覆盖节点容器模板（必须为正数）。
@@ -524,14 +524,14 @@ type AgentAnalysisUpdateInput struct {
 // AgentAnalysisUpdateResult 是「更新 agent 节点」的结果（回传给模型）。
 type AgentAnalysisUpdateResult struct {
 	AnalysisNodeID      int64  `json:"analysis_node_id,string"`
-	NodeName            string `json:"node_name"`
+	Name                string `json:"name"`
 	Code                string `json:"code,omitempty"`
 	ContainerTemplateID int64  `json:"container_template_id,string,omitempty"`
 	WorkspaceDir        string `json:"workspace_dir,omitempty"`
 	ScriptPath          string `json:"script_path,omitempty"`
 	CommandPath         string `json:"command_path,omitempty"`
 	ParamsPath          string `json:"params_path,omitempty"`
-	// Changed 列出本次实际被修改的字段（node_name / code / container_template_id）。
+	// Changed 列出本次实际被修改的字段（name / code / container_template_id）。
 	Changed []string `json:"changed,omitempty"`
 }
 
@@ -544,8 +544,8 @@ type ScriptAnalysisUpdateInput struct {
 	ProjectID int64 `json:"project_id,string"`
 	// AnalysisNodeID 是分析节点主键，必须为正数。
 	AnalysisNodeID int64 `json:"analysis_node_id,string"`
-	// NodeName 为 nil 表示不修改；非 nil 时覆盖节点名称（不能为空）。
-	NodeName *string `json:"node_name,omitempty"`
+	// Name 为 nil 表示不修改；非 nil 时覆盖节点名称（不能为空）。
+	Name *string `json:"name,omitempty"`
 	// RequestParam 为 nil 表示不修改；非 nil 时按脚本 io_schema 重新解析并覆盖节点参数。
 	RequestParam map[string]any `json:"request_param,omitempty"`
 	// File 固定为 params（params.json）；非空时把编辑后的 params.json 解析为 RequestParam。
@@ -558,7 +558,7 @@ type ScriptAnalysisUpdateInput struct {
 // ScriptAnalysisUpdateResult 是「更新 script / scheduler 节点」的结果（回传给模型）。
 type ScriptAnalysisUpdateResult struct {
 	AnalysisNodeID int64          `json:"analysis_node_id,string"`
-	NodeName       string         `json:"node_name"`
+	Name           string         `json:"name"`
 	ScriptID       int64          `json:"script_id,string,omitempty"`
 	WorkspaceDir   string         `json:"workspace_dir,omitempty"`
 	ParamsPath     string         `json:"params_path,omitempty"`
@@ -566,7 +566,7 @@ type ScriptAnalysisUpdateResult struct {
 	RequestParam   map[string]any `json:"request_param,omitempty"`
 	// Warnings 是参数解析阶段的非致命提示（缺少必填输入 / 存在 io_schema 未声明的键）。
 	Warnings []string `json:"warnings,omitempty"`
-	// Changed 列出本次实际被修改的字段（node_name / request_param）。
+	// Changed 列出本次实际被修改的字段（name / request_param）。
 	Changed []string `json:"changed,omitempty"`
 }
 
@@ -1207,7 +1207,7 @@ type AnalysisNodeFile struct {
 // AnalysisNodeBrief 是分析节点的只读摘要（工具回传给模型的最小字段集）。
 type AnalysisNodeBrief struct {
 	AnalysisNodeID int64  `json:"analysis_node_id"`
-	NodeName       string `json:"node_name"`
+	Name           string `json:"name"`
 	// CreationSource 是落库的 creation_source 原值（agent / script / scheduler）。
 	CreationSource string `json:"creation_source,omitempty"`
 	// NodeType 是归一化后的节点类型（agent / script / scheduler）。

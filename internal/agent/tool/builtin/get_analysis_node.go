@@ -40,7 +40,7 @@ type GetAnalysisNodeInput struct {
 // 三种类型都可以用 run_analysis_node 运行。
 type GetAnalysisNodeOutput struct {
 	AnalysisNodeID      int64  `json:"analysis_node_id,string"`
-	NodeName            string `json:"node_name"`
+	Name                string `json:"name"`
 	CreationSource      string `json:"creation_source,omitempty"`       // 落库值：agent / script / scheduler
 	NodeType            string `json:"node_type,omitempty"`             // 归一化节点类型：agent / script / scheduler
 	NodeTypeDescription string `json:"node_type_description,omitempty"` // 节点类型中文说明与可用工具
@@ -89,7 +89,7 @@ func getAnalysisNodeDescription() string {
 
 ## 返回字段
 
-- **node_name**：节点名称。
+- **name**：节点名称。
 - **node_type / creation_source**：节点类型，取值为 agent（Agent 命令节点）、script（脚本节点）、scheduler（DAG 调度器节点）。
 - **node_type_description**：类型说明及可用工具。
 - **workspace_dir**：节点工作目录绝对路径，output / params.json / run.sh / command.log 均在其下。
@@ -187,7 +187,7 @@ func GetAnalysisNode(browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
 
 			out := GetAnalysisNodeOutput{
 				AnalysisNodeID:      node.AnalysisNodeID,
-				NodeName:            node.NodeName,
+				Name:                node.Name,
 				CreationSource:      node.CreationSource,
 				NodeType:            node.NodeType,
 				NodeTypeDescription: node.NodeTypeDescription,

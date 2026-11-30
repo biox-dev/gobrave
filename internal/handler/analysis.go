@@ -52,7 +52,7 @@ type AnalysisHandler struct {
 }
 
 type EditParamsV2Response struct {
-	AnalysisName   string                 `json:"analysis_name"`
+	Name           string                 `json:"name"`
 	IsReport       bool                   `json:"is_report"`
 	CacheType      int                    `json:"cache_type"`
 	AnalysisID     string                 `json:"analysis_id"`
@@ -65,8 +65,10 @@ type EditParamsV2Response struct {
 }
 
 type EditNodeParamsResponse struct {
-	AnalysisName   string                 `json:"analysis_name"`
-	NodeName       string                 `json:"node_name"`
+	// AnalysisName 是节点所属分析运行的名称（nextflow.analysis_name）。
+	AnalysisName string `json:"analysis_name"`
+	// Name 是节点自身的名称（analysis_nodes.node_name）。
+	Name           string                 `json:"name"`
 	ScriptID       int64                  `json:"script_id,string"`
 	IsReport       bool                   `json:"is_report"`
 	CacheType      int                    `json:"cache_type"`
@@ -100,10 +102,10 @@ type VisualizationNodeTreeItem struct {
 }
 
 type VisualizationNodeTreeResponse struct {
-	AnalysisID   string                      `json:"analysis_id"`
-	AnalysisName string                      `json:"analysis_name"`
-	RelationID   string                      `json:"workflow_id"`
-	Result       []VisualizationNodeTreeItem `json:"result"`
+	AnalysisID string                      `json:"analysis_id"`
+	Name       string                      `json:"name"`
+	RelationID string                      `json:"workflow_id"`
+	Result     []VisualizationNodeTreeItem `json:"result"`
 }
 
 // runtimeSnapshotRequest 兼容 Python RuntimeScheduleQuery，仅需 analysis_id。
@@ -177,8 +179,8 @@ type analysisControllerRequest struct {
 	ScriptID int64ID `json:"script_id"`
 	// AnalysisNodeID 是更新已有脚本节点时的节点主键。
 	AnalysisNodeID int64ID `json:"analysis_node_id"`
-	// NodeName 是分析 / 节点名称（落库到 analysis_name / node_name）。
-	NodeName string `json:"node_name"`
+	// Name 是分析 / 节点名称（落库到 analysis_name / node_name）。
+	Name string `json:"name"`
 	// CacheType 是缓存策略，仅流程分析使用（analysis.cache_type）。
 	CacheType int `json:"cache_type"`
 	// Executor 是脚本节点的执行器，为空时按 local 处理。
@@ -198,7 +200,7 @@ type analysisControllerRequest struct {
 // 不写回 request_param，保证落库的分析参数保持纯净。
 func (r analysisControllerRequest) compileParams() map[string]any {
 	params := cloneAnyMapForNode(r.RequestParam)
-	if name := strings.TrimSpace(r.NodeName); name != "" {
+	if name := strings.TrimSpace(r.Name); name != "" {
 		params["analysis_name"] = name
 	}
 	return params
@@ -277,7 +279,7 @@ func (h *AnalysisHandler) ParseParams(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to get workflow visualization").WithDetails(err.Error()))
 		return
 	}
-	parseAnalysisResult, err := analysisform.BuildParseAnalysisResult(c.Request.Context(), h.dataService, req.RequestParam, formJSONWrap, strings.TrimSpace(req.NodeName))
+	parseAnalysisResult, err := analysisform.BuildParseAnalysisResult(c.Request.Context(), h.dataService, req.RequestParam, formJSONWrap, strings.TrimSpace(req.Name))
 	if err != nil {
 		c.Error(errors.NewInternalServerError("failed to build parse analysis result").WithDetails(err.Error()))
 		return
@@ -353,9 +355,9 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		c.Error(errors.NewValidationError("workflow_id is required and must be a positive integer"))
 		return
 	}
-	nodeName := strings.TrimSpace(req.NodeName)
+	nodeName := strings.TrimSpace(req.Name)
 	if nodeName == "" {
-		c.Error(errors.NewValidationError("node_name is required"))
+		c.Error(errors.NewValidationError("name is required"))
 		return
 	}
 
@@ -406,7 +408,7 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		SchedulerMode:       orchestrator.Name(),
 		AnalysisID:          analysisID,
 		WorkflowID:          workflowID,
-		NodeName:            nodeName,
+		Name:                nodeName,
 		CacheType:           req.CacheType,
 	}
 	// Static-graph schedulers need analysis_nodes/analysis_edges persisted with the
@@ -521,7 +523,7 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 	}
 
 	// 未指定名称时沿用原逻辑：用脚本 ID 兜底。
-	nodeName := strings.TrimSpace(req.NodeName)
+	nodeName := strings.TrimSpace(req.Name)
 	if nodeName == "" {
 		nodeName = strconv.FormatInt(scriptIDInt, 10)
 	}
@@ -529,7 +531,7 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 	// 预览与保存共用同一次构建：request_param 为空时不解析参数，节点 ResolvedInputs 为空。
 	built, err := analysisform.NewAnalysisNodeFromScript(c.Request.Context(), h.dataService, h.workflowService, script, analysisform.AnalysisNodeSpec{
 		ProjectID:      projectID,
-		NodeName:       nodeName,
+		Name:           nodeName,
 		RequestParam:   req.RequestParam,
 		Executor:       executorName,
 		CreationSource: analysisform.NodeCreationSourceScript,
@@ -563,7 +565,7 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 			"project_id": node.ProjectID,
 			// "analysis_id":              node.AnalysisID,
 			// "node_id":                  node.NodeID,
-			"node_name":        node.NodeName,
+			"node_name":        node.Name,
 			"script_id":        node.ScriptID,
 			"inputs_patterns":  node.InputsPatterns,
 			"resolved_inputs":  node.ResolvedInputs,
@@ -1374,12 +1376,12 @@ func (h *AnalysisHandler) EditParamsV2(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, EditParamsV2Response{
-		AnalysisName: analysisItem.AnalysisName,
-		IsReport:     analysisItem.IsReport,
-		CacheType:    analysisItem.CacheType,
-		AnalysisID:   analysisItem.AnalysisID,
-		WorkflowID:   analysisItem.WorkflowID,
-		Status:       analysisItem.JobStatus,
+		Name:       analysisItem.Name,
+		IsReport:   analysisItem.IsReport,
+		CacheType:  analysisItem.CacheType,
+		AnalysisID: analysisItem.AnalysisID,
+		WorkflowID: analysisItem.WorkflowID,
+		Status:     analysisItem.JobStatus,
 		// ServerStatus:   analysisItem.ServerStatus,
 		RequestParam:   requestParam,
 		AnalysisResult: analysisResult,
@@ -1444,7 +1446,7 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			return
 		}
 	}
-	analysisName := analysisNode.NodeName
+	analysisName := analysisNode.Name
 	isReport := false
 	cacheType := types.CacheTypeRerunAll
 	analysisIDValue := analysisNode.AnalysisID
@@ -1457,8 +1459,8 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 	}
 
 	if analysisItem != nil {
-		if strings.TrimSpace(analysisItem.AnalysisName) != "" {
-			analysisName = analysisItem.AnalysisName
+		if strings.TrimSpace(analysisItem.Name) != "" {
+			analysisName = analysisItem.Name
 		}
 		isReport = analysisItem.IsReport
 		cacheType = analysisItem.CacheType
@@ -1516,7 +1518,7 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, EditNodeParamsResponse{
 			AnalysisName:   analysisName,
-			NodeName:       analysisNode.NodeName,
+			Name:           analysisNode.Name,
 			ScriptID:       script.ID,
 			IsReport:       isReport,
 			CacheType:      cacheType,
@@ -1553,7 +1555,7 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 		}
 		c.JSON(http.StatusOK, EditNodeParamsResponse{
 			AnalysisName:   analysisName,
-			NodeName:       analysisNode.NodeName,
+			Name:           analysisNode.Name,
 			ScriptID:       script.ID,
 			IsReport:       isReport,
 			CacheType:      cacheType,
@@ -2109,7 +2111,7 @@ func (h *AnalysisHandler) ListAnalysisTree(c *gin.Context) {
 
 		analysisKey := fmt.Sprintf("%d", item.ID)
 		parent.Children = append(parent.Children, listAnalysisTreeChild{
-			Title:        item.AnalysisName,
+			Title:        item.Name,
 			Type:         "analysis",
 			Key:          analysisKey,
 			AnalysisID:   analysisKey,
@@ -2254,10 +2256,10 @@ func (h *AnalysisHandler) VisualizationNodeTree(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, VisualizationNodeTreeResponse{
-		AnalysisID:   analysisItem.AnalysisID,
-		AnalysisName: analysisItem.AnalysisName,
-		RelationID:   strconv.FormatInt(analysisItem.WorkflowID, 10),
-		Result:       result,
+		AnalysisID: analysisItem.AnalysisID,
+		Name:       analysisItem.Name,
+		RelationID: strconv.FormatInt(analysisItem.WorkflowID, 10),
+		Result:     result,
 	})
 }
 

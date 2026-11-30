@@ -98,11 +98,11 @@ func (h *AnalysisHandler) publishAnalysisToDoc(ctx context.Context, analysisID i
 
 	var analysisNodeTitleList strings.Builder
 	for _, node := range analysisNodes {
-		analysisNodeTitleList.WriteString(fmt.Sprintf("- [%s](./%d/output.md)\n", node.NodeName, node.ID))
+		analysisNodeTitleList.WriteString(fmt.Sprintf("- [%s](./%d/output.md)\n", node.Name, node.ID))
 	}
 
 	entry := fmt.Sprintf("./%d/analysis.md", analysis.ID)
-	line := fmt.Sprintf("- [%s](%s)\n", docSectionTitle(title, analysis.AnalysisName), entry)
+	line := fmt.Sprintf("- [%s](%s)\n", docSectionTitle(title, analysis.Name), entry)
 	if err := appendProjectDocSummary(projectDocDir, entry, line); err != nil {
 		return errors.NewInternalServerError("failed to update SUMMARY.md").WithDetails(err.Error())
 	}
@@ -119,7 +119,7 @@ func (h *AnalysisHandler) publishAnalysisNodeToDoc(ctx context.Context, analysis
 	}
 
 	entry := fmt.Sprintf("./%d/output.md", analysisNode.ID)
-	line := fmt.Sprintf("- [%s](%s)\n", docSectionTitle(title, analysisNode.NodeName), entry)
+	line := fmt.Sprintf("- [%s](%s)\n", docSectionTitle(title, analysisNode.Name), entry)
 	if err := appendProjectDocSummary(projectDocDir, entry, line); err != nil {
 		return errors.NewInternalServerError("failed to update SUMMARY.md").WithDetails(err.Error())
 	}
@@ -227,7 +227,7 @@ func (h *AnalysisHandler) copyAnalysisNodeOutput(ctx context.Context, analysisNo
 }
 
 func (h *AnalysisHandler) writeAnalysisToDoc(analysis *types.AnalysisWorkflow, targetAnalysisFile, analysisNodeTitleList string) error {
-	markdownContent := fmt.Sprintf("# %s\n\n%s\n", analysis.AnalysisName, analysisNodeTitleList)
+	markdownContent := fmt.Sprintf("# %s\n\n%s\n", analysis.Name, analysisNodeTitleList)
 
 	if err := os.MkdirAll(filepath.Dir(targetAnalysisFile), 0o755); err != nil {
 		return errors.NewInternalServerError("failed to create target analysis dir").WithDetails(err.Error())

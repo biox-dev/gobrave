@@ -225,7 +225,7 @@ func (h *SessionResourceHandler) exportAnalysisNodeResource(
 		return
 	}
 
-	dirName := uniqueExportName(usedNames, sanitizeExportName(node.NodeName, fmt.Sprintf("node_%d", row.ResourceID)), row.ResourceID)
+	dirName := uniqueExportName(usedNames, sanitizeExportName(node.Name, fmt.Sprintf("node_%d", row.ResourceID)), row.ResourceID)
 	dstDir := filepath.Join(reportDir, dirName)
 	// 名称已清洗掉路径分隔符，这里再校验一次，防止任何形式的目录逃逸。
 	if _, err := utils.SafePathUnderBase(reportDir, dstDir); err != nil {
@@ -239,7 +239,7 @@ func (h *SessionResourceHandler) exportAnalysisNodeResource(
 	result.Exported = append(result.Exported, sessionResourceExportItem{
 		ResourceID:   row.ResourceID,
 		ResourceType: string(row.ResourceType),
-		Name:         node.NodeName,
+		Name:         node.Name,
 		Path:         dstDir,
 	})
 }

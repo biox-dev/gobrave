@@ -39,7 +39,7 @@ func TestRunTraceIsATruncatedAppendOnlyTable(t *testing.T) {
 	orchestrator.trace(analysis.ID, nodeRecord(trace.LevelInfo, traceEventNodeSubmit, &types.AnalysisNode{
 		AnalysisNodeID: "node-record-1",
 		NodeID:         "align",
-		NodeName:       "Align",
+		Name:           "Align",
 		SampleID:       "sample-1",
 		ScriptID:       42,
 	}).Set(trace.ColumnStatus, "submitted"))
@@ -182,9 +182,9 @@ func TestTraceNodeEventRecordsRunningAndTerminalRows(t *testing.T) {
 	analysis.SetBaseDir(t.TempDir())
 
 	repo := &traceNodeRepoStub{nodes: map[int64]*types.AnalysisNode{
-		100: {ID: 100, AnalysisID: 7, AnalysisNodeID: "node-1", NodeID: "align", NodeName: "Align", SampleID: "s1", ScriptID: 42, Status: dagruntime.StatusRunning},
-		101: {ID: 101, AnalysisID: 7, AnalysisNodeID: "node-2", NodeID: "call", NodeName: "Call", Status: dagruntime.StatusDone},
-		102: {ID: 102, AnalysisID: 7, AnalysisNodeID: "node-3", NodeID: "index", NodeName: "Index", Status: dagruntime.StatusFailed, ErrorMessage: "container exited with non-zero code (1)"},
+		100: {ID: 100, AnalysisID: 7, AnalysisNodeID: "node-1", NodeID: "align", Name: "Align", SampleID: "s1", ScriptID: 42, Status: dagruntime.StatusRunning},
+		101: {ID: 101, AnalysisID: 7, AnalysisNodeID: "node-2", NodeID: "call", Name: "Call", Status: dagruntime.StatusDone},
+		102: {ID: 102, AnalysisID: 7, AnalysisNodeID: "node-3", NodeID: "index", Name: "Index", Status: dagruntime.StatusFailed, ErrorMessage: "container exited with non-zero code (1)"},
 	}}
 	orchestrator := &dynamicDagOrchestratorV2{repo: repo}
 

@@ -113,7 +113,7 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 		return nil, fmt.Errorf("project is required")
 	}
 
-	analysisName := strings.TrimSpace(input.NodeName)
+	analysisName := strings.TrimSpace(input.Name)
 	if analysisName == "" {
 		return nil, fmt.Errorf("node_name is required")
 	}
@@ -208,7 +208,7 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				AnalysisID: uuid.NewString(),
 				WorkflowID: workflowID,
 				// AnalysisType:    analysisType,
-				AnalysisName: analysisName,
+				Name:         analysisName,
 				RequestParam: string(requestParamJSON),
 				JobStatus:    "created",
 				// ServerStatus:     "",
@@ -447,7 +447,7 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 			AnalysisNodeID:  analysisNodeID,
 			AnalysisID:      analysis.ID,
 			NodeID:          nodeID,
-			NodeName:        toString(row["node_name"]),
+			Name:            toString(row["node_name"]),
 			SampleID:        toString(row["sample_id"]),
 			ScriptID:        script.ID,
 			InputsPatterns:  toJSONMap(row["inputs_patterns"]),

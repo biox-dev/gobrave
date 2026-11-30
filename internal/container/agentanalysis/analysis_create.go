@@ -93,7 +93,7 @@ func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.
 		ParseAnalysisResult: parseResult,
 		AnalysisID:          analysisID,
 		WorkflowID:          workflow.ID,
-		NodeName:            analysisName,
+		Name:                analysisName,
 		CacheType:           cacheType,
 		SchedulerMode:       orchestrator.Name(),
 	}

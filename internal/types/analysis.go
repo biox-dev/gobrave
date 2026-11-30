@@ -134,7 +134,8 @@ type AnalysisWorkflow struct {
 	// 列名 workflow_id（历史列名为 relation_id，迁移见 migrations/2026-09-21-analysis-workflow-id）。
 	WorkflowID int64 `json:"workflow_id,string" gorm:"column:workflow_id;type:bigint;index:idx_nextflow_workflow_id"`
 	// AnalysisType        string    `json:"analysis_type" gorm:"column:analysis_type;type:varchar(255)"`
-	AnalysisName        string `json:"analysis_name" gorm:"column:analysis_name;type:varchar(255)"`
+	// Name 是分析名称，落库到列 analysis_name（列名保持不变以免迁移存量数据）。
+	Name                string `json:"name" gorm:"column:analysis_name;type:varchar(255)"`
 	InputFile           string `json:"input_file" gorm:"column:input_file;type:varchar(255)"`
 	AnalysisMethod      string `json:"analysis_method" gorm:"column:analysis_method;type:varchar(255)"`
 	RequestParam        string `json:"request_param" gorm:"column:request_param;type:longtext"`
@@ -276,7 +277,7 @@ func (t *AnalysisWorkflow) CompileParams() map[string]any {
 			params = map[string]any{}
 		}
 	}
-	if name := strings.TrimSpace(t.AnalysisName); name != "" {
+	if name := strings.TrimSpace(t.Name); name != "" {
 		params["analysis_name"] = name
 	}
 	return params
@@ -385,8 +386,9 @@ type AnalysisNode struct {
 	// AnalysisID string `json:"analysis_id" gorm:"column:analysis_id;type:varchar(255);index:idx_analysis_nodes_analysis_id;index:idx_analysis_nodes_analysis_id_status,priority:1;index:idx_analysis_nodes_analysis_id_node_id,priority:1"`
 	AnalysisID int64  `json:"analysis_id,string" gorm:"column:analysis_id;type:bigint"`
 	NodeID     string `json:"node_id" gorm:"column:node_id;type:varchar(255);index:idx_analysis_nodes_analysis_id_node_id,priority:2"`
-	NodeName   string `json:"node_name" gorm:"column:node_name;type:varchar(255)"`
-	SampleID   string `json:"sample_id" gorm:"column:sample_id;type:varchar(255)"`
+	// Name 是节点名称，落库到列 node_name（列名保持不变以免迁移存量数据）。
+	Name     string `json:"name" gorm:"column:node_name;type:varchar(255)"`
+	SampleID string `json:"sample_id" gorm:"column:sample_id;type:varchar(255)"`
 	// ScriptID       string `json:"script_id" gorm:"column:script_id;type:varchar(255)"`
 	ScriptID int64 `json:"script_id,string" gorm:"column:script_id;type:bigint"`
 	// Language 是节点脚本语言（shell / R / python）：决定脚本文件名
@@ -687,8 +689,8 @@ type AnalysisControllerSaveInput struct {
 	AnalysisID int64
 	// WorkflowID 是工作流主键（pipeline_components_relation.id）。
 	WorkflowID int64
-	// NodeName 是分析名称，落库到 nextflow.analysis_name。
-	NodeName string
+	// Name 是分析名称，落库到 nextflow.analysis_name。
+	Name string
 	// CacheType 是缓存策略，落库到 nextflow.cache_type。
 	CacheType int
 	// SchedulerMode 由各控制入口显式声明，标识谁来推进这次分析。

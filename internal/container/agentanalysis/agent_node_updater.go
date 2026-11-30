@@ -32,8 +32,8 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 		return result, fmt.Errorf("update_analysis_node_agent: required services are not configured")
 	}
 	fileEdit := runtimecontext.ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
-	if in.NodeName == nil && in.Code == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
-		return result, fmt.Errorf("update_analysis_node_agent: at least one of node_name / code / container_template_id / script edit must be provided")
+	if in.Name == nil && in.Code == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
+		return result, fmt.Errorf("update_analysis_node_agent: at least one of name / code / container_template_id / script edit must be provided")
 	}
 	if !fileEdit.IsZero() && fileEdit.File != runtimecontext.ResourceFileScript {
 		return result, fmt.Errorf("update_analysis_node_agent: unsupported file %q (expected script_file)", fileEdit.File)
@@ -53,15 +53,15 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	// codeText 记录需要写入节点脚本的新正文（空串表示本次不改脚本）。
 	var codeText string
 
-	if in.NodeName != nil {
-		name := strings.TrimSpace(*in.NodeName)
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
 		if name == "" {
-			return result, fmt.Errorf("update_analysis_node_agent: node_name must not be empty")
+			return result, fmt.Errorf("update_analysis_node_agent: name must not be empty")
 		}
-		if name != node.NodeName {
+		if name != node.Name {
 			update["node_name"] = name
-			node.NodeName = name
-			changed = append(changed, "node_name")
+			node.Name = name
+			changed = append(changed, "name")
 		}
 	}
 
@@ -150,7 +150,7 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	}
 	return runtimecontext.AgentAnalysisUpdateResult{
 		AnalysisNodeID:      node.ID,
-		NodeName:            node.NodeName,
+		Name:                node.Name,
 		Code:                currentCode,
 		ContainerTemplateID: node.ContainerTemplateID,
 		WorkspaceDir:        node.Dir(),

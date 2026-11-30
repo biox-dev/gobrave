@@ -84,7 +84,7 @@ func (c *scriptNodeCreator) CreateAnalysisNode(ctx context.Context, in runtimeco
 		return runtimecontext.AnalysisNodeCreateResult{}, fmt.Errorf("create_analysis_node_script: script %d belongs to project %d, not the active project %d", script.ID, script.ProjectID, in.ProjectID)
 	}
 
-	node, err := c.createNode(ctx, script, in.RequestParam, in.NodeName)
+	node, err := c.createNode(ctx, script, in.RequestParam, in.Name)
 	if err != nil {
 		return runtimecontext.AnalysisNodeCreateResult{}, fmt.Errorf("create_analysis_node_script: %w", err)
 	}
@@ -93,7 +93,7 @@ func (c *scriptNodeCreator) CreateAnalysisNode(ctx context.Context, in runtimeco
 	// 建好节点后模型经常要紧接着改脚本或 io_schema，这里一并回传免得多查一次。
 	result := runtimecontext.AnalysisNodeCreateResult{
 		AnalysisNodeID: node.ID,
-		NodeName:       node.NodeName,
+		Name:           node.Name,
 		ScriptID:       script.ID,
 		ScriptName:     script.Name,
 		ScriptType:     script.ScriptType,
@@ -116,7 +116,7 @@ func (c *scriptNodeCreator) CreateAnalysisNode(ctx context.Context, in runtimeco
 func (c *scriptNodeCreator) createNode(ctx context.Context, script *types.Script, requestParam map[string]any, nodeName string) (*types.AnalysisNode, error) {
 	built, err := analysisform.NewAnalysisNodeFromScript(ctx, c.dataSvc, c.workflowSvc, script, analysisform.AnalysisNodeSpec{
 		ProjectID:      script.ProjectID,
-		NodeName:       nodeName,
+		Name:           nodeName,
 		RequestParam:   requestParam,
 		CreationSource: analysisform.NodeCreationSourceScript,
 		BaseDir:        c.storageBaseDir(),

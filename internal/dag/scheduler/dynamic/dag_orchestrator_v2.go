@@ -989,7 +989,7 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		rerunReason = "node cache invalidated"
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, existing.AnalysisNodeID, map[string]any{
-		"node_name":                probe.NodeName,
+		"node_name":                probe.Name,
 		"sample_id":                probe.SampleID,
 		"request_param":            probe.RequestParam,
 		"script_id":                probe.ScriptID,
@@ -1025,7 +1025,7 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	if node == nil || probe == nil {
 		return
 	}
-	node.NodeName = probe.NodeName
+	node.Name = probe.Name
 	node.SampleID = probe.SampleID
 	node.RequestParam = probe.RequestParam
 	node.ScriptID = probe.ScriptID

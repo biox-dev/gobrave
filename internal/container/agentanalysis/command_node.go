@@ -82,7 +82,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 		ContainerTemplateID: templateID,
 		Language:            types.NormalizeScriptLanguage(in.Language),
 		Code:                command,
-		NodeName:            name,
+		Name:                name,
 		BaseDir:             r.storageBaseDir(),
 	})
 	if err != nil {

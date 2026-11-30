@@ -51,7 +51,7 @@ func TestRecordNodeOutputFilesAgentNodeWalksResolvedOutputs(t *testing.T) {
 		ProjectID:      1,
 		AnalysisID:     34,
 		NodeID:         "node-agent",
-		NodeName:       "agent analysis",
+		Name:           "agent analysis",
 		CreationSource: types.AnalysisNodeCreationSourceAgent,
 		OutputPatterns: types.JSONMap{},
 	}
@@ -125,7 +125,7 @@ func TestRecordNodeOutputFilesScriptNodeRecordsEveryFile(t *testing.T) {
 		ProjectID:      1,
 		AnalysisID:     34,
 		NodeID:         "node-script",
-		NodeName:       "align",
+		Name:           "align",
 		ScriptID:       11,
 		CreationSource: types.AnalysisNodeCreationSourceScript,
 		OutputPatterns: types.JSONMap{

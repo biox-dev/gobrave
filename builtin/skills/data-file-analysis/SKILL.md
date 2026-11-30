@@ -70,7 +70,7 @@ create_analysis_node_script(request_param, run=true)  →  出结果
 
 ### 5. 节点名一律带输入文件名前缀
 
-`create_analysis_node_script` 的 `node_name` 必须写成 **`<输入文件名去扩展名>_<分析命名>`**
+`create_analysis_node_script` 的 `name` 必须写成 **`<输入文件名去扩展名>_<分析命名>`**
 （如 `spleen_gene_count_SP_vs_SA`），让同一脚本在不同数据上的节点在列表里一眼可辨。
 文件名取 `get_file` 的 `file_name`，多个输入时取主数据文件名。这条对
 `create_analysis_node_agent` 同样适用（命令型节点命名也带文件名前缀）。
@@ -148,13 +148,13 @@ README 里通常会写明：输入数据要求、参数表（键 / 类型 / 说�
 ```
 create_analysis_node_script(
   script_id: "<匹配到的脚本 ID>",
-  node_name: "<输入文件名去掉扩展名>_<本次分析命名>",
+  name: "<输入文件名去掉扩展名>_<本次分析命名>",
   request_param: <按上面组织好的参数>,
   run: true
 )
 ```
 
-**`node_name` 必须以输入文件名前缀开头**：取 `get_file` 返回的 `file_name` 去掉扩展名
+**`name` 必须以输入文件名前缀开头**：取 `get_file` 返回的 `file_name` 去掉扩展名
 （如 `spleen_gene_count.xls` → `spleen_gene_count`），后面接分析命名，用 `_` 连接，
 例如 `spleen_gene_count_SP_vs_SA`、`lung_tpm_PCA`。多个输入文件时用主数据（表达矩阵 /
 变异表）的文件名；文件名过长或含空格 / 特殊字符时先规整成下划线形式。
@@ -162,7 +162,7 @@ create_analysis_node_script(
 
 - `run` 默认 `true`：一次建好就跑完并返回 status / success / log。**不要先 run=false 再补
   `build_analysis_node_params` + `run_analysis_node`**；大文件可加大 `timeout_seconds`。
-- 同一脚本多次比较：每次建独立节点、各给不同的 `node_name` 与命名类参数（如 `analysis_name`），
+- 同一脚本多次比较：每次建独立节点、各给不同的 `name` 与命名类参数（如 `analysis_name`），
   产物文件名互不覆盖；这些互不依赖的节点可以在同一轮并行发出。
 
 ### 5. 失败迭代
@@ -222,4 +222,4 @@ create_analysis_node_script(
 - 建节点前用 `awk` / `uniq -d` / `sort -u` 做数据体检（重名、空值、唯一性、分组分布），
   或因为「可能有重名基因」就停下来追问用户；这类问题交给脚本 `make.unique()` / 回退 `gene_id` 兜住。
 - 只建了脚本或节点就宣布完成：任务完成的标准是节点运行 `success=true` 且产物符合 `outputs`。
-- 建节点时 `node_name` 只用分析名 / 脚本名，不带输入文件名前缀（正确形如 `spleen_gene_count_SP_vs_SA`）。
+- 建节点时 `name` 只用分析名 / 脚本名，不带输入文件名前缀（正确形如 `spleen_gene_count_SP_vs_SA`）。

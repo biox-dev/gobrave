@@ -54,7 +54,7 @@ func listProjectAnalysisNodesDescription() string {
 ## 返回字段
 
 - **analysis_node_id**：节点主键（字符串形式，可直接传给 get_analysis_node / run_analysis_node / update_analysis_node_*）；
-- **node_name / node_type / creation_source**：节点名称与类型（agent 命令节点 / script 脚本节点 / scheduler 调度器节点）；
+- **name / node_type / creation_source**：节点名称与类型（agent 命令节点 / script 脚本节点 / scheduler 调度器节点）；
 - **script_id / script_name**：节点绑定的脚本（agent 命令节点 script_id 为 0）；
 - **node_id / sample_id**：DAG 内节点标识与样本标识；
 - **analysis_run_id / analysis_key / analysis_name / job_status**：所属分析运行的主键 / UUID / 名称与运行状态；

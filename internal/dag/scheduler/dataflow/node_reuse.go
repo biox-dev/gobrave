@@ -137,7 +137,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		reason = "node cache invalidated"
 	}
 	if err := r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, existing.AnalysisNodeID, map[string]any{
-		"node_name":                probe.NodeName,
+		"node_name":                probe.Name,
 		"sample_id":                probe.SampleID,
 		"script_id":                probe.ScriptID,
 		"inputs_patterns":          probe.InputsPatterns,
@@ -160,7 +160,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		return err
 	}
 
-	existing.NodeName = probe.NodeName
+	existing.Name = probe.Name
 	existing.SampleID = probe.SampleID
 	existing.ScriptID = probe.ScriptID
 	existing.InputsPatterns = probe.InputsPatterns

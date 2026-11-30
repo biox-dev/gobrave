@@ -72,11 +72,11 @@ func TestPageAnalysisNodesByProjectIDJoinsScriptName(t *testing.T) {
 
 	withScript := &types.AnalysisNode{
 		ProjectID: 7, AnalysisID: 9, AnalysisNodeID: "n-1",
-		NodeID: "align", NodeName: "Align", ScriptID: script.ID, Status: "succeeded",
+		NodeID: "align", Name: "Align", ScriptID: script.ID, Status: "succeeded",
 	}
 	orphan := &types.AnalysisNode{
 		ProjectID: 7, AnalysisID: 9, AnalysisNodeID: "n-2",
-		NodeID: "sort", NodeName: "Sort", ScriptID: 999999, Status: "succeeded",
+		NodeID: "sort", Name: "Sort", ScriptID: 999999, Status: "succeeded",
 	}
 	for _, node := range []*types.AnalysisNode{withScript, orphan} {
 		if err := db.Create(node).Error; err != nil {

@@ -21,7 +21,7 @@ const UpdateAnalysisNodeScriptToolName = "update_analysis_node_script"
 // 显式传入空对象（{}）表示清空节点已保存的参数。
 type UpdateAnalysisNodeScriptInput struct {
 	AnalysisNodeID string         `json:"analysis_node_id"` // 分析节点 ID（必填，字符串以保精度）
-	NodeName       string         `json:"node_name"`        // 新节点名称，留空表示不修改
+	Name           string         `json:"name"`             // 新节点名称，留空表示不修改
 	RequestParam   map[string]any `json:"request_param"`    // 新请求参数，nil 表示不修改
 	File           string         `json:"file"`             // 固定为 params（params.json 文件编辑）
 	Content        *string        `json:"content"`          // 整体覆盖 params.json 正文
@@ -36,7 +36,7 @@ type UpdateAnalysisNodeScriptInput struct {
 // UpdateAnalysisNodeScriptOutput 是 update_analysis_node_script 工具返回给模型的结果。
 type UpdateAnalysisNodeScriptOutput struct {
 	AnalysisNodeID int64          `json:"analysis_node_id,string"`
-	NodeName       string         `json:"node_name,omitempty"`
+	Name           string         `json:"name,omitempty"`
 	ScriptID       int64          `json:"script_id,string,omitempty"`
 	WorkspaceDir   string         `json:"workspace_dir,omitempty"`
 	ParamsPath     string         `json:"params_path,omitempty"`
@@ -68,7 +68,7 @@ func updateAnalysisNodeScriptDescription() string {
 
 - **analysis_node_id**（必填）：要更新的节点 ID（整数，字符串以保精度）。
 - 下列可更新字段至少给出一个，未给出的保持原值：
-  - **node_name**：新的节点名称；
+  - **name**：新的节点名称；
   - **request_param**：新的请求参数，键为脚本 io_schema.json inputs 中各条目的 name。给出时按 io_schema 重新解析、刷新 inputs_patterns / output_patterns，重新生成 params.json 并清空节点输出目录（output）；显式传空对象（{}）表示清空参数；
   - **file / content / old_string / new_string**：直接编辑 params.json（必须是合法 JSON 对象），编辑结果等同于 request_param，不能与 request_param 同时使用。
 - **run**（可选，默认 true）：为 true 时更新成功后立即运行并等待结束，返回状态、执行日志与日志路径；为 false 时只更新不运行（之后可用 run_analysis_node）。
@@ -94,7 +94,7 @@ script / scheduler 节点的产物按节点的 output_patterns 登记，而 outp
 // agent 类型（无脚本的命令节点）请改用 update_analysis_node_agent。
 //
 // 行为：
-//   - analysis_node_id 必填；node_name / request_param 至少给出一个；
+//   - analysis_node_id 必填；name / request_param 至少给出一个；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），节点必须属于当前激活项目；
 //   - 只更新给出的字段，未给出的保持原值；
 //   - request_param 非 nil 时按脚本最新 io_schema.json 重新解析并刷新节点参数，
@@ -113,7 +113,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 		updateAnalysisNodeScriptDescription(),
 		tool.Schema("更新 script / scheduler 节点的入参", map[string]any{
 			"analysis_node_id": tool.StringProperty("要更新的分析节点 ID（必填，整数，字符串以保精度）。"),
-			"node_name":        tool.StringProperty("新的节点名称，留空表示不修改。"),
+			"name":             tool.StringProperty("新的节点名称，留空表示不修改。"),
 			"request_param": map[string]any{
 				"type":        "object",
 				"description": "新的请求参数对象，键为脚本 io_schema.json inputs 中各条目的 name。缺省表示不修改；显式传空对象（{}）表示清空参数。",
@@ -136,7 +136,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				return UpdateAnalysisNodeScriptOutput{}, wrapToolNameError(UpdateAnalysisNodeScriptToolName, err)
 			}
 
-			name := strings.TrimSpace(in.NodeName)
+			name := strings.TrimSpace(in.Name)
 			file, err := parseResourceFile(in.File, UpdateAnalysisNodeScriptToolName, runtimecontext.ResourceFileParams)
 			if err != nil {
 				return UpdateAnalysisNodeScriptOutput{}, err
@@ -146,7 +146,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				return UpdateAnalysisNodeScriptOutput{}, err
 			}
 			if name == "" && in.RequestParam == nil && edit.IsZero() {
-				return UpdateAnalysisNodeScriptOutput{}, fmt.Errorf("%s: at least one of node_name / request_param / file edit must be provided", UpdateAnalysisNodeScriptToolName)
+				return UpdateAnalysisNodeScriptOutput{}, fmt.Errorf("%s: at least one of name / request_param / file edit must be provided", UpdateAnalysisNodeScriptToolName)
 			}
 			if !edit.IsZero() && in.RequestParam != nil {
 				return UpdateAnalysisNodeScriptOutput{}, fmt.Errorf("%s: file edit cannot be combined with request_param; choose one style", UpdateAnalysisNodeScriptToolName)
@@ -174,7 +174,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				NewString:      edit.NewString,
 			}
 			if name != "" {
-				input.NodeName = &name
+				input.Name = &name
 			}
 
 			result, err := updater.UpdateScriptAnalysis(ctx, input)
@@ -193,7 +193,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 
 			out := UpdateAnalysisNodeScriptOutput{
 				AnalysisNodeID: result.AnalysisNodeID,
-				NodeName:       result.NodeName,
+				Name:           result.Name,
 				ScriptID:       result.ScriptID,
 				WorkspaceDir:   result.WorkspaceDir,
 				ParamsPath:     result.ParamsPath,

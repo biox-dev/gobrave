@@ -76,12 +76,12 @@ func (p *aiSummaryContentProvider) resolveAnalysis(ctx context.Context, analysis
 	}
 
 	return AISummaryContent{
-		Title: fmt.Sprintf("%s: %s", workflow.Name, a.AnalysisName),
+		Title: fmt.Sprintf("%s: %s", workflow.Name, a.Name),
 		SystemPromptVars: map[string]any{
 			"workspace_directory": a.Dir(),
-			"workspace_label":     a.AnalysisName,
+			"workspace_label":     a.Name,
 			"output_directory":    a.Dir(),
-			"analysis_name":       a.AnalysisName,
+			"analysis_name":       a.Name,
 			"analysis_method":     a.AnalysisMethod,
 			"job_status":          a.JobStatus,
 			"output_format":       a.OutputFormat,
@@ -106,13 +106,13 @@ func (p *aiSummaryContentProvider) resolveAnalysisNode(ctx context.Context, node
 	outputDir := n.OutputDirectory()
 	outputFile := filepath.Join(outputDir, "output.md")
 	return AISummaryContent{
-		Title: fmt.Sprintf("%s: %s", script.Name, n.NodeName),
+		Title: fmt.Sprintf("%s: %s", script.Name, n.Name),
 		SystemPromptVars: map[string]any{
 			"workspace_directory": outputDir,
-			"workspace_label":     n.NodeName,
+			"workspace_label":     n.Name,
 			"output_directory":    outputDir,
 			"output_file":         outputFile,
-			"node_name":           n.NodeName,
+			"node_name":           n.Name,
 			"script_name":         script.Name,
 		},
 		WorkingDir: outputDir,

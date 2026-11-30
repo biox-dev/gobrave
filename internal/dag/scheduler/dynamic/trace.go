@@ -136,7 +136,7 @@ func nodeRecord(level string, event string, node *types.AnalysisNode) *trace.Rec
 	return record.
 		Set(trace.ColumnAnalysisNodeID, node.AnalysisNodeID).
 		Set(trace.ColumnNodeID, node.NodeID).
-		Set(trace.ColumnNodeName, node.NodeName).
+		Set(trace.ColumnNodeName, node.Name).
 		Set(trace.ColumnSampleID, node.SampleID).
 		SetInt(trace.ColumnScriptID, node.ScriptID)
 }

@@ -18,7 +18,7 @@ const UpdateAnalysisNodeAgentToolName = "update_analysis_node_agent"
 // 其余字段均可选：留空表示不修改对应字段；至少需要给出一个可更新字段。
 type UpdateAnalysisNodeAgentInput struct {
 	AnalysisNodeID      string  `json:"analysis_node_id"`      // 分析节点 ID（必填，字符串以保精度）
-	NodeName            string  `json:"node_name"`             // 新节点名称，留空表示不修改
+	Name                string  `json:"name"`                  // 新节点名称，留空表示不修改
 	Code                string  `json:"code"`                  // 新脚本正文（写入 main.sh / main.R / main.py），留空表示不修改
 	ContainerTemplateID string  `json:"container_template_id"` // 新容器模板 ID（字符串以保精度），留空表示不修改
 	File                string  `json:"file"`                  // 固定为 script_file（节点脚本文件编辑）
@@ -34,7 +34,7 @@ type UpdateAnalysisNodeAgentInput struct {
 // UpdateAnalysisNodeAgentOutput 是 update_analysis_node_agent 工具返回给模型的结果。
 type UpdateAnalysisNodeAgentOutput struct {
 	AnalysisNodeID      int64    `json:"analysis_node_id,string"`
-	NodeName            string   `json:"node_name,omitempty"`
+	Name                string   `json:"name,omitempty"`
 	Code                string   `json:"code,omitempty"`
 	ContainerTemplateID int64    `json:"container_template_id,string,omitempty"`
 	WorkspaceDir        string   `json:"workspace_dir,omitempty"`
@@ -66,7 +66,7 @@ func updateAnalysisNodeAgentDescription() string {
 
 - **analysis_node_id**（必填）：要更新的节点 ID（整数，字符串以保精度）。
 - 下列可更新字段至少给出一个，未给出的保持原值：
-  - **node_name**：新的节点名称；
+  - **name**：新的节点名称；
   - **code**：新的脚本正文（整体覆盖 main.sh / main.R / main.py）；
   - **container_template_id**：新的容器模板 ID（必须是已存在的容器模板）；
   - **file / content / old_string / new_string**：直接编辑脚本文件（file 固定 script_file；content 整体覆盖，或 old_string → new_string 唯一替换）。
@@ -99,7 +99,7 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 // main.R / main.py 的节点。script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 //
 // 行为：
-//   - analysis_node_id 必填；node_name / code / container_template_id 至少给出一个；
+//   - analysis_node_id 必填；name / code / container_template_id 至少给出一个；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），节点必须属于当前激活项目；
 //   - 只更新给出的字段，未给出的保持原值；
 //   - code 写入节点脚本文件（脚本正文不落库），并重建 env.sh / params.json / run.sh、
@@ -114,7 +114,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 		updateAnalysisNodeAgentDescription(),
 		tool.Schema("更新 agent（命令）节点的入参", map[string]any{
 			"analysis_node_id": tool.StringProperty("要更新的分析节点 ID（必填，整数，字符串以保精度）。"),
-			"node_name":        tool.StringProperty("新的节点名称，留空表示不修改。"),
+			"name":             tool.StringProperty("新的节点名称，留空表示不修改。"),
 			"code":             tool.StringProperty("新的脚本正文（整体覆盖 main.sh / main.R / main.py），留空表示不修改。更新后立即生效。"),
 			"container_template_id": tool.StringProperty(
 				"新的容器模板 ID（整数，字符串以保精度），留空表示不修改；给出时必须是已存在的容器模板。"),
@@ -136,7 +136,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				return UpdateAnalysisNodeAgentOutput{}, wrapToolNameError(UpdateAnalysisNodeAgentToolName, err)
 			}
 
-			name := strings.TrimSpace(in.NodeName)
+			name := strings.TrimSpace(in.Name)
 			code := strings.TrimSpace(in.Code)
 
 			var templateID *int64
@@ -161,7 +161,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 			}
 
 			if name == "" && code == "" && templateID == nil && edit.IsZero() {
-				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: at least one of node_name / code / container_template_id / file edit must be provided", UpdateAnalysisNodeAgentToolName)
+				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: at least one of name / code / container_template_id / file edit must be provided", UpdateAnalysisNodeAgentToolName)
 			}
 
 			if updater == nil {
@@ -186,7 +186,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				NewString:           edit.NewString,
 			}
 			if name != "" {
-				input.NodeName = &name
+				input.Name = &name
 			}
 			if code != "" {
 				input.Code = &code
@@ -208,7 +208,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 
 			out := UpdateAnalysisNodeAgentOutput{
 				AnalysisNodeID:      result.AnalysisNodeID,
-				NodeName:            result.NodeName,
+				Name:                result.Name,
 				Code:                result.Code,
 				ContainerTemplateID: result.ContainerTemplateID,
 				WorkspaceDir:        result.WorkspaceDir,

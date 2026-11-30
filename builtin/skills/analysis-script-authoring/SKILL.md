@@ -98,7 +98,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
      这是后续 agent 走 `data-file-analysis` 技能时唯一依赖的「使用方法」。
 
 7) **建节点 = 一次 `create_analysis_node_script`（run=true）**，这是默认路径，一步到底：
-   - 传入 `script_id` + `node_name` + **完整的 request_param**（= 第 3 步摸到的全部键，含未声明的扁平键）；
+   - 传入 `script_id` + `name` + **完整的 request_param**（= 第 3 步摸到的全部键，含未声明的扁平键）；
    - 默认 run=true：建好即跑完，返回 status / success / log，以及 `workspace_dir` / `params_path` /
      `log_path` / `script_file_path` / `io_schema_path`，直接拿来用，不必再去磁盘找路径；
    - **不要为了「先看 params 再决定」而传 run=false，再补 `build_analysis_node_params` + `run_analysis_node`**：
@@ -148,9 +148,9 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   request_param。只需按新契约重新调用 `build_analysis_node_params`，再运行即可。
 - 修改脚本内容用 `update_script`（`file=script_file`），同样**无需重建 script 或节点**，直接调用 `run_analysis_node`
   即可运行最新代码；只有参数也要变化时才再调用 `build_analysis_node_params`。
-- **改 request_param 用 `build_analysis_node_params`，改 node_name 用 `update_analysis_node_script`
-  （analysis_node_id + node_name，默认更新后立即运行，只想改名时传 run=false），都不需要重建节点。**
-- 需要在同一脚本上做多次独立分析时，用 `create_analysis_node_script`（script_id + node_name + 可选
+- **改 request_param 用 `build_analysis_node_params`，改 name 用 `update_analysis_node_script`
+  （analysis_node_id + name，默认更新后立即运行，只想改名时传 run=false），都不需要重建节点。**
+- 需要在同一脚本上做多次独立分析时，用 `create_analysis_node_script`（script_id + name + 可选
   request_param）再建一个节点，各自持有自己的参数与工作目录，互不覆盖。
 - `run_analysis_node` 不接受 request_param：脚本型节点直接使用节点上已保存的 request_param
   （由 `build_analysis_node_params` / `create_analysis_node_script` 写入），运行前按最新 io_schema 重新解析，
@@ -467,7 +467,7 @@ gene_id   SP1    SP2   ...  gene_name  ...
 ```
 create_analysis_node_script(
   script_id: "<脚本 ID>",
-  node_name: "<输入文件名去扩展名>_<分析命名>",
+  name: "<输入文件名去扩展名>_<分析命名>",
   request_param: <上面的参数示例>,
   run: true
 )

@@ -77,7 +77,7 @@ func (b *projectResourceBrowser) analysisBrief(ctx context.Context, analysis *ty
 	brief := runtimecontext.AnalysisBrief{
 		AnalysisID:    analysis.ID,
 		AnalysisKey:   analysis.AnalysisID,
-		AnalysisName:  analysis.AnalysisName,
+		AnalysisName:  analysis.Name,
 		ProjectID:     analysis.ProjectID,
 		WorkflowID:    analysis.WorkflowID,
 		JobStatus:     analysis.JobStatus,
@@ -224,7 +224,7 @@ func (b *projectResourceBrowser) analysisNodeSummaries(ctx context.Context, proj
 func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache map[int64]*types.AnalysisWorkflow, node *types.AnalysisNode) runtimecontext.AnalysisNodeSummary {
 	brief := runtimecontext.AnalysisNodeBrief{
 		AnalysisNodeID:      node.ID,
-		NodeName:            node.NodeName,
+		Name:                node.Name,
 		CreationSource:      node.CreationSource,
 		NodeType:            node.NodeType(),
 		NodeTypeDescription: node.NodeTypeDescription(),
@@ -268,7 +268,7 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 	}
 	if analysis != nil {
 		summary.AnalysisKey = analysis.AnalysisID
-		summary.AnalysisName = analysis.AnalysisName
+		summary.AnalysisName = analysis.Name
 		summary.JobStatus = analysis.JobStatus
 		summary.SchedulerMode = types.NormalizeSchedulerMode(analysis.SchedulerMode)
 	}
@@ -338,7 +338,7 @@ func filterNodeStatus(nodes []*types.AnalysisNode, status string) []*types.Analy
 
 // nodeMatchesKeyword 报告节点是否命中关键字（全部小写比较）。
 func nodeMatchesKeyword(node *types.AnalysisNode, lowerKeyword string) bool {
-	for _, field := range []string{node.NodeName, node.NodeID, node.AnalysisNodeID, node.ScriptName} {
+	for _, field := range []string{node.Name, node.NodeID, node.AnalysisNodeID, node.ScriptName} {
 		if field != "" && strings.Contains(strings.ToLower(field), lowerKeyword) {
 			return true
 		}

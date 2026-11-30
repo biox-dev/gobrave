@@ -16,7 +16,7 @@ const CreateAnalysisNodeScriptToolName = "create_analysis_node_script"
 // ProjectID 不由模型提供：它取自执行事实（tool.ProjectIDFrom，当前用户激活项目）。
 type CreateAnalysisNodeScriptInput struct {
 	ScriptID     string         `json:"script_id"`     // 脚本主键 ID（必填，字符串以保精度）
-	NodeName     string         `json:"node_name"`     // 节点名称，留空时用脚本名称
+	Name         string         `json:"name"`          // 节点名称，留空时用脚本名称
 	RequestParam map[string]any `json:"request_param"` // 初始请求参数（键为 io_schema inputs 的 name），可留空
 	// Run 可选：是否在创建后立即运行。nil / true 表示运行（默认），false 表示只创建节点。
 	Run            *bool `json:"run"`
@@ -30,7 +30,7 @@ type CreateAnalysisNodeScriptInput struct {
 //   - IOSchemaPath：脚本目录下的 io_schema.json（节点 patterns 的来源）。
 type CreateAnalysisNodeScriptOutput struct {
 	AnalysisNodeID int64          `json:"analysis_node_id,string,omitempty"`
-	NodeName       string         `json:"node_name,omitempty"`
+	Name           string         `json:"name,omitempty"`
 	ScriptID       int64          `json:"script_id,string,omitempty"`
 	ScriptName     string         `json:"script_name,omitempty"`
 	ScriptType     string         `json:"script_type,omitempty"`
@@ -65,7 +65,7 @@ func createAnalysisNodeScriptDescription() string {
 ## 入参
 
 - **script_id**（必填）：脚本主键 ID（整数，字符串以保精度）。
-- **node_name**（可选）：节点名称，留空时使用脚本名称。
+- **name**（可选）：节点名称，留空时使用脚本名称。
 - **request_param**（可选）：节点初始请求参数，键为脚本 io_schema.json inputs 中各条目的 name；传入时按 io_schema 解析并生成 params.json。
 - **run**（可选，默认 true）：为 true 时创建后立即运行并等待结束，返回状态、执行日志与日志路径；为 false 时只创建节点，之后用 run_analysis_node 运行。
 - **timeout_seconds**（可选，默认 600；run=false 时忽略）。
@@ -103,7 +103,7 @@ func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner
 		createAnalysisNodeScriptDescription(),
 		tool.Schema("为已有脚本创建分析节点的入参", map[string]any{
 			"script_id": tool.StringProperty("脚本主键 ID（必填，整数，字符串以保精度）。"),
-			"node_name": tool.StringProperty("节点名称（可选），留空时使用脚本名称。"),
+			"name":      tool.StringProperty("节点名称（可选），留空时使用脚本名称。"),
 			"request_param": map[string]any{
 				"type":        "object",
 				"description": "节点的初始请求参数对象，键为脚本 io_schema.json inputs 中各条目的 name。可留空，留空时仅按 io_schema 初始化节点输入输出契约。",
@@ -133,7 +133,7 @@ func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner
 			result, err := creator.CreateAnalysisNode(ctx, runtimecontext.AnalysisNodeCreateInput{
 				ProjectID:    projectID,
 				ScriptID:     scriptID,
-				NodeName:     in.NodeName,
+				Name:         in.Name,
 				RequestParam: in.RequestParam,
 			})
 			if err != nil {
@@ -148,7 +148,7 @@ func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner
 
 			out := CreateAnalysisNodeScriptOutput{
 				AnalysisNodeID: result.AnalysisNodeID,
-				NodeName:       result.NodeName,
+				Name:           result.Name,
 				ScriptID:       result.ScriptID,
 				ScriptName:     result.ScriptName,
 				ScriptType:     result.ScriptType,

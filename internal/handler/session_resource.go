@@ -237,14 +237,14 @@ func (h *SessionResourceHandler) resolveName(ctx context.Context, resourceType a
 			return ""
 		}
 		if node, err := h.analysisRepo.GetAnalysisNodeByID(ctx, resourceID); err == nil && node != nil {
-			return node.NodeName
+			return node.Name
 		}
 	case agenttypes.SessionResourceTypeAnalysis:
 		if h.analysisRepo == nil {
 			return ""
 		}
 		if analysis, err := h.analysisRepo.GetAnalysisByID(ctx, resourceID); err == nil && analysis != nil {
-			return strings.TrimSpace(analysis.AnalysisName)
+			return strings.TrimSpace(analysis.Name)
 		}
 	case agenttypes.SessionResourceTypeProjectReport:
 		if h.projects == nil {
