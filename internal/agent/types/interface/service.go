@@ -31,25 +31,9 @@ type SessionService interface {
 	// 只写 title / updated_at 两列，避免整行 Save 把陈旧的 CurrentTaskID 等字段
 	// 写回；供 update_session_title 工具（用户明确要求改名）使用。
 	UpdateTitle(ctx context.Context, id int64, title string) (types.Session, error)
+	// AddResourceType 把资源类型追加到会话的 resources 列表（去重）。
+	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) error
 	Delete(ctx context.Context, id int64) error
-}
-
-// SessionResourceService 记录并查询「会话 ↔ 资源」关联。
-type SessionResourceService interface {
-	// LinkFromContext 记录当前工具执行会话与资源的关联。
-	// 非 Agent 会话触发的写操作（ctx 中没有会话 ID）会静默跳过，不视为错误。
-	// 只有真正新增关联时才向前端推送一次 component.invoke（agent-session-resource），
-	// 用于刷新会话资源面板；重复关联不推送。
-	LinkFromContext(ctx context.Context, resourceType types.SessionResourceType, resourceIDs ...int64) error
-	// List 返回某个会话关联的指定类型资源（按创建时间倒序）。
-	List(ctx context.Context, sessionID int64, resourceType types.SessionResourceType) ([]types.SessionResource, error)
-	// ListBySession 返回某个会话关联的全部类型资源（按创建时间倒序）。
-	ListBySession(ctx context.Context, sessionID int64) ([]types.SessionResource, error)
-	// Get 按关联行主键返回一条关联；不存在时返回 nil。
-	Get(ctx context.Context, id int64) (*types.SessionResource, error)
-	// Unlink 按关联行主键删除一条关联：只删除「会话 ↔ 资源」关联行，
-	// 不删除脚本 / 工作流 / 分析等资源本身。关联不存在时视为成功（幂等）。
-	Unlink(ctx context.Context, id int64) error
 }
 
 // PlanService 提供计划（AgentPlan，项目级、可跨会话复用的步骤树）的增删改查。

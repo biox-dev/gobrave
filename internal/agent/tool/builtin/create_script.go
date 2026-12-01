@@ -8,6 +8,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
 // CreateScriptToolName 是「创建脚本 + 分析节点」工具名。
@@ -74,7 +75,8 @@ type CreateScriptOutput struct {
 //   - 把新脚本主文件路径与 io_schema.json 路径回传给模型。
 //
 // 该工具会创建业务数据（写库 + 写盘），因此声明 write 授权：上层在执行前会先走权限门禁。
-func CreateScript(creator runtimecontext.ScriptCreator) tool.Tool {
+func CreateScript(creator runtimecontext.ScriptCreator, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateScriptToolName,
 		"创建一个新的分析脚本（只创建脚本，不创建分析节点）。返回脚本 ID、脚本主文件路径与 io_schema.json 路径。可直接用 script_content / io_schema / readme 一次性写入三个文件正文（对应 script_file / io_schema / readme），无需再用 write / edit / bash；inputs / outputs 仅在未提供 io_schema 时用于生成 io_schema.json。需要运行脚本时，再调用 create_analysis_node_script（传入本工具返回的 script_id）创建分析节点。未指定 script_type 时默认使用 qmd。container_template_id 必填：必须显式传入一个容器模板 ID（用户消息里的 @container:<id> 直接把冒号后的 ID 传入；不确定有哪些模板时先调用 list_container_templates 或 get_container_template）。",
@@ -121,6 +123,7 @@ func CreateScript(creator runtimecontext.ScriptCreator) tool.Tool {
 			if err := authorizeResourceWrite(ctx, CreateScriptToolName, fmt.Sprintf("Create script %s", name), preview); err != nil {
 				return CreateScriptOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeScript)
 
 			result, err := creator.CreateScript(ctx, runtimecontext.ScriptCreateInput{
 				ProjectID:           projectID,
@@ -148,7 +151,6 @@ func CreateScript(creator runtimecontext.ScriptCreator) tool.Tool {
 				ContainerTemplateID:   result.ContainerTemplateID,
 				ContainerTemplateName: result.ContainerTemplateName,
 			}
-
 			return out, nil
 		},
 	)

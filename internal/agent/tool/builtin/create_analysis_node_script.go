@@ -7,6 +7,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
 // CreateAnalysisNodeScriptToolName 是「为已有脚本创建分析节点（可选运行）」工具名。
@@ -98,7 +99,8 @@ func createAnalysisNodeScriptDescription() string {
 //
 // 该工具会创建业务数据（写库 + 写盘），并在默认情况下触发一次节点运行，因此声明
 // write 授权。
-func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner runtimecontext.AnalysisNodeRunner) tool.Tool {
+func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner runtimecontext.AnalysisNodeRunner, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateAnalysisNodeScriptToolName,
 		createAnalysisNodeScriptDescription(),
@@ -135,6 +137,7 @@ func CreateAnalysisNodeScript(creator runtimecontext.AnalysisNodeCreator, runner
 			if err := authorizeResourceWrite(ctx, CreateAnalysisNodeScriptToolName, fmt.Sprintf("Create analysis node from script %d", scriptID), previewCreateAnalysisNodeScript(ctx, in)); err != nil {
 				return CreateAnalysisNodeScriptOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeAnalysisNode)
 
 			result, err := creator.CreateAnalysisNode(ctx, runtimecontext.AnalysisNodeCreateInput{
 				ProjectID:    projectID,

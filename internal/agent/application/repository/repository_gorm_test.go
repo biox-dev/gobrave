@@ -25,7 +25,7 @@ func newGormTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&agenttypes.Task{}, &agenttypes.PermissionRequest{}, &agenttypes.QuestionRequest{}, &agenttypes.Session{}, &agenttypes.Message{}, &agenttypes.SessionSummary{}, &agenttypes.Memory{}, &agenttypes.File{}, &agenttypes.SessionResource{}); err != nil {
+	if err := db.AutoMigrate(&agenttypes.Task{}, &agenttypes.PermissionRequest{}, &agenttypes.QuestionRequest{}, &agenttypes.Session{}, &agenttypes.Message{}, &agenttypes.SessionSummary{}, &agenttypes.Memory{}, &agenttypes.File{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db
@@ -402,10 +402,6 @@ func TestGormSessionAndMessageStores(t *testing.T) {
 	if err := db.Create(question).Error; err != nil {
 		t.Fatalf("Create question: %v", err)
 	}
-	link := &agenttypes.SessionResource{SessionID: sess.ID, ResourceType: agenttypes.SessionResourceTypeScript, ResourceID: 424242}
-	if err := db.Create(link).Error; err != nil {
-		t.Fatalf("Create session resource: %v", err)
-	}
 	memory := agenttypes.NewMemory(1, 0, sess.ID, agenttypes.MemoryKindSummary, "session summary")
 	if err := db.Create(memory).Error; err != nil {
 		t.Fatalf("Create memory: %v", err)
@@ -446,7 +442,6 @@ func TestGormSessionAndMessageStores(t *testing.T) {
 	assertCount(&agenttypes.Task{}, "session_id = ?", sess.ID)
 	assertCount(&agenttypes.PermissionRequest{}, "task_id = ?", task.ID)
 	assertCount(&agenttypes.QuestionRequest{}, "task_id = ?", task.ID)
-	assertCount(&agenttypes.SessionResource{}, "session_id = ?", sess.ID)
 	assertCount(&agenttypes.Memory{}, "session_id = ?", sess.ID)
 	assertCount(&agenttypes.File{}, "session_id = ?", sess.ID)
 }

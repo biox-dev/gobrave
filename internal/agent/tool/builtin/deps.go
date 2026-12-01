@@ -64,12 +64,10 @@ type Deps struct {
 	AppSessions runtimecontext.AppSessionCreator
 	// ReportBrowser 按 ID 查看项目报告及正文（get_report）。
 	ReportBrowser runtimecontext.ProjectReportBrowser
-	// Plan agent 计划的读写能力（create / get / update / delete_plan；list_plans 未注册，
-	// 当前会话的计划通过 SessionResources 列出）。
+	// Plan agent 计划的读写能力（create / get / update / delete_plan）。
 	Plan planService
-	// SessionResources 会话资源关联的读写能力：
-	// 列出（list_session_resources）、添加（add_session_resource）、删除（delete_session_resource）。
-	SessionResources sessionResourceLister
+	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
+	SessionResources sessionResourceTypeRecorder
 	// DatasetWriter 向数据集登记文件（add_file_to_dataset）。
 	DatasetWriter runtimecontext.DatasetWriter
 	// DatasetListWriter 在当前项目下创建 / 更新数据集（create_dataset / update_dataset）。
@@ -138,34 +136,6 @@ func (d Deps) analysisUpdater() runtimecontext.AnalysisUpdater {
 func (d Deps) analysisCreator() runtimecontext.AnalysisCreator {
 	if creator, ok := d.AnalysisRunner.(runtimecontext.AnalysisCreator); ok {
 		return creator
-	}
-	return nil
-}
-
-// planSessionLinker 返回「记录会话 ↔ 计划关联」能力。
-//
-// 容器侧的 SessionResourceService 同时实现计划工具用到的两个窄端口
-// （list_session_resources 的列表 + create_plan / update_plan 的关联），
-// 因此 Deps 只暴露 SessionResources，这里按需断言避免重复装配。
-func (d Deps) planSessionLinker() planSessionLinker {
-	if linker, ok := d.SessionResources.(planSessionLinker); ok {
-		return linker
-	}
-	return nil
-}
-
-// sessionResourceLinker 返回「记录会话 ↔ 资源关联」能力（add_session_resource）。
-func (d Deps) sessionResourceLinker() sessionResourceLinker {
-	if linker, ok := d.SessionResources.(sessionResourceLinker); ok {
-		return linker
-	}
-	return nil
-}
-
-// sessionResourceUnlinker 返回「查询 / 删除会话资源关联」能力（delete_session_resource）。
-func (d Deps) sessionResourceUnlinker() sessionResourceUnlinker {
-	if unlinker, ok := d.SessionResources.(sessionResourceUnlinker); ok {
-		return unlinker
 	}
 	return nil
 }

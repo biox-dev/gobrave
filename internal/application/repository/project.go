@@ -225,7 +225,7 @@ func (r *projectRepository) ListProjectReportByProjectID(ctx context.Context, pr
 	reports := make([]*types.ProjectReport, 0)
 	err := r.db.WithContext(ctx).
 		Model(&types.ProjectReport{}).
-		Select("id, project_id, title, created_at, updated_at").
+		Select("id, project_id, session_id, title, created_at, updated_at").
 		Where("project_id = ?", projectID).
 		Order("created_at ASC").
 		Find(&reports).Error
@@ -244,7 +244,7 @@ func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pa
 	items := make([]*types.ProjectReport, 0)
 	base := r.db.WithContext(ctx).
 		Model(&types.ProjectReport{}).
-		Select("id, project_id, title, created_at, updated_at").
+		Select("id, project_id, session_id, title, created_at, updated_at").
 		Where("project_id = ?", projectID)
 	// 统一关键字搜索：命中报告标题。
 	if keyword := pagination.GetKeyword(); keyword != "" {

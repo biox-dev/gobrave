@@ -8,6 +8,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
 // CreateWorkflowToolName 是「创建工作流」工具名。
@@ -74,7 +75,8 @@ type CreateWorkflowOutput struct {
 // 只落盘、不提交 git：「提交版本」仍由用户在 UI 侧触发。
 //
 // 该工具会写入业务数据，因此声明 write 授权：上层在执行前会先走权限门禁。
-func CreateWorkflow(creator runtimecontext.WorkflowCreator) tool.Tool {
+func CreateWorkflow(creator runtimecontext.WorkflowCreator, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateWorkflowToolName,
 		`在当前激活项目下创建一个新的分析工作流。
@@ -122,6 +124,7 @@ func CreateWorkflow(creator runtimecontext.WorkflowCreator) tool.Tool {
 			if err := authorizeResourceWrite(ctx, CreateWorkflowToolName, fmt.Sprintf("Create workflow %s", strings.TrimSpace(in.Name)), preview); err != nil {
 				return CreateWorkflowOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeWorkflow)
 
 			result, createErr := creator.CreateWorkflow(ctx, runtimecontext.WorkflowCreateInput{
 				ProjectID:     projectID,

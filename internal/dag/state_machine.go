@@ -33,10 +33,10 @@ var successStatuses = map[string]struct{}{
 
 var allowedTransitions = map[string]map[string]struct{}{
 	StatusPending: {
-		StatusReady:   {},
+		StatusReady:    {},
 		StatusStopping: {},
-		StatusFailed:  {},
-		StatusSkipped: {},
+		StatusFailed:   {},
+		StatusSkipped:  {},
 	},
 	StatusReady: {
 		StatusSubmitted: {},

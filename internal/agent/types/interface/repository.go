@@ -90,6 +90,8 @@ type SessionStore interface {
 	//
 	// 供 update_session_title 工具使用：用户明确要求改名时不再与旧标题比较。
 	UpdateTitle(ctx context.Context, id int64, title string) error
+	// AddResourceType 把资源类型追加到会话的 resources 列表；已存在时返回 false。
+	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) (bool, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params types.SessionListParams) ([]*types.Session, int64, error)
 	// Fork 在一个事务内复制源会话的消息（可选复制文件历史最新版本）到新会话。
@@ -138,27 +140,6 @@ type SessionSummaryStore interface {
 	Get(ctx context.Context, sessionID int64) (*types.SessionSummary, error)
 	// Upsert 写入或推进摘要水位；UpToSeq 不大于已有值时静默忽略（保证幂等）。
 	Upsert(ctx context.Context, summary *types.SessionSummary) error
-}
-
-// SessionResourceStore 是「会话 ↔ 资源」关联的持久化端口。
-type SessionResourceStore interface {
-	// Link 记录会话与资源（脚本 / 工作流 / 分析节点）的关联。
-	// 同一 (session_id, resource_type, resource_id) 重复写入时静默跳过，保证关联不重复。
-	// inserted 是本次真正新增的行数：0 表示全是已存在的关联（不算「有新数据」）。
-	Link(ctx context.Context, sessionID int64, resourceType types.SessionResourceType, resourceIDs []int64) (inserted int64, err error)
-	// List 返回某个会话关联的指定类型资源（按创建时间倒序）。
-	List(ctx context.Context, sessionID int64, resourceType types.SessionResourceType) ([]*types.SessionResource, error)
-	// ListBySession 返回某个会话关联的全部类型资源（按创建时间倒序）。
-	ListBySession(ctx context.Context, sessionID int64) ([]*types.SessionResource, error)
-	// Get 按关联行主键返回一条关联；不存在时返回 nil。
-	Get(ctx context.Context, id int64) (*types.SessionResource, error)
-	// Delete 按关联行主键删除一条关联（只删关联，不删脚本 / 工作流等资源本身）。
-	Delete(ctx context.Context, id int64) error
-	// DeleteByResources 按资源批量删除关联：资源本身被删除时清理指向它的关联，
-	// 避免前端会话资源面板残留已不存在的资源。
-	DeleteByResources(ctx context.Context, resourceType types.SessionResourceType, resourceIDs []int64) error
-	// DeleteBySession 删除某个会话的全部资源关联（会话删除时级联清理）。
-	DeleteBySession(ctx context.Context, sessionID int64) error
 }
 
 // PlanStore 是计划（agent_plans + agent_plan_items）的持久化端口。

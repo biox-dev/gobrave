@@ -46,8 +46,6 @@ type RouterParams struct {
 	RealtimeHandler  *handler.RealtimeHandler
 	AISummaryHandler *handler.AISummaryHandler
 	AgentHandler     *handler.AgentHandler
-	// SessionResourceHandler 提供会话结果（脚本 / 工作流 / 分析节点）查询。
-	SessionResourceHandler *handler.SessionResourceHandler
 }
 
 func NewRouter(params RouterParams) *gin.Engine {
@@ -106,7 +104,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterFileRoutes(v1, params.FileHandler)
 		RegisterRealtimeRoutes(v1, params.RealtimeHandler)
 		RegisterAISummaryRoutes(v1, params.AISummaryHandler)
-		RegisterAgentRoutes(v1, params.AgentHandler, params.SessionResourceHandler)
+		RegisterAgentRoutes(v1, params.AgentHandler)
 	}
 
 	r.Any(analysisAppsPrefix, params.ProxyHandler.AppSessionProxy)
@@ -444,7 +442,7 @@ func RegisterAISummaryRoutes(r *gin.RouterGroup, handler *handler.AISummaryHandl
 	r.POST("/ai-summary/delete", handler.DeleteAISummary)
 }
 
-func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler, sessionResources *handler.SessionResourceHandler) {
+func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler) {
 	r.POST("/agent/chat", handler.Chat)
 	r.POST("/agent/env/describe", handler.DescribeEnv)
 	r.POST("/agent/task/create", handler.CreateTask)
@@ -475,16 +473,6 @@ func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler, sess
 	// 订阅粒度为会话而不是任务，一次订阅覆盖该会话的所有轮次。
 	r.POST("/agent/session/subscribe", handler.SubscribeSession)
 	r.POST("/agent/session/unsubscribe", handler.UnsubscribeSession)
-	// 会话结果：按资源类型（script / workflow / analysis_node）查询该会话关联的脚本 / 工作流 / 分析节点。
-	r.GET("/agent/session/resources", sessionResources.ListSessionResources)
-	// 会话结果：一次返回该会话的全部资源，并按资源类型分组（前端只发一次请求）。
-	r.GET("/agent/session/resources/all", sessionResources.ListAllSessionResources)
-	// 会话结果：按关联行 ID 删除一条「会话 ↔ 资源」关联（只删关联，不删资源本身）。
-	r.POST("/agent/session/resources/unlink", sessionResources.UnlinkSessionResource)
-	// 会话结果导出：在该会话工作目录的 report 目录下汇总分析节点输出与项目报告。
-	r.POST("/agent/session/resources/export", sessionResources.ExportSessionResources)
-	// 会话结果下载：打包 report 目录为 zip，压缩包名称取自会话标题。
-	r.GET("/agent/session/resources/export/download", sessionResources.DownloadSessionResources)
 	// 兼容旧路径（前端仍在使用 /agent/conversation/*）。
 	r.POST("/agent/conversation/page", handler.PageSessions)
 	r.GET("/agent/conversation/get", handler.GetSession)

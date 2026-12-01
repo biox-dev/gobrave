@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
-	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	"github.com/biox-dev/gobrave/internal/types"
 	"gorm.io/gorm"
@@ -143,10 +142,6 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	currentCode := ""
 	if content, readErr := prepare.ReadNodeScript(scriptPath); readErr == nil {
 		currentCode = strings.TrimSpace(content)
-	}
-	// 记录「当前会话修改了该分析节点」：别的会话修改同一节点时会各记一条关联。
-	if u.resources != nil {
-		_ = u.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysisNode, node.ID)
 	}
 	return runtimecontext.AgentAnalysisUpdateResult{
 		AnalysisNodeID:      node.ID,

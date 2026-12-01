@@ -57,14 +57,14 @@ func All(d Deps) []tool.Tool {
 		// 脚本：列出 / 查看 / 创建 / 更新。
 		ListProjectScripts(d.ScriptBrowser),
 		GetScript(d.ScriptBrowser),
-		CreateScript(d.ScriptCreator),
+		CreateScript(d.ScriptCreator, d.SessionResources),
 		UpdateScript(d.scriptUpdater(), d.ScriptBrowser),
 
 		// 分析节点：列出 / 查看（含系统登记产物）/ 创建 / 更新 / 参数 / 运行。
 		ListProjectAnalysisNodes(d.NodeBrowser),
 		GetAnalysisNode(d.NodeBrowser),
-		CreateAnalysisNodeScript(d.NodeCreator, d.Runner),
-		CreateAnalysisNodeAgent(d.AgentRunner),
+		CreateAnalysisNodeScript(d.NodeCreator, d.Runner, d.SessionResources),
+		CreateAnalysisNodeAgent(d.AgentRunner, d.SessionResources),
 		UpdateAnalysisNodeScript(d.NodeUpdater, d.Runner, d.NodeBrowser),
 		UpdateAnalysisNodeAgent(d.NodeUpdater, d.Runner, d.NodeBrowser),
 		BuildAnalysisNodeParams(d.ParamsBuilder),
@@ -73,34 +73,30 @@ func All(d Deps) []tool.Tool {
 		// 工作流：列出 / 查看 / 创建 / 更新。
 		ListProjectWorkflows(d.WorkflowBrowser),
 		GetWorkflow(d.WorkflowBrowser),
-		CreateWorkflow(d.WorkflowCreator),
+		CreateWorkflow(d.WorkflowCreator, d.SessionResources),
 		UpdateWorkflow(d.workflowUpdater(), d.WorkflowBrowser),
 
 		// 分析运行：列出 / 创建 / 查看 / 更新 / 提交。
 		ListProjectAnalysesWorkflow(d.AnalysisBrowser),
-		CreateAnalysisWorkflow(d.analysisCreator(), d.AnalysisRunner),
+		CreateAnalysisWorkflow(d.analysisCreator(), d.AnalysisRunner, d.SessionResources),
 		GetAnalysisWorkflow(d.AnalysisBrowser),
 		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisBrowser),
 		RunAnalysisWorkflow(d.AnalysisRunner, d.AnalysisBrowser),
 
-		// 会话资源关联：列出 / 添加 / 删除（目标会话均取自执行事实，模型不能越权到别的会话）。
-		ListSessionResources(d.SessionResources),
-		AddSessionResource(d.sessionResourceLinker()),
-		DeleteSessionResource(d.sessionResourceUnlinker()),
+		// 会话资源：资源类型在 Agent 创建成功时写入 Session.Resources，供前端面板使用。
 
 		// 计划（plan）：agent 的步骤树（报告只是其中一种消费方式）。
-		CreatePlan(d.Plan, d.planSessionLinker()),
-		// list_plans 不注册：当前会话的计划由 list_session_resources（resource_type=plan）列出，
-		// 再用 get_plan 按 resource_id 读取，避免 agent 按项目枚举计划、绕过会话范围。
+		CreatePlan(d.Plan, d.SessionResources),
+		// list_plans 不注册：计划是项目级产物，按项目列举会绕过会话范围。
 		// ListPlans(d.Plan),
 		GetPlan(d.Plan),
-		UpdatePlan(d.Plan, d.planSessionLinker()),
+		UpdatePlan(d.Plan, d.SessionResources),
 		DeletePlan(d.Plan),
 		// 进度上报：只改节点运行态，不动计划结构（因此无需写授权）。
 		ReportPlanProgress(d.Plan),
 		// 项目报告：正文读写（create_report / update_report）+ 按 ID 查看。
 		GetReport(d.ReportBrowser),
-		CreateReport(d.ReportWriter),
+		CreateReport(d.ReportWriter, d.SessionResources),
 		UpdateReport(d.ReportWriter),
 
 		// 组件仓库（store）：分页查询 / 发布 / 安装（与 handler 的 store、publish、install 端点 1:1）。

@@ -7,6 +7,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -152,7 +153,8 @@ Before writing the script, please follow these steps:
 //
 // 该工具会创建分析节点（写库并写出脚本文件），默认还会触发一次运行，因此声明 write 授权，
 // 与其它业务写入类工具共用许可策略。
-func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner) tool.Tool {
+func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateAnalysisNodeAgentToolName,
 		createAnalysisNodeAgentDescription(),
@@ -204,6 +206,7 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner) tool.Too
 			if err := authorizeResourceWrite(ctx, CreateAnalysisNodeAgentToolName, fmt.Sprintf("Create analysis node %s", name), previewCreateAnalysisNodeAgent(ctx, in)); err != nil {
 				return CreateAnalysisNodeAgentOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeAnalysisNode)
 
 			// run 可选且默认为 true：nil 视为未传，按默认运行处理。
 			run := true

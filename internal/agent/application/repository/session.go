@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -59,13 +60,46 @@ func (r *gormSessionStore) UpdateTitle(ctx context.Context, id int64, title stri
 		Updates(map[string]any{"title": title, "updated_at": time.Now().UTC()}).Error
 }
 
+// AddResourceType 把资源类型追加到会话的 resources 列表（去重，保持首次出现顺序）。
+func (r *gormSessionStore) AddResourceType(ctx context.Context, id int64, resourceType agent.SessionResourceType) (bool, error) {
+	if id <= 0 || !resourceType.Valid() {
+		return false, nil
+	}
+	added := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var session agent.Session
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", id).
+			First(&session).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		for _, existing := range session.Resources {
+			if existing == resourceType {
+				return nil
+			}
+		}
+		session.Resources = append(session.Resources, resourceType)
+		raw, err := json.Marshal(session.Resources)
+		if err != nil {
+			return err
+		}
+		added = true
+		// 直接写列：字段带 serializer:json，走 UpdateColumn 会被再次 JSON 编码。
+		return tx.Exec("UPDATE agent_sessions SET resources = ? WHERE id = ?", string(raw), id).Error
+	})
+	return added, err
+}
+
 // Delete 删除会话，并级联清理该会话（含其子会话）的全部关联数据：
 //
 //   - 消息（agent_messages）与文件历史（agent_history_files）；
 //   - 任务（agent_tasks）、权限请求（agent_permission_requests）与提问（agent_question_requests）；
-//   - 会话结果关联（agent_session_resources）——只删除「会话 ↔ 资源」的关联行，
-//     不删除资源本身（脚本 / 工作流 / 分析节点 / 分析运行仍然保留）；
 //   - 归属该会话的记忆（agent_memories，仅 session_id 指向该会话的条目）。
+//
+// 会话产出的资源本身不会被删除（历史上也不删除），因此这里不再处理资源关联表。
 //
 // 子会话（parent_session_id 指向本会话的标题生成 / 子 Agent 会话）是内部实现细节，
 // 不会出现在会话列表中，因此一并删除，避免留下不可见的孤儿数据。
@@ -100,10 +134,6 @@ func (r *gormSessionStore) Delete(ctx context.Context, id int64) error {
 			return err
 		}
 		if err := tx.Where("session_id IN ?", sessionRefs).Delete(&agent.QuestionRequest{}).Error; err != nil {
-			return err
-		}
-		// 只删除关联，不删除被关联的资源本身。
-		if err := tx.Where("session_id IN ?", ids).Delete(&agent.SessionResource{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("session_id IN ?", ids).Delete(&agent.Memory{}).Error; err != nil {
@@ -234,7 +264,13 @@ func (r *gormSessionStore) Fork(ctx context.Context, params agent.SessionForkPar
 			}
 		}
 		if params.CopyResources {
-			if err := copySessionResourcesForFork(tx, source.ID, forked.ID, now); err != nil {
+			forked.Resources = append([]agent.SessionResourceType(nil), source.Resources...)
+			raw, err := json.Marshal(forked.Resources)
+			if err != nil {
+				return err
+			}
+			// 直接写列：字段带 serializer:json，走 UpdateColumn 会被再次 JSON 编码。
+			if err := tx.Exec("UPDATE agent_sessions SET resources = ? WHERE id = ?", string(raw), forked.ID).Error; err != nil {
 				return err
 			}
 		}
@@ -342,33 +378,6 @@ func mapTaskID(mapping map[int64]int64, id int64) int64 {
 		return mapped
 	}
 	return id
-}
-
-// copySessionResourcesForFork 复制源会话的「会话 ↔ 资源」关联行（不复制资源本身）。
-func copySessionResourcesForFork(tx *gorm.DB, sourceID, targetID int64, now time.Time) error {
-	var resources []*agent.SessionResource
-	if err := tx.Session(&gorm.Session{}).
-		Where("session_id = ?", sourceID).
-		Find(&resources).Error; err != nil {
-		return err
-	}
-	for _, res := range resources {
-		copied := &agent.SessionResource{
-			SessionID:    targetID,
-			ResourceType: res.ResourceType,
-			ResourceID:   res.ResourceID,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}
-		// 唯一键 (session_id, resource_type, resource_id) 正常不会冲突；
-		// 用 DoNothing 防御源会话本身存在的重复关联，避免整个 fork 失败。
-		if err := tx.Session(&gorm.Session{}).
-			Clauses(clause.OnConflict{DoNothing: true}).
-			Create(copied).Error; err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // copyLatestFiles 把源会话中每个 path 的最新版本复制为新会话的 initial 版本。

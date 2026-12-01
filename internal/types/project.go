@@ -199,11 +199,13 @@ const DefaultProjectReportFilename = utils.DefaultProjectReportFilename
 // ProjectReport 是一个报告容器：元信息 + 正文文件（工作目录下的 output.md）。
 //
 // 报告正文由 agent 工具（create_report / update_report）直接撰写。报告不绑定某一份计划：
-// 一份报告可能综合多份 AgentPlan 的内容，具体依据哪些计划由用户在消息中指定、
-// agent 用 list_session_resources 找到本会话的计划（resource_type=plan）后再用 get_plan 查询。
+// 一份报告可能综合多份 AgentPlan 的内容，具体依据哪些计划由用户在消息中指定，
+// agent 用 get_plan 按用户给出的 plan_id 查询。
 type ProjectReport struct {
-	ID        int64     `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
-	ProjectID int64     `json:"project_id,string" gorm:"type:bigint;not null;index"`
+	ID        int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
+	ProjectID int64 `json:"project_id,string" gorm:"type:bigint;not null;index"`
+	// SessionID 是创建该报告的 Agent 会话；手动创建时为 0。
+	SessionID int64     `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
 	Title     string    `json:"title" gorm:"type:varchar(255)"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

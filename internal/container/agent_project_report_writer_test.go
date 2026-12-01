@@ -55,7 +55,7 @@ func (s *stubReportProjectService) UpdateProjectReportFile(_ context.Context, _ 
 func newTestReportWriter(t *testing.T, svc interfaces.ProjectService) (*projectReportWriter, string) {
 	t.Helper()
 	baseDir := t.TempDir()
-	return newProjectReportWriter(svc, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}), baseDir
+	return newProjectReportWriter(svc, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}), baseDir
 }
 
 func TestProjectReportWriterCreateWritesOutputFile(t *testing.T) {

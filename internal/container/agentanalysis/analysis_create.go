@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
-	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
+	agenttool "github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/compiler"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -92,6 +92,7 @@ func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.
 		RequestParam:        requestParam,
 		ParseAnalysisResult: parseResult,
 		AnalysisID:          analysisID,
+		SessionID:           agenttool.SessionIDFrom(ctx),
 		WorkflowID:          workflow.ID,
 		Name:                analysisName,
 		CacheType:           cacheType,
@@ -116,11 +117,6 @@ func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.
 	}
 	if saved == nil {
 		return runtimecontext.AnalysisCreateResult{}, fmt.Errorf("%s: analysis was not saved", toolName)
-	}
-
-	// 记录「当前会话创建了该分析运行」；关联失败不影响创建结果。
-	if m.resources != nil {
-		_ = m.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysis, saved.ID)
 	}
 
 	return runtimecontext.AnalysisCreateResult{AnalysisBrief: m.brief(ctx, saved, orchestrator)}, nil

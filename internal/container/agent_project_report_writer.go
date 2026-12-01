@@ -7,8 +7,7 @@ import (
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
-	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
-	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	agenttool "github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -23,18 +22,15 @@ import (
 // 先用 ProjectService 写库，再覆写 output.md（建目录 / 初始化 git 仓库由 service 负责）。
 type projectReportWriter struct {
 	projectSvc interfaces.ProjectService
-	// resources 记录「当前会话 ↔ 项目报告」的关联（创建 / 更新成功后写入）。
-	resources agentinterfaces.SessionResourceService
-	cfg       *config.Config
+	cfg        *config.Config
 }
 
 // newProjectReportWriter 构建项目报告写能力（create_report / update_report）。
 func newProjectReportWriter(
 	projectSvc interfaces.ProjectService,
-	resources agentinterfaces.SessionResourceService,
 	cfg *config.Config,
 ) *projectReportWriter {
-	return &projectReportWriter{projectSvc: projectSvc, resources: resources, cfg: cfg}
+	return &projectReportWriter{projectSvc: projectSvc, cfg: cfg}
 }
 
 // PlanCreate 实现 runtimecontext.ProjectReportWriter：校验入参并计算新建报告的写入计划。
@@ -174,14 +170,18 @@ func (w *projectReportWriter) Apply(ctx context.Context, plan runtimecontext.Pro
 	}
 
 	if plan.Create {
-		report := &types.ProjectReport{ID: plan.ReportID, ProjectID: plan.ProjectID, Title: plan.Title}
+		report := &types.ProjectReport{
+			ID:        plan.ReportID,
+			ProjectID: plan.ProjectID,
+			SessionID: agenttool.SessionIDFrom(ctx),
+			Title:     plan.Title,
+		}
 		if err := w.projectSvc.AddProjectReport(ctx, plan.UserID, report); err != nil {
 			return runtimecontext.ProjectReportWriteInfo{}, fmt.Errorf("failed to create project report: %w", err)
 		}
 		if err := w.projectSvc.UpdateProjectReportFile(ctx, plan.UserID, report.ID, plan.After); err != nil {
 			return runtimecontext.ProjectReportWriteInfo{}, fmt.Errorf("failed to write report file: %w", err)
 		}
-		w.link(ctx, report.ID)
 		return writeInfo(report.ID, report.ProjectID, report.Title, plan.FilePath), nil
 	}
 
@@ -206,18 +206,7 @@ func (w *projectReportWriter) Apply(ctx context.Context, plan runtimecontext.Pro
 			return runtimecontext.ProjectReportWriteInfo{}, fmt.Errorf("failed to write report file: %w", err)
 		}
 	}
-	w.link(ctx, plan.ReportID)
 	return writeInfo(plan.ReportID, plan.ProjectID, plan.Title, plan.FilePath), nil
-}
-
-// link 记录「当前工具执行会话 ↔ 项目报告」的关联（供会话结果面板展示）。
-//
-// 与其它资源工具一致：不是 Agent 会话触发（ctx 无会话 ID）时静默跳过，关联失败也不影响写入结果。
-func (w *projectReportWriter) link(ctx context.Context, reportID int64) {
-	if w.resources == nil || reportID <= 0 {
-		return
-	}
-	_ = w.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeProjectReport, reportID)
 }
 
 // load 读取报告元信息与当前正文（输出文件不存在时正文为空串）。

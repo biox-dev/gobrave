@@ -11,7 +11,9 @@ type fakeProvisioner struct {
 	startErr error
 }
 
-func (f *fakeProvisioner) Status(context.Context) (*RuntimeStatus, error) { return &RuntimeStatus{}, nil }
+func (f *fakeProvisioner) Status(context.Context) (*RuntimeStatus, error) {
+	return &RuntimeStatus{}, nil
+}
 
 func (f *fakeProvisioner) Download(context.Context, ProgressFunc) error { return ErrUnsupported }
 

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/biox-dev/gobrave/internal/logger"
 	"github.com/biox-dev/gobrave/internal/types"
 	secutils "github.com/biox-dev/gobrave/internal/utils"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 

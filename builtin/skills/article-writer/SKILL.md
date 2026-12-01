@@ -29,9 +29,8 @@ description: 撰写 / 整合生物信息学项目的科研分析报告：按科�
 
 本技能不再依赖已删除的 `get_report_context` 工具。分析证据需要由你主动收集：
 
-1. 先调用 `list_session_resources` 拿到当前会话产出的资源清单（`resource_type` +
-   `resource_id`），重点关注 `analysis_node`、`analysis`（一次工作流运行）与
-   `project_report` 三类；
+1. 先调用 `list_project_analysis_node` / `list_project_analysis_workflow` 盘点本项目已有的
+   分析节点与分析运行，重点关注需要整合的 `analysis_node` 与 `analysis`（一次工作流运行）；
 2. 对每个 `analysis_node` 调用 `get_analysis_node`，拿到节点名称、`workspace_dir`、
    `params_path` 与 `output_dir`，再用 `read_file` 读取 `output_dir` 下的结果
    Markdown 文件（通常是分析报告 / 结果说明），**只依据其中真实结果进行总结**；

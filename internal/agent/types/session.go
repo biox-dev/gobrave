@@ -46,8 +46,14 @@ type Session struct {
 	// 不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时
 	// 该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
 	ActiveTaskStatus TaskStatus `json:"active_task_status,omitempty" gorm:"-"`
-	CreatedAt        time.Time  `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt        time.Time  `json:"updated_at" gorm:"column:updated_at"`
+	// Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /
+	// analysis / project_report / plan）。
+	//
+	// 由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。
+	// 前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。
+	Resources []SessionResourceType `json:"resources,omitempty" gorm:"column:resources;type:json;serializer:json"`
+	CreatedAt time.Time             `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt time.Time             `json:"updated_at" gorm:"column:updated_at"`
 }
 
 // TableName 返回会话表的表名。
@@ -151,7 +157,7 @@ type SessionForkParams struct {
 	UpToSeq *int
 	// CopyFiles 为真时把源会话每个文件的最新版本作为初始版本写入新会话。
 	CopyFiles bool
-	// CopyResources 为真时复制源会话的「会话 ↔ 资源」关联行（只复制关联，
+	// CopyResources 为真时复制源会话的 resources 类型列表（只复制类型，
 	// 不复制脚本 / 工作流 / 计划等资源本身），使分叉出来的会话保留会话结果面板。
 	CopyResources bool
 }

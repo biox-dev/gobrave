@@ -127,7 +127,9 @@ type AnalysisWorkflow struct {
 	// ID uint `json:"id" gorm:"primaryKey;autoIncrement"`
 	ID int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
 	// ProjectID   string `json:"project" gorm:"column:project;type:varchar(255)"`
-	ProjectID   int64  `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	// SessionID 是创建这条分析运行的 Agent 会话；手动创建时为 0。
+	SessionID   int64  `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
 	AnalysisID  string `json:"analysis_id" gorm:"column:analysis_id;type:varchar(255)"`
 	ComponentID string `json:"component_id" gorm:"column:component_id;type:varchar(255)"`
 	// WorkflowID 是工作流主键（pipeline_components_relation.id），不再是 relation_id UUID。
@@ -383,6 +385,8 @@ type AnalysisNode struct {
 	AnalysisNodeID string `json:"analysis_node_id" gorm:"column:analysis_node_id;type:varchar(255)"`
 	// ProjectID      string `json:"project_id" gorm:"column:project_id;type:varchar(255);index:idx_analysis_nodes_project_id"`
 	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	// SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。
+	SessionID int64 `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
 	// AnalysisID string `json:"analysis_id" gorm:"column:analysis_id;type:varchar(255);index:idx_analysis_nodes_analysis_id;index:idx_analysis_nodes_analysis_id_status,priority:1;index:idx_analysis_nodes_analysis_id_node_id,priority:1"`
 	AnalysisID int64  `json:"analysis_id,string" gorm:"column:analysis_id;type:bigint"`
 	NodeID     string `json:"node_id" gorm:"column:node_id;type:varchar(255);index:idx_analysis_nodes_analysis_id_node_id,priority:2"`
@@ -687,6 +691,8 @@ type AnalysisControllerSaveInput struct {
 	IsReport            bool
 	// AnalysisID 为空时由服务层生成新主键。
 	AnalysisID int64
+	// SessionID 是创建这条分析运行的 Agent 会话；手动创建时为 0。
+	SessionID int64
 	// WorkflowID 是工作流主键（pipeline_components_relation.id）。
 	WorkflowID int64
 	// Name 是分析名称，落库到 nextflow.analysis_name。

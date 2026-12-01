@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
-	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
-	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
 	"github.com/biox-dev/gobrave/internal/analysisform"
 	"github.com/biox-dev/gobrave/internal/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/scheduler"
@@ -39,8 +37,6 @@ type analysisManager struct {
 	projectRepo interfaces.ProjectRepository
 	dataSvc     interfaces.DataService
 	schedulers  *scheduler.Registry
-	// resources 记录「当前会话 ↔ 分析运行」的关联（创建 / 更新 / 提交成功后写入）。
-	resources agentinterfaces.SessionResourceService
 }
 
 // NewManager 构建「创建 / 更新 / 提交分析运行」执行器并注入内置工具体系。
@@ -50,7 +46,6 @@ func NewManager(
 	projectRepo interfaces.ProjectRepository,
 	dataSvc interfaces.DataService,
 	schedulers *scheduler.Registry,
-	resources agentinterfaces.SessionResourceService,
 ) runtimecontext.AnalysisRunner {
 	return &analysisManager{
 		analysisSvc: analysisSvc,
@@ -58,7 +53,6 @@ func NewManager(
 		projectRepo: projectRepo,
 		dataSvc:     dataSvc,
 		schedulers:  schedulers,
-		resources:   resources,
 	}
 }
 
@@ -109,11 +103,6 @@ func (m *analysisManager) UpdateAnalysis(ctx context.Context, in runtimecontext.
 		return runtimecontext.AnalysisUpdateResult{}, err
 	}
 
-	// 记录「当前会话修改了该分析运行」；关联失败不影响更新结果。
-	if m.resources != nil {
-		_ = m.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysis, saved.ID)
-	}
-
 	changed := make([]string, 0, 3)
 	if in.AnalysisName != nil && prepared.analysisName() != originalName {
 		changed = append(changed, "analysis_name")
@@ -146,11 +135,6 @@ func (m *analysisManager) RunAnalysis(ctx context.Context, in runtimecontext.Ana
 	saved, parseResult, dagDefinition, err := m.save(ctx, prepared, "run_analysis_workflow")
 	if err != nil {
 		return runtimecontext.AnalysisRunResult{}, err
-	}
-
-	// 提交运行同样会重写分析记录，视为本会话「修改了该分析运行」。
-	if m.resources != nil {
-		_ = m.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysis, saved.ID)
 	}
 
 	// 与 handler.SaveAnalysisController 一致：StartAsync 需要 parse_analysis_result 与

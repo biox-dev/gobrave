@@ -6,8 +6,7 @@ import (
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
-	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
-	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	agenttool "github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/analysisform"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
@@ -26,9 +25,7 @@ type agentRunAnalysis struct {
 	containerRepo interfaces.ContainerRepository
 	preparer      prepare.NodeRuntimePreparer
 	nodeRunner    runtimecontext.AnalysisNodeRunner
-	// resources 记录「当前会话 ↔ 分析节点」的关联。
-	resources agentinterfaces.SessionResourceService
-	cfg       *config.Config
+	cfg           *config.Config
 }
 
 // NewAgentAnalysisRunner 构建 create_analysis_node_agent 工具的执行器。
@@ -37,7 +34,6 @@ func NewAgentAnalysisRunner(
 	containerRepo interfaces.ContainerRepository,
 	preparer prepare.NodeRuntimePreparer,
 	nodeRunner runtimecontext.AnalysisNodeRunner,
-	resources agentinterfaces.SessionResourceService,
 	cfg *config.Config,
 ) runtimecontext.AgentAnalysisRunner {
 	return &agentRunAnalysis{
@@ -45,7 +41,6 @@ func NewAgentAnalysisRunner(
 		containerRepo: containerRepo,
 		preparer:      preparer,
 		nodeRunner:    nodeRunner,
-		resources:     resources,
 		cfg:           cfg,
 	}
 }
@@ -88,12 +83,10 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	if err != nil {
 		return result, err
 	}
+	// 记录创建该节点的 Agent 会话（手动创建时为 0）。
+	node.SessionID = agenttool.SessionIDFrom(ctx)
 	if err := r.analysisRepo.CreateAnalysisNodes(ctx, []*types.AnalysisNode{node}); err != nil {
 		return result, fmt.Errorf("create analysis node: %w", err)
-	}
-	// 记录「当前会话创建了该分析节点」；关联失败不影响创建结果。
-	if r.resources != nil {
-		_ = r.resources.LinkFromContext(ctx, agenttypes.SessionResourceTypeAnalysisNode, node.ID)
 	}
 	// 脚本正文写入节点脚本文件（main.sh / main.R / main.py），Prepare 再据此生成 run.sh。
 	if err := prepare.WriteNodeScript(node.ScriptFile(), command); err != nil {

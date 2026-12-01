@@ -60,9 +60,15 @@ func (s *planService) Save(ctx context.Context, plan *AgentPlan) (*AgentPlan, er
 	plan.UpdatedAt = now
 	if plan.ID == 0 {
 		plan.CreatedAt = now
-	} else if plan.CreatedAt.IsZero() {
-		if stored, err := s.store.Get(ctx, plan.ID); err == nil {
-			plan.CreatedAt = stored.CreatedAt
+	} else {
+		// 更新时保留创建信息：调用方可能没有回填 CreatedAt / SessionID。
+		if stored, err := s.store.Get(ctx, plan.ID); err == nil && stored != nil {
+			if plan.CreatedAt.IsZero() {
+				plan.CreatedAt = stored.CreatedAt
+			}
+			if plan.SessionID == 0 {
+				plan.SessionID = stored.SessionID
+			}
 		}
 	}
 	if err := s.store.Save(ctx, plan); err != nil {
@@ -119,8 +125,7 @@ func (s *planService) UpdateItemStatus(ctx context.Context, planID int64, sessio
 
 // notifyProgress 把「节点状态已变化」推给该用户在线的前端。
 //
-// 推送失败不影响业务：它只是让前端的计划面板刷新，与 SessionResourceService
-// 对 no_client_for_user 的处理保持一致。前端收到后按 plan_id 重新拉详情。
+// 推送失败不影响业务：它只是让前端的计划面板刷新。前端收到后按 plan_id 重新拉详情。
 func (s *planService) notifyProgress(ctx context.Context, plan *AgentPlan) {
 	if s.hub == nil || plan == nil {
 		return

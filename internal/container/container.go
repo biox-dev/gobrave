@@ -251,8 +251,6 @@ type agentToolDeps struct {
 	Messages agentinterfaces.MessageService
 	// Plan agent 计划读写（create / list / get / update / delete_plan）。
 	Plan agentinterfaces.PlanService
-	// SessionResources 会话资源关联的读写（list / add / delete_session_resource）。
-	SessionResources agentinterfaces.SessionResourceService
 }
 
 // buildAgentTools 构造工具注册表，并把内置 / coder / MCP 工具注册进去。
@@ -308,9 +306,10 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		ContainerTemplateSpecWriter:       in.Browser,
 		ContainerTemplateDefinitionWriter: in.Browser,
 		// 应用会话创建能力：按容器模板创建 Web / 终端应用会话。
-		AppSessions:      in.AppSessions,
-		Plan:             in.Plan,
-		SessionResources: in.SessionResources,
+		AppSessions: in.AppSessions,
+		Plan:        in.Plan,
+		// 资源创建成功后把类型写入当前会话的 resources 列表。
+		SessionResources: in.Sessions,
 		Skills:           skillResolver,
 		SkillWriter:      skillWriter,
 		// Profile 写能力：修改当前 Profile 的系统提示词（update_profile_prompt）。
@@ -753,18 +752,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	}))
 	// Provide agentinterfaces.SessionService / agentinterfaces.MessageService：会话与消息的增删改查（参考 opencode 分层）。
 	// 使用数据库 Store，使会话历史跨进程重启持久化。
-	must(container.Provide(func(db *gorm.DB) agentinterfaces.SessionService {
-		return agentservice.NewSessionService(agentrepository.NewGormSessionStore(db))
-	}))
-	// 会话资源关联：记录「会话 ↔ 脚本 / 工作流 / 分析节点」的结果关系。
-	must(container.Provide(func(db *gorm.DB) agentinterfaces.SessionResourceStore {
-		return agentrepository.NewGormSessionResourceStore(db)
-	}))
-	// 新增关联时推送 component.invoke(agent-session-resource)，刷新前端会话资源面板。
-	// 注意：dig 的 Provide 惰性解析，但依赖 *realtime.Hub，因此本句必须写在
-	// Provide(realtime.NewHub) 之后（见本文件后面对 UIActionPusher 的同款说明）。
-	must(container.Provide(func(store agentinterfaces.SessionResourceStore, hub *realtime.Hub) agentinterfaces.SessionResourceService {
-		return agentservice.NewSessionResourceService(store, hub)
+	must(container.Provide(func(db *gorm.DB, hub *realtime.Hub) agentinterfaces.SessionService {
+		return agentservice.NewSessionService(agentrepository.NewGormSessionStore(db), hub)
 	}))
 	// Agent 计划（跨会话共享的步骤树）：agent 工具（create / list / get / update / delete_plan）、
 	// 报告撰写会话与前端计划面板共用。计划头与节点分表（agent_plans + agent_plan_items）。
@@ -1039,8 +1028,6 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	must(container.Provide(handler.NewRuntimeContextResolver))
 	must(container.Provide(handler.NewAISummaryHandler))
 	must(container.Provide(handler.NewAgentHandler))
-	// 会话结果查询：按资源类型返回会话关联的脚本 / 工作流 / 分析节点。
-	must(container.Provide(handler.NewSessionResourceHandler))
 	// must(container.Provide(handler.NewTraceHandler))
 
 	// must(container.Provide(grpcserver.NewTraceServer))
@@ -1360,7 +1347,6 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		&agenttypes.Message{},
 		&agenttypes.SessionSummary{},
 		&agenttypes.File{},
-		&agenttypes.SessionResource{},
 		// Agent 计划（跨会话共享的步骤树）：计划头 + 节点（一行一个）。
 		&agenttypes.AgentPlan{},
 		&agenttypes.PlanItem{},

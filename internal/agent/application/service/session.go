@@ -3,21 +3,28 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	. "github.com/biox-dev/gobrave/internal/agent/types"
 	. "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	"github.com/biox-dev/gobrave/internal/realtime"
 	"gorm.io/gorm"
 )
 
 // SessionService 提供会话的增删改查实现。
 type sessionService struct {
 	store SessionStore
+	hub   *realtime.Hub
 }
 
-// NewSessionService 创建会话服务。
-func NewSessionService(store SessionStore) SessionService {
-	return &sessionService{store: store}
+// NewSessionService 创建会话服务。hub 可为 nil（不推送实时事件）。
+func NewSessionService(store SessionStore, hubs ...*realtime.Hub) SessionService {
+	var hub *realtime.Hub
+	if len(hubs) > 0 {
+		hub = hubs[0]
+	}
+	return &sessionService{store: store, hub: hub}
 }
 
 func (s *sessionService) Create(ctx context.Context, params SessionCreateParams) (Session, error) {
@@ -121,6 +128,40 @@ func (s *sessionService) Save(ctx context.Context, session Session) (Session, er
 		return Session{}, err
 	}
 	return session, nil
+}
+
+// AddResourceType 把资源类型追加到会话的 resources 列表（已存在则忽略）。
+func (s *sessionService) AddResourceType(ctx context.Context, id int64, resourceType SessionResourceType) error {
+	added, err := s.store.AddResourceType(ctx, id, resourceType)
+	if err != nil || !added {
+		return err
+	}
+	s.notifyResourceType(ctx, id, resourceType)
+	return nil
+}
+
+// notifyResourceType 推送 component.invoke(agent-session-resource)，让前端刷新会话结果面板。
+func (s *sessionService) notifyResourceType(ctx context.Context, id int64, resourceType SessionResourceType) {
+	if s == nil || s.hub == nil || id <= 0 {
+		return
+	}
+	session, err := s.store.Get(ctx, id)
+	if err != nil || session == nil || session.UserID <= 0 {
+		return
+	}
+	sessionKey := strconv.FormatInt(id, 10)
+	_ = s.hub.PushMessage(session.UserID, map[string]any{
+		"action": "component.invoke",
+		"payload": map[string]any{
+			"category": "agent-session-resource",
+			"id":       sessionKey,
+			"method":   "sessionResourcesChanged",
+			"args": map[string]any{
+				"session_id":    sessionKey,
+				"resource_type": string(resourceType),
+			},
+		},
+	})
 }
 
 func (s *sessionService) UpdateTitleIfUnchanged(ctx context.Context, id int64, priorTitle, title string) (bool, error) {

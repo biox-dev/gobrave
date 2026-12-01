@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"runtime/debug"
 
-	"github.com/gin-gonic/gin"
 	"github.com/biox-dev/gobrave/internal/logger"
+	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 )
 

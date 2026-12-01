@@ -8,6 +8,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/agent/tool/coder/diff"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
 // CreateReportToolName 是「创建项目报告」工具名。
@@ -36,10 +37,11 @@ type ReportWriteOutput struct {
 // 与 skill.CreateSkill 同构：先在当前项目下新建报告记录（title），再把 body 写入该报告
 // 工作目录下的 output.md（utils.GetProjectReportOutputFile）。写入会改变项目数据并落盘，
 // 因此先请求写授权并附带 unified diff，批准后才真正写库 / 写文件。
-func CreateReport(writer runtimecontext.ProjectReportWriter) tool.Tool {
+func CreateReport(writer runtimecontext.ProjectReportWriter, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateReportToolName,
-		"Create a project report in the CURRENT project: inserts a report record (title) and writes the report body to its markdown file (output.md). This tool ONLY writes report content; reports are not bound to any plan. When the user says which plans the report should be based on, use list_session_resources to find the session's plans (resource_type=plan) and get_plan to read them yourself, then pass the full markdown body in `content`; when omitted a `# <title>` heading is written. A diff is shown for approval before writing.",
+		"Create a project report in the CURRENT project: inserts a report record (title) and writes the report body to its markdown file (output.md). This tool ONLY writes report content; reports are not bound to any plan. When the user says which plans the report should be based on, use get_plan with the plan_id the user provides to read them yourself, then pass the full markdown body in `content`; when omitted a `# <title>` heading is written. A diff is shown for approval before writing.",
 		tool.Schema("创建项目报告的入参", map[string]any{
 			"title":   tool.StringProperty("报告标题（必填）。"),
 			"content": tool.StringProperty("报告正文（markdown，写入 output.md）。留空时写入 \"# <title>\"。"),
@@ -76,6 +78,7 @@ func CreateReport(writer runtimecontext.ProjectReportWriter) tool.Tool {
 			}); err != nil {
 				return ReportWriteOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeProjectReport)
 
 			info, err := writer.Apply(ctx, plan)
 			if err != nil {

@@ -10,9 +10,11 @@ import (
 
 type Script struct {
 	// ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	ID            int64  `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
-	StoreID       int64  `json:"store_id,string" gorm:"column:store_id;type:bigint"`
-	ProjectID     int64  `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	ID        int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
+	StoreID   int64 `json:"store_id,string" gorm:"column:store_id;type:bigint"`
+	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	// SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
+	SessionID     int64  `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
 	ScriptID      string `json:"component_id" gorm:"column:component_id;type:varchar(255)"`
 	InstallKey    string `json:"install_key" gorm:"type:varchar(255)"`
 	ComponentType string `json:"component_type" gorm:"type:varchar(255)"`
@@ -76,8 +78,10 @@ func (t *Script) ReadmeFile(baseDir string) string {
 
 type Workflow struct {
 	// ID                 uint           `json:"id" gorm:"primaryKey;autoIncrement"`
-	ID        int64          `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
-	ProjectID int64          `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	ID        int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
+	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
+	// SessionID 是创建该工作流的 Agent 会话；手动创建时为 0。
+	SessionID int64          `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
 	StoreID   int64          `json:"store_id,string" gorm:"column:store_id;type:bigint"`
 	Name      string         `json:"name" gorm:"type:varchar(255)"`
 	Img       string         `json:"img" gorm:"type:varchar(255)"`

@@ -7,6 +7,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
 // CreateAnalysisWorkflowToolName 是「为工作流创建一次分析运行（可选提交）」工具名。
@@ -49,7 +50,8 @@ type CreateAnalysisWorkflowOutput struct {
 //
 // 该工具会创建业务数据（写库 + 写 params.json），默认还会提交一次运行，因此声明
 // analysis 授权（与 run_analysis_workflow 同类）。
-func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runtimecontext.AnalysisRunner) tool.Tool {
+func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runtimecontext.AnalysisRunner, recorders ...sessionResourceTypeRecorder) tool.Tool {
+	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateAnalysisWorkflowToolName,
 		`为已有工作流创建一次新的分析运行（analysis = 某个工作流的一次提交，带 job_status）。
@@ -93,6 +95,7 @@ func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runti
 			if err := authorizeResourceWrite(ctx, CreateAnalysisWorkflowToolName, fmt.Sprintf("Create analysis run for workflow %d", workflowID), previewCreateAnalysisWorkflow(ctx, in)); err != nil {
 				return CreateAnalysisWorkflowOutput{}, err
 			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeAnalysis)
 
 			result, createErr := creator.CreateAnalysis(ctx, runtimecontext.AnalysisCreateInput{
 				ProjectID:    projectID,
