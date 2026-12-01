@@ -1334,7 +1334,6 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		&types.Dataset{},
 		&types.ProjectDataset{},
 		&types.File{},
-		&types.DatasetFile{},
 		&types.Assay{},
 		&types.DatasetAssay{},
 		&types.Store{},

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	appservice "github.com/biox-dev/gobrave/internal/application/service"
 	"github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -39,9 +38,19 @@ type idBody struct {
 // uploadFileToDatasetForm is the multipart form of /data/dataset-file/upload.
 // The file itself is read separately via c.FormFile("file").
 type uploadFileToDatasetForm struct {
-	DatasetID int64  `form:"dataset_id,string" binding:"required"`
-	Role      string `form:"role"`
-	FileName  string `form:"file_name"`
+	DatasetID int64 `form:"dataset_id,string" binding:"required"`
+	// ParentID is the target folder row (go_file.id with IsDir = true); 0 =
+	// dataset root.
+	ParentID int64  `form:"parent_id,string"`
+	Role     string `form:"role"`
+	FileName string `form:"file_name"`
+}
+
+// createDatasetDirRequest creates one folder inside the dataset directory tree.
+type createDatasetDirRequest struct {
+	DatasetID int64  `json:"dataset_id,string" binding:"required"`
+	ParentID  int64  `json:"parent_id,string"`
+	Name      string `json:"name" binding:"required"`
 }
 
 type projectIDQuery struct {
@@ -89,8 +98,9 @@ type datasetFilesQuery struct {
 }
 
 // importDatasetDirFilesRequest recursively imports every physical file and
-// directory inside the dataset workspace directory into go_file/go_dataset_file,
-// rebuilding the directory tree (parent_id). role defaults to DEFAULT.
+// directory inside the dataset workspace directory into go_file
+// (go_file.dataset_id), rebuilding the directory tree (parent_id). role defaults
+// to DEFAULT.
 type importDatasetDirFilesRequest struct {
 	DatasetID int64  `json:"dataset_id,string" binding:"required"`
 	Role      string `json:"role"`
@@ -450,7 +460,7 @@ func (h *DataHandler) ImportDatasetDirFiles(c *gin.Context) {
 
 // ListDatasetFiles godoc
 // @Summary      列出数据集文件
-// @Description  返回绑定到指定数据集的文件（go_dataset_file -> go_file）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部
+// @Description  返回归属于指定数据集的文件（go_file.dataset_id）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部
 // @Tags         数据管理
 // @Produce      json
 // @Param        dataset_id  query     integer  true   "数据集 ID"
@@ -1362,10 +1372,6 @@ func (h *DataHandler) AddFileToDataset(c *gin.Context) {
 
 	result, err := h.dataService.AddFileToDataset(c.Request.Context(), &req)
 	if err != nil {
-		if stderrs.Is(err, appservice.ErrDatasetFileAlreadyAdded) {
-			c.Error(errors.NewConflictError("文件已经添加"))
-			return
-		}
 		handleDataError(c, err, "failed to add file to dataset")
 		return
 	}
@@ -1373,13 +1379,56 @@ func (h *DataHandler) AddFileToDataset(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// CreateDatasetDir godoc
+// @Summary      在数据集目录中创建文件夹
+// @Description  在数据集工作目录（parent_id 为 0 时）或指定目录行下创建物理文件夹，并注册为 is_dir=true 的 go_file 绑定到数据集
+// @Tags         数据管理
+// @Accept       json
+// @Produce      json
+// @Param        request  body      createDatasetDirRequest  true  "请求参数"
+// @Success      200      {object}  types.File
+// @Failure      400      {object}  errors.AppError
+// @Failure      401      {object}  errors.AppError
+// @Failure      404      {object}  errors.AppError
+// @Failure      409      {object}  errors.AppError
+// @Failure      500      {object}  errors.AppError
+// @Security     Bearer
+// @Router       /data/dataset/dir/create [post]
+func (h *DataHandler) CreateDatasetDir(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+
+	var req createDatasetDirRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
+		return
+	}
+
+	project, err := h.projectService.GetActiveProjectByUserID(c.Request.Context(), userID)
+	if err != nil {
+		handleDataError(c, err, "failed to get active project")
+		return
+	}
+
+	file, err := h.dataService.CreateDatasetDir(c.Request.Context(), req.DatasetID, project.ID, req.ParentID, req.Name)
+	if err != nil {
+		handleDataError(c, err, "failed to create dataset dir")
+		return
+	}
+
+	c.JSON(http.StatusOK, file)
+}
+
 // UploadFileToDataset godoc
 // @Summary      上传本地文件到数据集
-// @Description  接收 multipart 表单（dataset_id / role / file），把文件保存到数据集工作目录，创建 File 记录并关联到 Dataset
+// @Description  接收 multipart 表单（dataset_id / parent_id / role / file），把文件保存到数据集工作目录（或 parent_id 指定的目录）下，创建 File 记录并关联到 Dataset
 // @Tags         数据管理
 // @Accept       mpfd
 // @Produce      json
 // @Param        dataset_id  formData  integer  true  "数据集ID"
+// @Param        parent_id   formData  integer  false "目标目录行 ID（go_file.id，IsDir=true）；0 表示数据集根目录"
 // @Param        role        formData  string   false "文件角色（go_file.role），默认 DEFAULT"
 // @Param        file_name   formData  string   false "展示文件名，默认使用上传文件原名"
 // @Param        file        formData  file     true  "上传的文件"
@@ -1434,143 +1483,17 @@ func (h *DataHandler) UploadFileToDataset(c *gin.Context) {
 		c.Request.Context(),
 		form.DatasetID,
 		project.ID,
+		form.ParentID,
 		types.NormalizeRole(form.Role),
 		fileName,
 		src,
 	)
 	if err != nil {
-		if stderrs.Is(err, appservice.ErrDatasetFileAlreadyAdded) {
-			c.Error(errors.NewConflictError("文件已经添加"))
-			return
-		}
 		handleDataError(c, err, "failed to upload file to dataset")
 		return
 	}
 
 	c.JSON(http.StatusOK, result)
-}
-
-// CreateDatasetFile godoc
-// @Summary      创建数据集-文件映射
-// @Description  创建 DatasetFile 记录
-// @Tags         数据管理
-// @Accept       json
-// @Produce      json
-// @Param        request  body      types.DatasetFile  true  "请求参数"
-// @Success      200      {object}  types.DatasetFile
-// @Failure      400      {object}  errors.AppError
-// @Failure      401      {object}  errors.AppError
-// @Failure      404      {object}  errors.AppError
-// @Failure      500      {object}  errors.AppError
-// @Security     Bearer
-// @Router       /data/dataset-file/create [post]
-func (h *DataHandler) CreateDatasetFile(c *gin.Context) {
-	if _, ok := getCurrentUserID(c); !ok {
-		return
-	}
-
-	var req types.DatasetFile
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
-		return
-	}
-
-	if err := h.dataService.CreateDatasetFile(c.Request.Context(), &req); err != nil {
-		handleDataError(c, err, "failed to create dataset file")
-		return
-	}
-
-	c.JSON(http.StatusOK, req)
-}
-
-// GetDatasetFile godoc
-// @Summary      获取数据集-文件映射
-// @Description  按 ID 查询 DatasetFile 详情
-// @Tags         数据管理
-// @Produce      json
-// @Param        id       query     integer             true  "主键 ID"
-// @Success      200      {object}  types.DatasetFile
-// @Failure      400      {object}  errors.AppError
-// @Failure      401      {object}  errors.AppError
-// @Failure      404      {object}  errors.AppError
-// @Failure      500      {object}  errors.AppError
-// @Security     Bearer
-// @Router       /data/dataset-file/get [get]
-func (h *DataHandler) GetDatasetFile(c *gin.Context) {
-	if _, ok := getCurrentUserID(c); !ok {
-		return
-	}
-
-	var req idQuery
-	if err := c.ShouldBindQuery(&req); err != nil {
-		c.Error(errors.NewValidationError("invalid query parameters").WithDetails(err.Error()))
-		return
-	}
-
-	item, err := h.dataService.GetDatasetFileByID(c.Request.Context(), req.ID)
-	if err != nil {
-		handleDataError(c, err, "failed to get dataset file")
-		return
-	}
-
-	c.JSON(http.StatusOK, item)
-}
-
-// DeleteDatasetFile godoc
-// @Summary      删除数据集-文件映射
-// @Description  按 ID 删除 DatasetFile 记录
-// @Tags         数据管理
-// @Accept       json
-// @Produce      json
-// @Param        request  body      idBody              true  "请求参数"
-// @Success      200      {object}  map[string]string
-// @Failure      400      {object}  errors.AppError
-// @Failure      401      {object}  errors.AppError
-// @Failure      404      {object}  errors.AppError
-// @Failure      500      {object}  errors.AppError
-// @Security     Bearer
-// @Router       /data/dataset-file/delete [post]
-func (h *DataHandler) DeleteDatasetFile(c *gin.Context) {
-	if _, ok := getCurrentUserID(c); !ok {
-		return
-	}
-
-	var req idBody
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
-		return
-	}
-
-	if err := h.dataService.DeleteDatasetFile(c.Request.Context(), req.ID); err != nil {
-		handleDataError(c, err, "failed to delete dataset file")
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "dataset file deleted successfully"})
-}
-
-// ListDatasetFile godoc
-// @Summary      数据集-文件映射列表
-// @Description  查询 DatasetFile 列表
-// @Tags         数据管理
-// @Produce      json
-// @Success      200      {array}   types.DatasetFile
-// @Failure      401      {object}  errors.AppError
-// @Failure      500      {object}  errors.AppError
-// @Security     Bearer
-// @Router       /data/dataset-file/list [get]
-func (h *DataHandler) ListDatasetFile(c *gin.Context) {
-	if _, ok := getCurrentUserID(c); !ok {
-		return
-	}
-
-	items, err := h.dataService.ListDatasetFile(c.Request.Context())
-	if err != nil {
-		handleDataError(c, err, "failed to list dataset file")
-		return
-	}
-
-	c.JSON(http.StatusOK, items)
 }
 
 // CreateAssay godoc

@@ -1038,6 +1038,20 @@ definitions:
     - owner_id
     - owner_type
     type: object
+  handler.createDatasetDirRequest:
+    properties:
+      dataset_id:
+        example: "0"
+        type: string
+      name:
+        type: string
+      parent_id:
+        example: "0"
+        type: string
+    required:
+    - dataset_id
+    - name
+    type: object
   handler.createProjectRequest:
     properties:
       description:
@@ -2376,6 +2390,12 @@ definitions:
         description: if true, the path is a prefix, and all files under the prefix
           will be added to the dataset
         type: boolean
+      parent_id:
+        description: |-
+          ParentID is the id of the enclosing directory row (go_file.id with
+          IsDir = true); 0 puts the file directly in the dataset root.
+        example: "0"
+        type: string
       path:
         type: string
       role:
@@ -9345,13 +9365,17 @@ paths:
     post:
       consumes:
       - multipart/form-data
-      description: 接收 multipart 表单（dataset_id / role / file），把文件保存到数据集工作目录，创建 File
-        记录并关联到 Dataset
+      description: 接收 multipart 表单（dataset_id / parent_id / role / file），把文件保存到数据集工作目录（或
+        parent_id 指定的目录）下，创建 File 记录并关联到 Dataset
       parameters:
       - description: 数据集ID
         in: formData
         name: dataset_id
         required: true
+        type: integer
+      - description: 目标目录行 ID（go_file.id，IsDir=true）；0 表示数据集根目录
+        in: formData
+        name: parent_id
         type: integer
       - description: 文件角色（go_file.role），默认 DEFAULT
         in: formData
@@ -9552,6 +9576,51 @@ paths:
       security:
       - Bearer: []
       summary: 列出数据集目录文件
+      tags:
+      - 数据管理
+  /data/dataset/dir/create:
+    post:
+      consumes:
+      - application/json
+      description: 在数据集工作目录（parent_id 为 0 时）或指定目录行下创建物理文件夹，并注册为 is_dir=true 的 go_file
+        绑定到数据集
+      parameters:
+      - description: 请求参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.createDatasetDirRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_biox-dev_gobrave_internal_types.File'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 在数据集目录中创建文件夹
       tags:
       - 数据管理
   /data/dataset/ensure-dir:

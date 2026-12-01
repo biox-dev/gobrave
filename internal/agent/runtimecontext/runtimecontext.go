@@ -995,8 +995,8 @@ type DatasetBrowser interface {
 	// ListDatasetsByProject 列出当前激活项目下的全部数据集（含工作目录绝对路径）。
 	ListDatasetsByProject(ctx context.Context, projectID int64) ([]DatasetBrief, error)
 
-	// ListFilesByProject 列出当前激活项目下的文件（go_project_dataset -> go_dataset_file ->
-	// go_file），可按 go_file.role 过滤；roles 为空表示不过滤。
+	// ListFilesByProject 列出当前激活项目下的文件（go_project_dataset -> go_dataset ->
+	// go_file.dataset_id），可按 go_file.role 过滤；roles 为空表示不过滤。
 	ListFilesByProject(ctx context.Context, projectID int64, roles []types.Role) ([]ProjectFileBrief, error)
 }
 

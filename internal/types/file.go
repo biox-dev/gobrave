@@ -26,13 +26,15 @@ const (
 	RoleDatabase Role = "DATABASE"
 )
 
-// File is a physical file. A file belongs to at most one Assay (Assay -> File is
-// 1:N), so the binding lives directly on this row instead of a join table:
+// File is a physical file. A file belongs to at most one Dataset (Dataset -> File
+// is 1:N) and to at most one Assay (Assay -> File is 1:N), so both bindings live
+// directly on this row instead of join tables:
 //
+//	Project -> Dataset -> File
 //	Project -> DatasetAssay -> Assay -> File
 //
-// Files that are only attached to a dataset (never produced by an assay) keep
-// AssayID == 0, which is why the column stays nullable.
+// Files that are not produced under an assay keep AssayID == 0; files that are
+// not attached to any dataset keep DatasetID == 0.
 type File struct {
 	ID int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
 
@@ -45,6 +47,11 @@ type File struct {
 	// AssayID owns the file (int64 PK of go_assay). 0 means the file is not
 	// owned by any assay.
 	AssayID int64 `json:"assay_id,string" gorm:"type:bigint;index"`
+
+	// DatasetID is the dataset the file belongs to (int64 PK of go_dataset).
+	// The relation is Dataset -> File 1:N: a file lives in at most one dataset.
+	// 0 means the file is not attached to any dataset (e.g. a DAG node output).
+	DatasetID int64 `json:"dataset_id,string" gorm:"type:bigint;index"`
 
 	// FileKey is the file's key inside its owning assay, e.g. FASTQ_R1 or BAM.
 	// Analysis form inputs use it to map the file onto the matching key of
@@ -151,46 +158,26 @@ func Roles() []RoleOption {
 	}
 }
 
-// DatasetFile is the pure join row binding a File to a Dataset. The file's role
-// lives on the file itself (go_file.role), not here, so this row only carries the
-// two foreign keys and the creation timestamp.
-type DatasetFile struct {
-	ID int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
-
-	DatasetID int64 `json:"dataset_id,string" gorm:"index;not null"`
-
-	FileID int64 `json:"file_id,string" gorm:"index;not null"`
-
-	CreatedAt time.Time `json:"created_at"`
-}
-
-func (DatasetFile) TableName() string {
-	return "go_dataset_file"
-}
-
-func (t *DatasetFile) BeforeCreate(_ *gorm.DB) error {
-	if t.ID == 0 {
-		t.ID = utils.GenerateID()
-	}
-	return nil
-}
-
 type AddFileToDatasetRequest struct {
-	DatasetID      int64  `json:"dataset_id,string" binding:"required"`
-	ProjectID      int64  `json:"-"`
-	AnalysisNodeID int64  `json:"analysis_node_id,string,omitempty"` // optional, if provided, the file will be linked to the analysis node
-	Path           string `json:"path" binding:"required"`
-	Role           Role   `json:"role"` // 取值见 Role*；零值按 RoleDefault 处理
-	FileName       string `json:"file_name" gorm:"type:varchar(255)"`
-	IsCopy         bool   `json:"is_copy"`   // if true, copy the file to the dataset, otherwise just link it
-	IsPrefix       bool   `json:"is_prefix"` // if true, the path is a prefix, and all files under the prefix will be added to the dataset
+	DatasetID      int64 `json:"dataset_id,string" binding:"required"`
+	ProjectID      int64 `json:"-"`
+	AnalysisNodeID int64 `json:"analysis_node_id,string,omitempty"` // optional, if provided, the file will be linked to the analysis node
+	// ParentID is the id of the enclosing directory row (go_file.id with
+	// IsDir = true); 0 puts the file directly in the dataset root.
+	ParentID int64  `json:"parent_id,string"`
+	Path     string `json:"path" binding:"required"`
+	Role     Role   `json:"role"` // 取值见 Role*；零值按 RoleDefault 处理
+	FileName string `json:"file_name" gorm:"type:varchar(255)"`
+	IsCopy   bool   `json:"is_copy"`   // if true, copy the file to the dataset, otherwise just link it
+	IsPrefix bool   `json:"is_prefix"` // if true, the path is a prefix, and all files under the prefix will be added to the dataset
 	// data analysis external
 	Source string `json:"source"`
 }
 
+// AddFileToDatasetResponse reports the file row that now belongs to the dataset
+// (go_file.dataset_id). There is no separate binding row any more.
 type AddFileToDatasetResponse struct {
-	File        *File        `json:"file"`
-	DatasetFile *DatasetFile `json:"dataset_file"`
+	File *File `json:"file"`
 }
 
 type FileWithDatasetInfo struct {
@@ -263,8 +250,8 @@ type DatasetDirFile struct {
 	Size   int64  `json:"size"`
 	// ModTime is the physical file's modification time.
 	ModTime string `json:"mod_time"`
-	// Added reports whether a path is already bound to the dataset
-	// (go_file.path + go_dataset_file.dataset_id).
+	// Added reports whether a file with the same path already belongs to the
+	// dataset (go_file.dataset_id + go_file.path).
 	Added bool `json:"added"`
 }
 

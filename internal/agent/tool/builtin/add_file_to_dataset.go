@@ -46,7 +46,7 @@ type AddFileToDatasetOutput struct {
 //   - 项目取自执行事实（tool.ProjectIDFrom），数据集必须属于当前激活项目；
 //   - path 为绝对路径时要求位于存储根目录内，相对路径相对数据集工作目录解析；
 //   - 复用 AddFileToDataset 业务链路：登记（或复用）go_file 并建立
-//     go_dataset_file 绑定，按 role 归档文件。
+//     go_file.dataset_id 归属，按 role 归档文件。
 //
 // 该工具会写库 / 可能复制文件，因此声明 write 授权，授权路径取入参 path。
 func AddFileToDataset(writer runtimecontext.DatasetWriter) tool.Tool {

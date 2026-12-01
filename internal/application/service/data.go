@@ -26,8 +26,6 @@ type dataService struct {
 	baseDir  string
 }
 
-var ErrDatasetFileAlreadyAdded = stderrs.New("dataset file already added")
-
 func NewDataService(cfg *config.Config, dataRepo interfaces.DataRepository) interfaces.DataService {
 	baseDir := ""
 	if cfg != nil && cfg.Storage != nil {
@@ -161,8 +159,8 @@ func (s *dataService) datasetDir(ctx context.Context, datasetID int64, projectID
 
 // ListDatasetDirFiles returns the dataset workspace directory path and every
 // regular file found under it, recursively. Each entry is flagged with whether
-// it is already bound to the dataset (go_file.path +
-// go_dataset_file.dataset_id), which is what the batch import skips on.
+// it already belongs to the dataset (go_file.dataset_id + go_file.path), which
+// is what the batch import skips on.
 func (s *dataService) ListDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64) (string, []*types.DatasetDirFile, error) {
 	return s.listDatasetDirFiles(ctx, datasetID, projectID)
 }
@@ -259,8 +257,8 @@ func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, da
 //	│   └── a.tsv       (go_file.parent_id = dir.id)
 //	└── b.tsv
 //
-// Entries already bound to the dataset (same go_file.path +
-// go_dataset_file.dataset_id) are skipped, so re-running the import is
+// Entries already belonging to the dataset (same go_file.dataset_id +
+// go_file.path) are skipped, so re-running the import is
 // idempotent; their parent_id / is_dir are still refreshed so rows imported by
 // the old flat importer are repaired in place.
 func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, role types.Role) (*types.ImportDatasetDirFilesResult, error) {
@@ -326,10 +324,11 @@ func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64
 	return result, nil
 }
 
-// importDatasetEntry upserts one physical path as a go_file row and binds it to
-// the dataset. It reports the row id and whether this call created the binding;
-// an already-bound entry is skipped (imported = false) but its hierarchy fields
-// are synced, so a re-import repairs rows imported by the old flat importer.
+// importDatasetEntry upserts one physical path as a go_file row that belongs to
+// the dataset (go_file.dataset_id). It reports the row id and whether this call
+// created the dataset membership; an entry already registered for the dataset is
+// skipped (imported = false) but its hierarchy fields are synced, so a re-import
+// repairs rows imported by the old flat importer.
 func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string, datasetID int64, path string, parentID int64, isDir bool, role types.Role) (int64, bool, error) {
 	resolvedPath, err := utils.SafePathUnderBase(absBaseDir, path)
 	if err != nil {
@@ -347,54 +346,61 @@ func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string,
 		size = info.Size()
 	}
 
-	// Files registered outside of any assay share the assayID 0 scope.
-	file, err := s.dataRepo.GetFileByPathAndAssayID(ctx, resolvedPath, 0)
+	// Files registered outside of any assay share the assayID 0 scope. The lookup
+	// is scoped to this dataset so a re-import is idempotent and never matches a
+	// row owned by another dataset.
+	file, err := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, datasetID)
 	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 		return 0, false, err
 	}
 
 	imported := false
-	err = s.dataRepo.WithTransaction(ctx, func(tx interfaces.DataRepository) error {
-		if file == nil {
-			file = &types.File{
-				FileName: filepath.Base(resolvedPath),
-				Path:     resolvedPath,
-				Format:   format,
-				Size:     size,
-				Storage:  "LOCAL",
-				Role:     role,
-				ParentID: parentID,
-				IsDir:    isDir,
+	if file == nil {
+		// Claim an unbound row with the same path when one exists (rows created
+		// before the dataset relation moved onto go_file.dataset_id).
+		unbound, lookupErr := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, 0)
+		switch {
+		case lookupErr == nil:
+			if err := s.dataRepo.SetFileDataset(ctx, unbound.ID, datasetID); err != nil {
+				return 0, false, err
 			}
-			if err := tx.CreateFile(ctx, file); err != nil {
-				return err
-			}
-		} else if file.ParentID != parentID || file.IsDir != isDir {
-			if err := tx.SetFileParent(ctx, file.ID, parentID, isDir); err != nil {
-				return err
-			}
+			file = unbound
+			imported = true
+		case !stderrs.Is(lookupErr, gorm.ErrRecordNotFound):
+			return 0, false, lookupErr
 		}
+	}
 
-		bound, err := tx.ExistsDatasetFile(ctx, datasetID, file.ID)
-		if err != nil {
-			return err
+	if file == nil {
+		file = &types.File{
+			FileName:  filepath.Base(resolvedPath),
+			Path:      resolvedPath,
+			Format:    format,
+			Size:      size,
+			Storage:   "LOCAL",
+			Role:      role,
+			DatasetID: datasetID,
+			ParentID:  parentID,
+			IsDir:     isDir,
 		}
-		if bound {
-			return nil
+		if err := s.dataRepo.CreateFile(ctx, file); err != nil {
+			return 0, false, err
 		}
-
 		imported = true
-		return tx.CreateDatasetFile(ctx, &types.DatasetFile{DatasetID: datasetID, FileID: file.ID})
-	})
-	if err != nil {
-		return 0, false, err
+	}
+
+	if file.ParentID != parentID || file.IsDir != isDir {
+		if err := s.dataRepo.SetFileParent(ctx, file.ID, parentID, isDir); err != nil {
+			return 0, false, err
+		}
 	}
 
 	return file.ID, imported, nil
 }
 
-// ListDatasetFiles returns the files bound to one dataset. A non-nil parentID
-// restricts the result to the direct children of that directory row.
+// ListDatasetFiles returns the files that belong to one dataset
+// (go_file.dataset_id). A non-nil parentID restricts the result to the direct
+// children of that directory row.
 func (s *dataService) ListDatasetFiles(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error) {
 	if datasetID == 0 {
 		return nil, gorm.ErrRecordNotFound
@@ -737,26 +743,6 @@ func (s *dataService) ListFileByProjectIDGroupByRole(ctx context.Context, projec
 	return groups, nil
 }
 
-func (s *dataService) CreateDatasetFile(ctx context.Context, datasetFile *types.DatasetFile) error {
-	datasetExists, err := s.dataRepo.ExistsDatasetByID(ctx, datasetFile.DatasetID)
-	if err != nil {
-		return err
-	}
-	if !datasetExists {
-		return gorm.ErrRecordNotFound
-	}
-
-	fileExists, err := s.dataRepo.ExistsFileByID(ctx, datasetFile.FileID)
-	if err != nil {
-		return err
-	}
-	if !fileExists {
-		return gorm.ErrRecordNotFound
-	}
-
-	return s.dataRepo.CreateDatasetFile(ctx, datasetFile)
-}
-
 func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileToDatasetRequest) (*types.AddFileToDatasetResponse, error) {
 	if req == nil {
 		return nil, fmt.Errorf("request is required")
@@ -852,9 +838,21 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 
 	// Files are assay-private: a path registered outside of any assay (assayID 0)
 	// is a distinct row from an assay-owned one, so the lookup is assay-scoped.
-	file, err := s.dataRepo.GetFileByPathAndAssayID(ctx, resolvedPath, 0)
+	// It is also dataset-scoped: a file lives in at most one dataset
+	// (go_file.dataset_id), so a row owned by another dataset is never reused.
+	file, err := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, req.DatasetID)
 	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
+	}
+	if file == nil {
+		// Claim an unbound row with the same path when one exists.
+		unbound, lookupErr := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, 0)
+		switch {
+		case lookupErr == nil:
+			file = unbound
+		case !stderrs.Is(lookupErr, gorm.ErrRecordNotFound):
+			return nil, lookupErr
+		}
 	}
 
 	// Use custom file name if provided, otherwise derive from path
@@ -874,37 +872,30 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 				Size:           size,
 				Storage:        "LOCAL",
 				Role:           role,
+				DatasetID:      req.DatasetID,
+				ParentID:       req.ParentID,
 			}
 			if err := tx.CreateFile(ctx, file); err != nil {
 				return err
 			}
-		} else if file.Role != role {
-			// Role now lives on the file (go_file.role): keep it in sync when the same
-			// file is added under a different role, instead of storing it on the binding.
-			file.Role = role
-			if err := tx.UpdateFile(ctx, file); err != nil {
-				return err
+		} else {
+			if file.DatasetID == 0 {
+				if err := tx.SetFileDataset(ctx, file.ID, req.DatasetID); err != nil {
+					return err
+				}
+				file.DatasetID = req.DatasetID
+			}
+			if file.Role != role {
+				// Role now lives on the file (go_file.role): keep it in sync when the same
+				// file is added under a different role.
+				file.Role = role
+				if err := tx.UpdateFile(ctx, file); err != nil {
+					return err
+				}
 			}
 		}
 
-		// exists, err := tx.ExistsDatasetFile(ctx, req.DatasetID, file.ID)
-		// if err != nil {
-		// 	return err
-		// }
-		// if exists {
-		// 	return ErrDatasetFileAlreadyAdded
-		// }
-
-		datasetFile := &types.DatasetFile{
-			DatasetID: req.DatasetID,
-			FileID:    file.ID,
-		}
-		if err := tx.CreateDatasetFile(ctx, datasetFile); err != nil {
-			return err
-		}
-
 		response.File = file
-		response.DatasetFile = datasetFile
 		return nil
 	})
 	if err != nil {
@@ -916,14 +907,17 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 
 // UploadFileToDataset stores an uploaded file into the dataset's own workspace
 // directory (utils.GetDatasetDir) and registers it as a dataset file with the
-// given role. It reuses AddFileToDataset with source "analysis" so the
-// File/DatasetFile bookkeeping and path-safety checks stay in one place.
+// given role. When parentID is non-zero the file is written inside that
+// directory row (so the browser shows it in the folder the user opened).
+// It reuses AddFileToDataset with source "analysis" so the File bookkeeping and
+// path-safety checks stay in one place.
 //
 // src is consumed once; the caller owns its lifetime.
 func (s *dataService) UploadFileToDataset(
 	ctx context.Context,
 	datasetID int64,
 	projectID int64,
+	parentID int64,
 	role types.Role,
 	fileName string,
 	src io.Reader,
@@ -953,8 +947,12 @@ func (s *dataService) UploadFileToDataset(
 		return nil, err
 	}
 
-	// Keep the uploaded file inside the dataset workspace directory.
-	destDir := dataset.WorkspaceDir(absBaseDir, projectID)
+	// Keep the uploaded file inside the dataset workspace directory (or inside
+	// the opened folder when parentID is set).
+	destDir, err := s.datasetEntryDir(ctx, datasetID, dataset.WorkspaceDir(absBaseDir, projectID), parentID)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create dataset directory: %w", err)
 	}
@@ -982,26 +980,121 @@ func (s *dataService) UploadFileToDataset(
 		DatasetID: datasetID,
 		ProjectID: projectID,
 		Path:      destPath,
+		ParentID:  parentID,
 		Role:      role,
 		FileName:  origName,
 		Source:    "analysis",
 	})
 }
 
-func (s *dataService) GetDatasetFileByID(ctx context.Context, id int64) (*types.DatasetFile, error) {
-	return s.dataRepo.GetDatasetFileByID(ctx, id)
-}
-
-func (s *dataService) DeleteDatasetFile(ctx context.Context, id int64) error {
-	_, err := s.dataRepo.GetDatasetFileByID(ctx, id)
-	if err != nil {
-		return err
+// datasetEntryDir resolves the physical directory a new entry belongs to: the
+// dataset workspace directory itself for parentID 0, otherwise the parent
+// directory row's own path. The parent must be a directory row of the dataset.
+func (s *dataService) datasetEntryDir(ctx context.Context, datasetID int64, datasetDir string, parentID int64) (string, error) {
+	if parentID == 0 {
+		return datasetDir, nil
 	}
-	return s.dataRepo.DeleteDatasetFile(ctx, id)
+
+	parent, err := s.dataRepo.GetFileByID(ctx, parentID)
+	if err != nil {
+		return "", err
+	}
+	if !parent.IsDir {
+		return "", apperrors.NewValidationError("parent_id is not a directory")
+	}
+	if _, err := utils.SafePathUnderBase(datasetDir, parent.Path); err != nil {
+		return "", apperrors.NewValidationError("parent_id is outside the dataset directory")
+	}
+	bound, err := s.dataRepo.ExistsFileByPathInDataset(ctx, datasetID, parent.Path)
+	if err != nil {
+		return "", err
+	}
+	if !bound {
+		return "", apperrors.NewValidationError("parent_id is not part of this dataset")
+	}
+	return parent.Path, nil
 }
 
-func (s *dataService) ListDatasetFile(ctx context.Context) ([]*types.DatasetFile, error) {
-	return s.dataRepo.ListDatasetFile(ctx)
+// CreateDatasetDir creates one directory inside the dataset workspace directory
+// (parentID 0 = dataset root), creates it on disk and registers it as a go_file
+// row with IsDir = true bound to the dataset, so the file browser shows it as a
+// folder that can be opened and uploaded into.
+func (s *dataService) CreateDatasetDir(ctx context.Context, datasetID int64, projectID int64, parentID int64, name string) (*types.File, error) {
+	dir, err := s.datasetDir(ctx, datasetID, projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	rawName := strings.TrimSpace(name)
+	cleanName, err := utils.SafeFileName(rawName)
+	if err != nil || cleanName != rawName {
+		return nil, apperrors.NewValidationError("invalid folder name")
+	}
+
+	parentDir, err := s.datasetEntryDir(ctx, datasetID, dir, parentID)
+	if err != nil {
+		return nil, err
+	}
+
+	destPath := filepath.Join(parentDir, cleanName)
+	info, statErr := os.Stat(destPath)
+	switch {
+	case statErr == nil && !info.IsDir():
+		return nil, apperrors.NewConflictError("a file with the same name already exists")
+	case statErr != nil && !os.IsNotExist(statErr):
+		return nil, statErr
+	case os.IsNotExist(statErr):
+		if err := os.MkdirAll(destPath, 0o755); err != nil {
+			return nil, fmt.Errorf("failed to create folder %q: %w", destPath, err)
+		}
+	}
+
+	file := &types.File{
+		FileName:  cleanName,
+		Path:      destPath,
+		Storage:   "LOCAL",
+		Role:      types.RoleDefault,
+		DatasetID: datasetID,
+		ParentID:  parentID,
+		IsDir:     true,
+	}
+	err = s.dataRepo.WithTransaction(ctx, func(tx interfaces.DataRepository) error {
+		existing, err := tx.GetFileByPathAndAssayIDAndDatasetID(ctx, destPath, 0, datasetID)
+		if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if existing != nil {
+			return apperrors.NewConflictError("folder already exists")
+		}
+
+		unbound, err := tx.GetFileByPathAndAssayIDAndDatasetID(ctx, destPath, 0, 0)
+		if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if unbound != nil {
+			if err := tx.SetFileDataset(ctx, unbound.ID, datasetID); err != nil {
+				return err
+			}
+			if err := tx.SetFileParent(ctx, unbound.ID, parentID, true); err != nil {
+				return err
+			}
+			unbound.DatasetID = datasetID
+			unbound.ParentID = parentID
+			unbound.IsDir = true
+			file = unbound
+			return nil
+		}
+
+		if err := tx.CreateFile(ctx, file); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return file, nil
 }
 
 func (s *dataService) CreateAssay(ctx context.Context, assay *types.Assay) error {

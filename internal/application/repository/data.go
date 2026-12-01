@@ -296,6 +296,20 @@ func (r *dataRepository) GetFileByPathAndAssayID(ctx context.Context, path strin
 	return item, nil
 }
 
+// GetFileByPathAndAssayIDAndDatasetID resolves a path within one dataset scope
+// (datasetID 0 = files not attached to any dataset). The dataset relation is
+// Dataset -> File 1:N, so rows owned by other datasets must not be matched.
+func (r *dataRepository) GetFileByPathAndAssayIDAndDatasetID(ctx context.Context, path string, assayID int64, datasetID int64) (*types.File, error) {
+	item := &types.File{}
+	if err := r.db.WithContext(ctx).
+		Where("path = ? AND assay_id = ? AND dataset_id = ?", path, assayID, datasetID).
+		Order("id ASC").
+		Take(item).Error; err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
 func (r *dataRepository) UpdateFile(ctx context.Context, file *types.File) error {
 	updates := make(map[string]interface{})
 	if file.FileName != "" {
@@ -403,14 +417,14 @@ func (r *dataRepository) ListFileByAnalysisNodeID(ctx context.Context, analysisN
 	return items, nil
 }
 
-// ListFileByDatasetID returns the files bound to one dataset through
-// go_dataset_file, newest binding first (same read model as the project page).
+// ListFileByDatasetID returns the files that belong to one dataset
+// (go_file.dataset_id), newest first (same read model as the project page).
 // A non-nil parentID narrows the result to the direct children of that
 // directory row (parentID 0 = the dataset root).
 func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error) {
 	items := make([]*types.FileWithDatasetInfo, 0)
 	query := r.db.WithContext(ctx).
-		Table("go_dataset_file AS dataset_file").
+		Table("go_file AS file").
 		Select(`
 			file.id,
 			file.id AS file_id,
@@ -430,14 +444,13 @@ func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int6
 			file.parent_id,
 			file.is_dir
 		`).
-		Joins("JOIN go_dataset AS dataset ON dataset.id = dataset_file.dataset_id").
-		Joins("JOIN go_file AS file ON file.id = dataset_file.file_id").
-		Where("dataset_file.dataset_id = ?", datasetID)
+		Joins("JOIN go_dataset AS dataset ON dataset.id = file.dataset_id").
+		Where("file.dataset_id = ?", datasetID)
 	if parentID != nil {
 		query = query.Where("file.parent_id = ?", *parentID)
 	}
 
-	err := query.Order("dataset_file.id DESC").Find(&items).Error
+	err := query.Order("file.id DESC").Find(&items).Error
 	if err != nil {
 		return nil, err
 	}
@@ -450,6 +463,15 @@ func (r *dataRepository) SetFileParent(ctx context.Context, id int64, parentID i
 	return r.db.WithContext(ctx).Model(&types.File{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{"parent_id": parentID, "is_dir": isDir}).Error
+}
+
+// SetFileDataset binds (datasetID != 0) or unbinds (datasetID = 0) one file row.
+// Zero is meaningful, so the update is unconditional instead of using the
+// non-zero convention of UpdateFile.
+func (r *dataRepository) SetFileDataset(ctx context.Context, id int64, datasetID int64) error {
+	return r.db.WithContext(ctx).Model(&types.File{}).
+		Where("id = ?", id).
+		Update("dataset_id", datasetID).Error
 }
 
 func (r *dataRepository) ListFileByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.FileWithDatasetInfo, error) {
@@ -473,8 +495,7 @@ func (r *dataRepository) ListFileByProjectID(ctx context.Context, projectID int6
 			f.role
 		`).
 		Joins("JOIN go_dataset AS d ON d.id = pd.dataset_id").
-		Joins("JOIN go_dataset_file AS df ON df.dataset_id = d.id").
-		Joins("JOIN go_file AS f ON f.id = df.file_id").
+		Joins("JOIN go_file AS f ON f.dataset_id = d.id").
 		Where("pd.project_id = ?", projectID)
 
 	if len(roles) > 0 {
@@ -490,8 +511,8 @@ func (r *dataRepository) ListFileByProjectID(ctx context.Context, projectID int6
 
 // ListFileByProjectIDViaAnalysisNode returns the files produced by the project's
 // DAG analysis nodes. Unlike ListFileByProjectID (which walks the
-// go_project_dataset -> go_dataset_file chain), the binding here is the file's
-// own go_file.analysis_node_id -> analysis_nodes.id. analysis_nodes.project_id
+// go_project_dataset -> go_dataset -> go_file chain via go_file.dataset_id), the
+// binding here is the file's own go_file.analysis_node_id -> analysis_nodes.id. analysis_nodes.project_id
 // holds the numeric project PK (t_project.id), so the business project_id is
 // resolved through t_project.id. These files are node-private and not
 // dataset-bound, so dataset_id/dataset_name stay empty; role is the file's own
@@ -527,27 +548,14 @@ func (r *dataRepository) ListFileByProjectIDViaAnalysisNode(ctx context.Context,
 	return items, nil
 }
 
-func (r *dataRepository) CreateDatasetFile(ctx context.Context, datasetFile *types.DatasetFile) error {
-	return r.db.WithContext(ctx).Create(datasetFile).Error
-}
-
-func (r *dataRepository) ExistsDatasetFile(ctx context.Context, datasetID, fileID int64) (bool, error) {
-	var count int64
-	err := r.db.WithContext(ctx).Model(&types.DatasetFile{}).
-		Where("dataset_id = ? AND file_id = ?", datasetID, fileID).
-		Count(&count).Error
-	return count > 0, err
-}
-
 // ExistsFileByPathInDataset reports whether a file with the given physical path
-// is already bound to the dataset. Paths are compared exactly as stored on
+// already belongs to the dataset. Paths are compared exactly as stored on
 // go_file.path, which is the same value the directory importer writes.
 func (r *dataRepository) ExistsFileByPathInDataset(ctx context.Context, datasetID int64, path string) (bool, error) {
 	var count int64
 	err := r.db.WithContext(ctx).
-		Table("go_dataset_file AS df").
-		Joins("JOIN go_file AS f ON f.id = df.file_id").
-		Where("df.dataset_id = ? AND f.path = ?", datasetID, path).
+		Model(&types.File{}).
+		Where("dataset_id = ? AND path = ?", datasetID, path).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -556,27 +564,6 @@ func (r *dataRepository) WithTransaction(ctx context.Context, fn func(interfaces
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return fn(&dataRepository{db: tx})
 	})
-}
-
-func (r *dataRepository) GetDatasetFileByID(ctx context.Context, id int64) (*types.DatasetFile, error) {
-	item := &types.DatasetFile{}
-	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-func (r *dataRepository) DeleteDatasetFile(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.DatasetFile{}).Error
-}
-
-func (r *dataRepository) ListDatasetFile(ctx context.Context) ([]*types.DatasetFile, error) {
-	items := make([]*types.DatasetFile, 0)
-	err := r.db.WithContext(ctx).Order("id DESC").Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 func (r *dataRepository) CreateAssay(ctx context.Context, assay *types.Assay) error {
@@ -858,7 +845,11 @@ func (r *dataRepository) DeleteDatasetWithRelations(ctx context.Context, id int6
 		if err := tx.Where("dataset_id = ?", id).Delete(&types.ProjectDataset{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("dataset_id = ?", id).Delete(&types.DatasetFile{}).Error; err != nil {
+		// Files are owned by at most one dataset now (go_file.dataset_id). Deleting
+		// the dataset un-binds them while keeping the file rows, mirroring the old
+		// behavior of removing the join rows only.
+		if err := tx.Model(&types.File{}).Where("dataset_id = ?", id).
+			Update("dataset_id", 0).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("dataset_id = ?", id).Delete(&types.DatasetAssay{}).Error; err != nil {
@@ -871,38 +862,19 @@ func (r *dataRepository) DeleteDatasetWithRelations(ctx context.Context, id int6
 	})
 }
 
-// DeleteFileWithRelations removes a file row together with its dataset bindings.
-// The assay binding lives on the file row itself, so there is no join table left
-// to clean up.
+// DeleteFileWithRelations removes a file row. Both the assay and the dataset
+// bindings live on the row itself, so there is no join table left to clean up.
 func (r *dataRepository) DeleteFileWithRelations(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("file_id = ?", id).Delete(&types.DatasetFile{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("id = ?", id).Delete(&types.File{}).Error; err != nil {
-			return err
-		}
-		return nil
-	})
+	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.File{}).Error
 }
 
-// deleteAssayTreeTx removes one assay together with the files it owns, those
-// files' dataset bindings (go_dataset_file) and the assay's own dataset bindings
-// (go_dataset_assay). Files are assay-private, so they go away with their assay.
-// It runs on an existing transaction so callers can cascade across a whole
-// subtree.
+// deleteAssayTreeTx removes one assay together with the files it owns and the
+// assay's dataset binding (go_dataset_assay). Files are assay-private, so they go
+// away with their assay. It runs on an existing transaction so callers can
+// cascade across a whole subtree.
 func deleteAssayTreeTx(tx *gorm.DB, id int64) error {
-	fileIDs := make([]int64, 0)
-	if err := tx.Model(&types.File{}).Where("assay_id = ?", id).Pluck("id", &fileIDs).Error; err != nil {
+	if err := tx.Where("assay_id = ?", id).Delete(&types.File{}).Error; err != nil {
 		return err
-	}
-	if len(fileIDs) > 0 {
-		if err := tx.Where("file_id IN ?", fileIDs).Delete(&types.DatasetFile{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("id IN ?", fileIDs).Delete(&types.File{}).Error; err != nil {
-			return err
-		}
 	}
 	if err := tx.Where("assay_id = ?", id).Delete(&types.DatasetAssay{}).Error; err != nil {
 		return err
@@ -910,9 +882,9 @@ func deleteAssayTreeTx(tx *gorm.DB, id int64) error {
 	return tx.Where("id = ?", id).Delete(&types.Assay{}).Error
 }
 
-// DeleteAssayWithRelations removes an assay, its dataset bindings
+// DeleteAssayWithRelations removes an assay, its dataset binding
 // (go_dataset_assay) and the files it owns. Files are assay-private, so they go
-// away with their assay (along with any dataset bindings those files had).
+// away with their assay.
 func (r *dataRepository) DeleteAssayWithRelations(ctx context.Context, id int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return deleteAssayTreeTx(tx, id)

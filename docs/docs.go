@@ -7840,7 +7840,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "接收 multipart 表单（dataset_id / role / file），把文件保存到数据集工作目录，创建 File 记录并关联到 Dataset",
+                "description": "接收 multipart 表单（dataset_id / parent_id / role / file），把文件保存到数据集工作目录（或 parent_id 指定的目录）下，创建 File 记录并关联到 Dataset",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -7858,6 +7858,12 @@ const docTemplate = `{
                         "name": "dataset_id",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "目标目录行 ID（go_file.id，IsDir=true）；0 表示数据集根目录",
+                        "name": "parent_id",
+                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -8150,6 +8156,75 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/data/dataset/dir/create": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "在数据集工作目录（parent_id 为 0 时）或指定目录行下创建物理文件夹，并注册为 is_dir=true 的 go_file 绑定到数据集",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "数据管理"
+                ],
+                "summary": "在数据集目录中创建文件夹",
+                "parameters": [
+                    {
+                        "description": "请求参数",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createDatasetDirRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_biox-dev_gobrave_internal_types.File"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -15131,6 +15206,26 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.createDatasetDirRequest": {
+            "type": "object",
+            "required": [
+                "dataset_id",
+                "name"
+            ],
+            "properties": {
+                "dataset_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "type": "string",
+                    "example": "0"
+                }
+            }
+        },
         "handler.createProjectRequest": {
             "type": "object",
             "required": [
@@ -16972,6 +17067,11 @@ const docTemplate = `{
                 "is_prefix": {
                     "description": "if true, the path is a prefix, and all files under the prefix will be added to the dataset",
                     "type": "boolean"
+                },
+                "parent_id": {
+                    "description": "ParentID is the id of the enclosing directory row (go_file.id with\nIsDir = true); 0 puts the file directly in the dataset root.",
+                    "type": "string",
+                    "example": "0"
                 },
                 "path": {
                     "type": "string"

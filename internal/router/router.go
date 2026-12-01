@@ -198,6 +198,7 @@ func RegisterDataRoutes(r *gin.RouterGroup, handler *handler.DataHandler) {
 	r.POST("/data/dataset/list-shared-page", handler.PageSharedDataset)
 	r.POST("/data/dataset/add-shared", handler.AddSharedDatasetToProject)
 	r.POST("/data/dataset/ensure-dir", handler.EnsureDatasetDir)
+	r.POST("/data/dataset/dir/create", handler.CreateDatasetDir)
 	r.GET("/data/dataset/dir-files", handler.ListDatasetDirFiles)
 	r.GET("/data/dataset/files", handler.ListDatasetFiles)
 	r.POST("/data/dataset/import-dir-files", handler.ImportDatasetDirFiles)
@@ -221,12 +222,8 @@ func RegisterDataRoutes(r *gin.RouterGroup, handler *handler.DataHandler) {
 	r.GET("/data/file/list-by-analysis-node", handler.ListFileByAnalysisNodeID)
 	r.GET("/data/file/columns", handler.GetFileColumns)
 
-	r.POST("/data/dataset-file/create", handler.CreateDatasetFile)
 	r.POST("/data/dataset-file/add-file", handler.AddFileToDataset)
 	r.POST("/data/dataset-file/upload", handler.UploadFileToDataset)
-	r.GET("/data/dataset-file/get", handler.GetDatasetFile)
-	r.POST("/data/dataset-file/delete", handler.DeleteDatasetFile)
-	r.GET("/data/dataset-file/list", handler.ListDatasetFile)
 
 	r.POST("/data/assay/create", handler.CreateAssay)
 	r.GET("/data/assay/get", handler.GetAssay)

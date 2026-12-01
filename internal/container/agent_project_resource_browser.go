@@ -1016,7 +1016,7 @@ func (b *projectResourceBrowser) UpdateDataset(ctx context.Context, in runtimeco
 
 // UpdateFile 更新当前激活项目下的文件元数据（update_file）。
 //
-// 仅允许修改 dataset 归属文件（go_project_dataset -> go_dataset_file -> go_file），
+// 仅允许修改 dataset 归属文件（go_project_dataset -> go_dataset -> go_file.dataset_id），
 // 以避免越权改到其它项目的文件。空串字段表示不修改。
 func (b *projectResourceBrowser) UpdateFile(ctx context.Context, in runtimecontext.FileUpdateInput) (runtimecontext.FileUpdateResult, error) {
 	const toolName = "update_file"

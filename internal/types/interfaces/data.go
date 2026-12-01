@@ -19,11 +19,11 @@ type DataService interface {
 	ListDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64) (string, []*types.DatasetDirFile, error)
 	// ImportDatasetDirFiles registers every file and top-level directory directly
 	// inside the dataset workspace directory (nested entries are skipped) that is
-	// not yet bound to the dataset (matched by go_file.path +
-	// go_dataset_file.dataset_id).
+	// not yet registered for the dataset (matched by go_file.dataset_id +
+	// go_file.path).
 	ImportDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, role types.Role) (*types.ImportDatasetDirFilesResult, error)
-	// ListDatasetFiles returns the files bound to one dataset (go_dataset_file ->
-	// go_file), newest binding first. When parentID is non-nil only the direct
+	// ListDatasetFiles returns the files that belong to one dataset
+	// (go_file.dataset_id), newest first. When parentID is non-nil only the direct
 	// children of that directory row are returned (0 = dataset root); nil means
 	// every file of the dataset.
 	ListDatasetFiles(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error)
@@ -77,14 +77,15 @@ type DataService interface {
 	// without files yields an empty slice (not an error).
 	ListFileByAnalysisNodeID(ctx context.Context, analysisNodeID int64) ([]*types.File, error)
 
-	CreateDatasetFile(ctx context.Context, datasetFile *types.DatasetFile) error
 	AddFileToDataset(ctx context.Context, req *types.AddFileToDatasetRequest) (*types.AddFileToDatasetResponse, error)
 	// UploadFileToDataset stores an uploaded file into the dataset workspace
-	// directory and registers it as a dataset file with the given role.
-	UploadFileToDataset(ctx context.Context, datasetID int64, projectID int64, role types.Role, fileName string, src io.Reader) (*types.AddFileToDatasetResponse, error)
-	GetDatasetFileByID(ctx context.Context, id int64) (*types.DatasetFile, error)
-	DeleteDatasetFile(ctx context.Context, id int64) error
-	ListDatasetFile(ctx context.Context) ([]*types.DatasetFile, error)
+	// directory (or the parent directory row when parentID != 0) and registers it
+	// as a dataset file with the given role.
+	UploadFileToDataset(ctx context.Context, datasetID int64, projectID int64, parentID int64, role types.Role, fileName string, src io.Reader) (*types.AddFileToDatasetResponse, error)
+	// CreateDatasetDir creates a folder inside the dataset workspace directory
+	// (parentID 0 = dataset root) and registers it as a go_file row with
+	// IsDir = true bound to the dataset.
+	CreateDatasetDir(ctx context.Context, datasetID int64, projectID int64, parentID int64, name string) (*types.File, error)
 
 	CreateAssay(ctx context.Context, assay *types.Assay) error
 	GetAssayByID(ctx context.Context, id int64) (*types.Assay, error)
@@ -140,33 +141,36 @@ type DataRepository interface {
 	// (assayID 0 = files that are not owned by any assay). Paths are unique per
 	// assay, not globally.
 	GetFileByPathAndAssayID(ctx context.Context, path string, assayID int64) (*types.File, error)
+	// GetFileByPathAndAssayIDAndDatasetID resolves a path within one dataset
+	// scope (datasetID 0 = files not attached to any dataset). It keeps
+	// dataset imports and adds scoped to the target dataset so a re-run does not
+	// match a row owned by another dataset.
+	GetFileByPathAndAssayIDAndDatasetID(ctx context.Context, path string, assayID int64, datasetID int64) (*types.File, error)
 	UpdateFile(ctx context.Context, file *types.File) error
 	DeleteFile(ctx context.Context, id int64) error
 	ListFile(ctx context.Context) ([]*types.File, error)
 	ListFileByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.FileWithDatasetInfo, error)
 	ListFileByProjectIDViaAnalysisNode(ctx context.Context, projectID int64) ([]*types.FileWithDatasetInfo, error)
-	// ListFileByDatasetID returns the files bound to one dataset through
-	// go_dataset_file, ordered by binding id (newest first). A non-nil parentID
-	// restricts the result to the direct children of that directory row.
+	// ListFileByDatasetID returns the files of one dataset (go_file.dataset_id),
+	// newest first. A non-nil parentID restricts the result to the direct
+	// children of that directory row.
 	ListFileByDatasetID(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error)
 	// SetFileParent rewrites the hierarchy fields (parent_id / is_dir) of one
 	// file row. Unlike UpdateFile it accepts zero values, so an entry can be
 	// reset to the dataset root (parent_id = 0).
 	SetFileParent(ctx context.Context, id int64, parentID int64, isDir bool) error
+	// SetFileDataset binds (datasetID != 0) or unbinds (datasetID = 0) one file
+	// row. The dataset relation is Dataset -> File 1:N, so a file lives in at
+	// most one dataset.
+	SetFileDataset(ctx context.Context, id int64, datasetID int64) error
 	ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error)
 	ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error)
 	ListFileByAnalysisNodeID(ctx context.Context, analysisNodeID int64) ([]*types.File, error)
 
-	CreateDatasetFile(ctx context.Context, datasetFile *types.DatasetFile) error
-	ExistsDatasetFile(ctx context.Context, datasetID, fileID int64) (bool, error)
 	// ExistsFileByPathInDataset reports whether a file with the given physical
-	// path is already bound to the dataset (go_file.path +
-	// go_dataset_file.dataset_id).
+	// path already belongs to the dataset (go_file.dataset_id + go_file.path).
 	ExistsFileByPathInDataset(ctx context.Context, datasetID int64, path string) (bool, error)
 	WithTransaction(ctx context.Context, fn func(DataRepository) error) error
-	GetDatasetFileByID(ctx context.Context, id int64) (*types.DatasetFile, error)
-	DeleteDatasetFile(ctx context.Context, id int64) error
-	ListDatasetFile(ctx context.Context) ([]*types.DatasetFile, error)
 
 	CreateAssay(ctx context.Context, assay *types.Assay) error
 	GetAssayByID(ctx context.Context, id int64) (*types.Assay, error)

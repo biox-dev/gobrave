@@ -41,7 +41,7 @@ type ListFileOutput struct {
 // 行为：
 //   - 从执行事实取当前项目 ID（缺失时直接报错）；
 //   - 通过构造注入的 DatasetBrowser 列出该项目下文件（go_project_dataset ->
-//     go_dataset_file -> go_file），可按 role 过滤；
+//     go_file.dataset_id），可按 role 过滤；
 //   - 每个文件回传 file_id / path / format / role / 所属数据集等信息。
 //
 // 该工具是只读的，因此声明 read 授权：上层在执行前会先走权限门禁。
