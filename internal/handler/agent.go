@@ -1266,6 +1266,57 @@ func (h *AgentHandler) GetSession(c *gin.Context) {
 	c.JSON(http.StatusOK, detail)
 }
 
+// sessionMetaQuery 是「只取会话本体」接口的查询参数。
+type sessionMetaQuery struct {
+	ID string `form:"id" binding:"required"`
+}
+
+// GetSessionMeta godoc
+// @Summary      获取会话本体（不含历史消息）
+// @Description  只返回会话对象（标题 / 当前任务状态 / 资源类型等），不查询消息表；
+// @Description  供会话结果面板等只需 Session.Resources 的轻量场景使用。
+// @Tags         Agent
+// @Accept       json
+// @Produce      json
+// @Param        id  query  string  true  "会话 ID"
+// @Success      200  {object}  agenttypes.Session
+// @Failure      400  {object}  errors.AppError
+// @Failure      401  {object}  errors.AppError
+// @Failure      403  {object}  errors.AppError
+// @Failure      404  {object}  errors.AppError
+// @Security     Bearer
+// @Router       /agent/session/meta [get]
+func (h *AgentHandler) GetSessionMeta(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+
+	var q sessionMetaQuery
+	if err := c.ShouldBindQuery(&q); err != nil {
+		c.Error(errors.NewValidationError("invalid query parameters").WithDetails(err.Error()))
+		return
+	}
+
+	id, err := parseAgentID(q.ID)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid id").WithDetails(err.Error()))
+		return
+	}
+
+	sess, err := h.chat.GetSessionMeta(c.Request.Context(), id)
+	if err != nil {
+		handleAgentError(c, err, "failed to get session meta")
+		return
+	}
+	// 可见性校验：与会话详情一致，非项目成员返回 403。
+	if err := ensureProjectAccessible(c.Request.Context(), h.projects, sess.ProjectID, userID); err != nil {
+		c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, sess)
+}
+
 // sessionForkRequest 是 fork 会话的请求体。
 type sessionForkRequest struct {
 	ID    string `json:"id" binding:"required"` // 源会话 ID
