@@ -405,9 +405,11 @@ func (r *dataRepository) ListFileByAnalysisNodeID(ctx context.Context, analysisN
 
 // ListFileByDatasetID returns the files bound to one dataset through
 // go_dataset_file, newest binding first (same read model as the project page).
-func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int64) ([]*types.FileWithDatasetInfo, error) {
+// A non-nil parentID narrows the result to the direct children of that
+// directory row (parentID 0 = the dataset root).
+func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error) {
 	items := make([]*types.FileWithDatasetInfo, 0)
-	err := r.db.WithContext(ctx).
+	query := r.db.WithContext(ctx).
 		Table("go_dataset_file AS dataset_file").
 		Select(`
 			file.id,
@@ -424,17 +426,30 @@ func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int6
 			file.updated_at,
 			dataset.id AS dataset_id,
 			dataset.dataset_name,
-			file.role
+			file.role,
+			file.parent_id,
+			file.is_dir
 		`).
 		Joins("JOIN go_dataset AS dataset ON dataset.id = dataset_file.dataset_id").
 		Joins("JOIN go_file AS file ON file.id = dataset_file.file_id").
-		Where("dataset_file.dataset_id = ?", datasetID).
-		Order("dataset_file.id DESC").
-		Find(&items).Error
+		Where("dataset_file.dataset_id = ?", datasetID)
+	if parentID != nil {
+		query = query.Where("file.parent_id = ?", *parentID)
+	}
+
+	err := query.Order("dataset_file.id DESC").Find(&items).Error
 	if err != nil {
 		return nil, err
 	}
 	return items, nil
+}
+
+// SetFileParent rewrites the hierarchy fields of one file row. parent_id 0 is a
+// meaningful value (dataset root), so the update is unconditional.
+func (r *dataRepository) SetFileParent(ctx context.Context, id int64, parentID int64, isDir bool) error {
+	return r.db.WithContext(ctx).Model(&types.File{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{"parent_id": parentID, "is_dir": isDir}).Error
 }
 
 func (r *dataRepository) ListFileByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.FileWithDatasetInfo, error) {

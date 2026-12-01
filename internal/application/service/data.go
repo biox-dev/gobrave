@@ -164,15 +164,13 @@ func (s *dataService) datasetDir(ctx context.Context, datasetID int64, projectID
 // it is already bound to the dataset (go_file.path +
 // go_dataset_file.dataset_id), which is what the batch import skips on.
 func (s *dataService) ListDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64) (string, []*types.DatasetDirFile, error) {
-	return s.listDatasetDirFiles(ctx, datasetID, projectID, true)
+	return s.listDatasetDirFiles(ctx, datasetID, projectID)
 }
 
-// listDatasetDirFiles is the shared implementation of the dir-file listing.
-// recursive=false returns the files and the top-level directories sitting
-// directly in the dataset workspace directory (so a whole folder can be
-// imported) without descending into those directories. recursive=true walks the
-// whole tree but only reports files.
-func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, recursive bool) (string, []*types.DatasetDirFile, error) {
+// listDatasetDirFiles is the shared implementation of the dir-file listing: it
+// walks the whole dataset tree and reports every regular file (directories are
+// only descended into, never reported).
+func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64) (string, []*types.DatasetDirFile, error) {
 	dir, err := s.datasetDir(ctx, datasetID, projectID)
 	if err != nil {
 		return "", nil, err
@@ -196,22 +194,9 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 			return walkErr
 		}
 		if entry.IsDir() {
-			// The dataset root is always descended into so its direct children
-			// become entries; it is never reported itself.
-			if path == dir {
-				return nil
-			}
-			// Recursive mode only reports files; non-recursive mode reports the
-			// directory itself (a whole folder can be added) without descending.
-			if recursive {
-				return nil
-			}
-			item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry, true)
-			if err != nil {
-				return err
-			}
-			items = append(items, item)
-			return fs.SkipDir
+			// The dataset root is always descended into; directories are never
+			// reported themselves.
+			return nil
 		}
 		// Symlinks can point outside the dataset directory; skip them so the
 		// importer never registers a path that escaped GetDatasetDir.
@@ -219,7 +204,7 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 			return nil
 		}
 
-		item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry, false)
+		item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry)
 		if err != nil {
 			return err
 		}
@@ -237,9 +222,9 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 	return dir, items, nil
 }
 
-// newDatasetDirFile builds the listing entry for one path discovered under the
-// dataset workspace directory. Directories report no format and no size.
-func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, datasetDir, path string, entry fs.DirEntry, isDir bool) (*types.DatasetDirFile, error) {
+// newDatasetDirFile builds the listing entry for one file discovered under the
+// dataset workspace directory.
+func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, datasetDir, path string, entry fs.DirEntry) (*types.DatasetDirFile, error) {
 	fileInfo, err := entry.Info()
 	if err != nil {
 		return nil, err
@@ -255,34 +240,36 @@ func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, da
 		return nil, err
 	}
 
-	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	size := fileInfo.Size()
-	if isDir {
-		// A directory has no format and no meaningful byte size.
-		format = ""
-		size = 0
-	}
-
 	return &types.DatasetDirFile{
 		Name:         entry.Name(),
 		RelativePath: filepath.ToSlash(relativePath),
 		Path:         path,
-		Format:       format,
-		Size:         size,
+		Format:       strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
+		Size:         fileInfo.Size(),
 		ModTime:      fileInfo.ModTime().Format(time.RFC3339),
 		Added:        added,
-		IsDir:        isDir,
 	}, nil
 }
 
-// ImportDatasetDirFiles registers every file and top-level directory directly
-// inside the dataset workspace directory (nested entries are not imported) that
-// is not yet bound to the dataset. An entry counts as existing when the same
-// go_file.path is already linked to the dataset through go_dataset_file, so
-// re-running the import is idempotent. A directory is registered by its own path
-// (AddFileToDataset accepts folder paths).
+// ImportDatasetDirFiles registers every file and directory under the dataset
+// workspace directory, recursively, as a go_file tree bound to the dataset:
+//
+//	dataset root (parent_id = 0)
+//	├── dir/            (go_file row, is_dir = true)
+//	│   └── a.tsv       (go_file.parent_id = dir.id)
+//	└── b.tsv
+//
+// Entries already bound to the dataset (same go_file.path +
+// go_dataset_file.dataset_id) are skipped, so re-running the import is
+// idempotent; their parent_id / is_dir are still refreshed so rows imported by
+// the old flat importer are repaired in place.
 func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, role types.Role) (*types.ImportDatasetDirFilesResult, error) {
-	_, files, err := s.listDatasetDirFiles(ctx, datasetID, projectID, false)
+	dir, err := s.datasetDir(ctx, datasetID, projectID)
+	if err != nil {
+		return nil, err
+	}
+
+	absBaseDir, err := utils.ResolveExternalPath(strings.TrimSpace(s.baseDir))
 	if err != nil {
 		return nil, err
 	}
@@ -291,45 +278,131 @@ func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64
 		role = types.RoleDefault
 	}
 
-	result := &types.ImportDatasetDirFilesResult{Total: len(files)}
-	for _, item := range files {
-		if item.Added {
-			result.Skipped++
-			continue
+	result := &types.ImportDatasetDirFilesResult{}
+	// dirIDs maps an absolute directory path to its go_file.id. The dataset root
+	// maps to 0, which is therefore the parent of every top-level entry.
+	dirIDs := map[string]int64{dir: 0}
+
+	walkErr := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			result.Failed++
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, walkErr))
+			return nil
+		}
+		if path == dir {
+			return nil
+		}
+		// Symlinks can point outside the dataset directory; skip them so the
+		// importer never registers a path that escaped the dataset dir.
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
 		}
 
-		_, err := s.AddFileToDataset(ctx, &types.AddFileToDatasetRequest{
-			DatasetID: datasetID,
-			ProjectID: projectID,
-			Path:      item.Path,
-			Role:      role,
-			FileName:  item.Name,
-			Source:    "analysis",
-		})
+		// WalkDir visits a directory before its children, so the parent row id is
+		// already known here.
+		parentID := dirIDs[filepath.Dir(path)]
+
+		result.Total++
+		fileID, imported, err := s.importDatasetEntry(ctx, absBaseDir, datasetID, path, parentID, entry.IsDir(), role)
 		if err != nil {
-			if stderrs.Is(err, ErrDatasetFileAlreadyAdded) {
-				result.Skipped++
-				continue
-			}
 			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", item.RelativePath, err))
-			continue
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", filepath.Base(path), err))
+			return nil
 		}
-		result.Imported++
+		if entry.IsDir() {
+			dirIDs[path] = fileID
+		}
+		if imported {
+			result.Imported++
+		} else {
+			result.Skipped++
+		}
+		return nil
+	})
+	if walkErr != nil {
+		return nil, walkErr
 	}
 
 	return result, nil
 }
 
-// ListDatasetFiles returns every file bound to one dataset.
-func (s *dataService) ListDatasetFiles(ctx context.Context, datasetID int64) ([]*types.FileWithDatasetInfo, error) {
+// importDatasetEntry upserts one physical path as a go_file row and binds it to
+// the dataset. It reports the row id and whether this call created the binding;
+// an already-bound entry is skipped (imported = false) but its hierarchy fields
+// are synced, so a re-import repairs rows imported by the old flat importer.
+func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string, datasetID int64, path string, parentID int64, isDir bool, role types.Role) (int64, bool, error) {
+	resolvedPath, err := utils.SafePathUnderBase(absBaseDir, path)
+	if err != nil {
+		return 0, false, err
+	}
+
+	var format string
+	var size int64
+	if !isDir {
+		info, err := os.Stat(resolvedPath)
+		if err != nil {
+			return 0, false, err
+		}
+		format = strings.TrimPrefix(strings.ToLower(filepath.Ext(resolvedPath)), ".")
+		size = info.Size()
+	}
+
+	// Files registered outside of any assay share the assayID 0 scope.
+	file, err := s.dataRepo.GetFileByPathAndAssayID(ctx, resolvedPath, 0)
+	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+		return 0, false, err
+	}
+
+	imported := false
+	err = s.dataRepo.WithTransaction(ctx, func(tx interfaces.DataRepository) error {
+		if file == nil {
+			file = &types.File{
+				FileName: filepath.Base(resolvedPath),
+				Path:     resolvedPath,
+				Format:   format,
+				Size:     size,
+				Storage:  "LOCAL",
+				Role:     role,
+				ParentID: parentID,
+				IsDir:    isDir,
+			}
+			if err := tx.CreateFile(ctx, file); err != nil {
+				return err
+			}
+		} else if file.ParentID != parentID || file.IsDir != isDir {
+			if err := tx.SetFileParent(ctx, file.ID, parentID, isDir); err != nil {
+				return err
+			}
+		}
+
+		bound, err := tx.ExistsDatasetFile(ctx, datasetID, file.ID)
+		if err != nil {
+			return err
+		}
+		if bound {
+			return nil
+		}
+
+		imported = true
+		return tx.CreateDatasetFile(ctx, &types.DatasetFile{DatasetID: datasetID, FileID: file.ID})
+	})
+	if err != nil {
+		return 0, false, err
+	}
+
+	return file.ID, imported, nil
+}
+
+// ListDatasetFiles returns the files bound to one dataset. A non-nil parentID
+// restricts the result to the direct children of that directory row.
+func (s *dataService) ListDatasetFiles(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error) {
 	if datasetID == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
 	if _, err := s.dataRepo.GetDatasetByID(ctx, datasetID); err != nil {
 		return nil, err
 	}
-	return s.dataRepo.ListFileByDatasetID(ctx, datasetID)
+	return s.dataRepo.ListFileByDatasetID(ctx, datasetID, parentID)
 }
 
 func (s *dataService) GetDatasetByID(ctx context.Context, id int64) (*types.Dataset, error) {

@@ -255,7 +255,16 @@ definitions:
       id:
         example: "0"
         type: string
+      is_dir:
+        description: IsDir 标记该行是目录而不是普通文件。目录不复制、不统计字节数。
+        type: boolean
       md5:
+        type: string
+      parent_id:
+        description: |-
+          ParentID 是所在目录行的 go_file.id（该行的 IsDir = true）；0 表示直接位于
+          数据集根目录下。目录导入按它重建文件树，前端据此逐级浏览。
+        example: "0"
         type: string
       path:
         type: string
@@ -2973,8 +2982,8 @@ definitions:
     properties:
       added:
         description: |-
-          Added reports whether a file with this path is already bound to the
-          dataset (go_file.path + go_dataset_file.dataset_id).
+          Added reports whether a path is already bound to the dataset
+          (go_file.path + go_dataset_file.dataset_id).
         type: boolean
       format:
         description: Format is the lower-cased extension without the leading dot.
@@ -2983,7 +2992,7 @@ definitions:
         description: ModTime is the physical file's modification time.
         type: string
       name:
-        description: Name is the file's base name.
+        description: Name is the entry's base name.
         type: string
       path:
         description: |-
@@ -3048,7 +3057,13 @@ definitions:
       id:
         example: "0"
         type: string
+      is_dir:
+        type: boolean
       md5:
+        type: string
+      parent_id:
+        description: ParentID / IsDir 描述文件在数据集目录树中的位置（0 = 根目录）。
+        example: "0"
         type: string
       path:
         type: string
@@ -9583,12 +9598,17 @@ paths:
       - 数据管理
   /data/dataset/files:
     get:
-      description: 返回绑定到指定数据集的所有文件（go_dataset_file -> go_file）
+      description: 返回绑定到指定数据集的文件（go_dataset_file -> go_file）；parent_id 传 0 只返回根目录条目，传目录行
+        id 返回该目录的直接子项，不传返回全部
       parameters:
       - description: 数据集 ID
         in: query
         name: dataset_id
         required: true
+        type: integer
+      - description: 父目录行 ID（go_file.id），0 表示数据集根目录；不传返回全部
+        in: query
+        name: parent_id
         type: integer
       produces:
       - application/json
@@ -9693,8 +9713,9 @@ paths:
             $ref: '#/definitions/errors.AppError'
       security:
       - Bearer: []
-      summary: 批量导入数据集目录文件// @Description  将数据集工作目录（utils.GetDatasetDir）下尚未绑定的文件注册为
-        go_file 并绑定到数据集；按 path + dataset_id 判重
+      summary: 批量导入数据集目录文件// @Description  递归扫描数据集工作目录（utils.GetDatasetDir），把目录与文件按层级注册为
+        go_file 并绑定到数据集：数据集根目录为 parent_id=0，目录行的 is_dir=true，子项的 parent_id 指向所在目录；按
+        path + dataset_id 判重，重复执行是幂等的
       tags:
       - 数据管理
   /data/dataset/list:
@@ -10503,6 +10524,10 @@ paths:
         in: query
         name: id
         required: true
+        type: integer
+      - description: 返回的最大行数（表格行 / 文本行），≤ 0 时用服务默认值（2000 行）
+        in: query
+        name: limit
         type: integer
       produces:
       - application/json

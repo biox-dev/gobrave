@@ -56,6 +56,12 @@ type File struct {
 	Role           Role  `json:"role" gorm:"type:varchar(64);index"`
 	AnalysisNodeID int64 `json:"analysis_node_id" gorm:"type:bigint;index"`
 
+	// ParentID 是所在目录行的 go_file.id（该行的 IsDir = true）；0 表示直接位于
+	// 数据集根目录下。目录导入按它重建文件树，前端据此逐级浏览。
+	ParentID int64 `json:"parent_id,string" gorm:"type:bigint;index"`
+	// IsDir 标记该行是目录而不是普通文件。目录不复制、不统计字节数。
+	IsDir bool `json:"is_dir"`
+
 	Size int64 `json:"size"`
 
 	MD5 string `json:"md5" gorm:"type:varchar(64);index"`
@@ -220,6 +226,10 @@ type FileWithDatasetInfo struct {
 	DatasetName string `json:"dataset_name"`
 
 	Role Role `json:"role"`
+
+	// ParentID / IsDir 描述文件在数据集目录树中的位置（0 = 根目录）。
+	ParentID int64 `json:"parent_id,string"`
+	IsDir    bool  `json:"is_dir"`
 }
 
 type FileByProjectRoleGroup struct {
@@ -256,9 +266,6 @@ type DatasetDirFile struct {
 	// Added reports whether a path is already bound to the dataset
 	// (go_file.path + go_dataset_file.dataset_id).
 	Added bool `json:"added"`
-	// IsDir reports whether this entry is a directory. Directories are only
-	// returned by the non-recursive listing used by the batch import.
-	IsDir bool `json:"is_dir"`
 }
 
 // DatasetDirFilesResponse is the payload of /data/dataset/dir-files: the

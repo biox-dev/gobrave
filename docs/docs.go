@@ -8236,7 +8236,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回绑定到指定数据集的所有文件（go_dataset_file -\u003e go_file）",
+                "description": "返回绑定到指定数据集的文件（go_dataset_file -\u003e go_file）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部",
                 "produces": [
                     "application/json"
                 ],
@@ -8251,6 +8251,12 @@ const docTemplate = `{
                         "name": "dataset_id",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "父目录行 ID（go_file.id），0 表示数据集根目录；不传返回全部",
+                        "name": "parent_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -8364,7 +8370,7 @@ const docTemplate = `{
                 "tags": [
                     "数据管理"
                 ],
-                "summary": "批量导入数据集目录文件// @Description  将数据集工作目录（utils.GetDatasetDir）下尚未绑定的文件注册为 go_file 并绑定到数据集；按 path + dataset_id 判重",
+                "summary": "批量导入数据集目录文件// @Description  递归扫描数据集工作目录（utils.GetDatasetDir），把目录与文件按层级注册为 go_file 并绑定到数据集：数据集根目录为 parent_id=0，目录行的 is_dir=true，子项的 parent_id 指向所在目录；按 path + dataset_id 判重，重复执行是幂等的",
                 "parameters": [
                     {
                         "description": "请求参数",
@@ -9681,6 +9687,12 @@ const docTemplate = `{
                         "name": "id",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "返回的最大行数（表格行 / 文本行），≤ 0 时用服务默认值（2000 行）",
+                        "name": "limit",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -14075,8 +14087,17 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "is_dir": {
+                    "description": "IsDir 标记该行是目录而不是普通文件。目录不复制、不统计字节数。",
+                    "type": "boolean"
+                },
                 "md5": {
                     "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID 是所在目录行的 go_file.id（该行的 IsDir = true）；0 表示直接位于\n数据集根目录下。目录导入按它重建文件树，前端据此逐级浏览。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "path": {
                     "type": "string"
@@ -17743,7 +17764,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "added": {
-                    "description": "Added reports whether a file with this path is already bound to the\ndataset (go_file.path + go_dataset_file.dataset_id).",
+                    "description": "Added reports whether a path is already bound to the dataset\n(go_file.path + go_dataset_file.dataset_id).",
                     "type": "boolean"
                 },
                 "format": {
@@ -17755,7 +17776,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
-                    "description": "Name is the file's base name.",
+                    "description": "Name is the entry's base name.",
                     "type": "string"
                 },
                 "path": {
@@ -17839,8 +17860,16 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
+                "is_dir": {
+                    "type": "boolean"
+                },
                 "md5": {
                     "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID / IsDir 描述文件在数据集目录树中的位置（0 = 根目录）。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "path": {
                     "type": "string"

@@ -22,9 +22,11 @@ type DataService interface {
 	// not yet bound to the dataset (matched by go_file.path +
 	// go_dataset_file.dataset_id).
 	ImportDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, role types.Role) (*types.ImportDatasetDirFilesResult, error)
-	// ListDatasetFiles returns every file bound to one dataset (go_dataset_file ->
-	// go_file), newest binding first.
-	ListDatasetFiles(ctx context.Context, datasetID int64) ([]*types.FileWithDatasetInfo, error)
+	// ListDatasetFiles returns the files bound to one dataset (go_dataset_file ->
+	// go_file), newest binding first. When parentID is non-nil only the direct
+	// children of that directory row are returned (0 = dataset root); nil means
+	// every file of the dataset.
+	ListDatasetFiles(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error)
 	GetDatasetByID(ctx context.Context, id int64) (*types.Dataset, error)
 	UpdateDataset(ctx context.Context, dataset *types.Dataset) error
 	DeleteDataset(ctx context.Context, id int64) error
@@ -144,8 +146,13 @@ type DataRepository interface {
 	ListFileByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.FileWithDatasetInfo, error)
 	ListFileByProjectIDViaAnalysisNode(ctx context.Context, projectID int64) ([]*types.FileWithDatasetInfo, error)
 	// ListFileByDatasetID returns the files bound to one dataset through
-	// go_dataset_file, ordered by binding id (newest first).
-	ListFileByDatasetID(ctx context.Context, datasetID int64) ([]*types.FileWithDatasetInfo, error)
+	// go_dataset_file, ordered by binding id (newest first). A non-nil parentID
+	// restricts the result to the direct children of that directory row.
+	ListFileByDatasetID(ctx context.Context, datasetID int64, parentID *int64) ([]*types.FileWithDatasetInfo, error)
+	// SetFileParent rewrites the hierarchy fields (parent_id / is_dir) of one
+	// file row. Unlike UpdateFile it accepts zero values, so an entry can be
+	// reset to the dataset root (parent_id = 0).
+	SetFileParent(ctx context.Context, id int64, parentID int64, isDir bool) error
 	ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error)
 	ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error)
 	ListFileByAnalysisNodeID(ctx context.Context, analysisNodeID int64) ([]*types.File, error)

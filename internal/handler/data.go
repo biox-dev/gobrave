@@ -80,9 +80,17 @@ type datasetIDQuery struct {
 	DatasetID int64 `form:"dataset_id" binding:"required"`
 }
 
-// importDatasetDirFilesRequest imports every physical file and top-level
-// directory directly inside the dataset workspace directory into
-// go_file/go_dataset_file. role defaults to DEFAULT.
+// datasetFilesQuery lists the files of one dataset. parent_id is optional:
+// "0" lists the dataset root entries, any other value lists the direct children
+// of that directory row (go_file.parent_id). Leaving it out returns every file.
+type datasetFilesQuery struct {
+	DatasetID int64  `form:"dataset_id" binding:"required"`
+	ParentID  string `form:"parent_id"`
+}
+
+// importDatasetDirFilesRequest recursively imports every physical file and
+// directory inside the dataset workspace directory into go_file/go_dataset_file,
+// rebuilding the directory tree (parent_id). role defaults to DEFAULT.
 type importDatasetDirFilesRequest struct {
 	DatasetID int64  `json:"dataset_id,string" binding:"required"`
 	Role      string `json:"role"`
@@ -401,7 +409,7 @@ func (h *DataHandler) ListDatasetDirFiles(c *gin.Context) {
 }
 
 // ImportDatasetDirFiles godoc
-// @Summary      批量导入数据集目录文件// @Description  将数据集工作目录（utils.GetDatasetDir）下尚未绑定的文件与文件夹（仅顶层）注册为 go_file 并绑定到数据集；按 path + dataset_id 判重
+// @Summary      批量导入数据集目录文件// @Description  递归扫描数据集工作目录（utils.GetDatasetDir），把目录与文件按层级注册为 go_file 并绑定到数据集：数据集根目录为 parent_id=0，目录行的 is_dir=true，子项的 parent_id 指向所在目录；按 path + dataset_id 判重，重复执行是幂等的
 // @Tags         数据管理
 // @Accept       json
 // @Produce      json
@@ -442,10 +450,11 @@ func (h *DataHandler) ImportDatasetDirFiles(c *gin.Context) {
 
 // ListDatasetFiles godoc
 // @Summary      列出数据集文件
-// @Description  返回绑定到指定数据集的所有文件（go_dataset_file -> go_file）
+// @Description  返回绑定到指定数据集的文件（go_dataset_file -> go_file）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部
 // @Tags         数据管理
 // @Produce      json
-// @Param        dataset_id  query     integer  true  "数据集 ID"
+// @Param        dataset_id  query     integer  true   "数据集 ID"
+// @Param        parent_id   query     integer  false  "父目录行 ID（go_file.id），0 表示数据集根目录；不传返回全部"
 // @Success      200         {array}   types.FileWithDatasetInfo
 // @Failure      400         {object}  errors.AppError
 // @Failure      401         {object}  errors.AppError
@@ -458,13 +467,23 @@ func (h *DataHandler) ListDatasetFiles(c *gin.Context) {
 		return
 	}
 
-	var req datasetIDQuery
+	var req datasetFilesQuery
 	if err := c.ShouldBindQuery(&req); err != nil {
 		c.Error(errors.NewValidationError("invalid query parameters").WithDetails(err.Error()))
 		return
 	}
 
-	items, err := h.dataService.ListDatasetFiles(c.Request.Context(), req.DatasetID)
+	var parentID *int64
+	if raw := strings.TrimSpace(req.ParentID); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			c.Error(errors.NewValidationError("invalid parent_id").WithDetails(raw))
+			return
+		}
+		parentID = &id
+	}
+
+	items, err := h.dataService.ListDatasetFiles(c.Request.Context(), req.DatasetID, parentID)
 	if err != nil {
 		handleDataError(c, err, "failed to list dataset files")
 		return
