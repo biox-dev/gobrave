@@ -8,6 +8,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/htmlreport"
+	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -105,6 +106,11 @@ func (h *ProjectHandler) GetProjectReportFileHTML(c *gin.Context) {
 		c.Error(errProjectReport(err))
 		return
 	}
+
+	// 正文图片可能是以本机存储根目录（storage.base_dir）开头的绝对路径：先改写成
+	// 以数据目录为根的路径（与 GetProjectReportFile 返回给前端的形态保持一致），
+	// inline_images=false 时导出的 HTML 才不暴露部署路径，内嵌图片也才能解析到本地文件。
+	markdown = utils.RewriteMarkdownImageBaseDirPaths(markdown, h.storageBaseDir())
 
 	document, err := h.htmlRenderer.Render(htmlreport.Options{
 		Title:        report.Title,
