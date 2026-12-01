@@ -88,8 +88,10 @@ type SessionStore interface {
 	UpdateTitleIfUnchanged(ctx context.Context, id int64, priorTitle, title string) (bool, error)
 	// UpdateTitle 直接更新标题（只写 title / updated_at 两列，不整行覆盖）。
 	//
-	// 供 update_session_title 工具使用：用户明确要求改名时不再与旧标题比较。
+	// 供 update_session 工具使用：用户明确要求改名时不再与旧标题比较。
 	UpdateTitle(ctx context.Context, id int64, title string) error
+	// UpdateResources 整体替换会话的 resources 列表（只写 resources 一列，不整行覆盖）。
+	UpdateResources(ctx context.Context, id int64, resources []types.SessionResourceType) error
 	// AddResourceType 把资源类型追加到会话的 resources 列表；已存在时返回 false。
 	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) (bool, error)
 	Delete(ctx context.Context, id int64) error

@@ -183,6 +183,44 @@ func (s *sessionService) UpdateTitle(ctx context.Context, id int64, title string
 	return *session, nil
 }
 
+// UpdateResources 整体替换会话的 resources 类型列表（清洗 + 去重后写库）。
+func (s *sessionService) UpdateResources(ctx context.Context, id int64, resources []SessionResourceType) (Session, error) {
+	session, err := s.store.Get(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	normalized, err := NormalizeSessionResources(resources)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := s.store.UpdateResources(ctx, id, normalized); err != nil {
+		return Session{}, err
+	}
+	session.Resources = normalized
+	s.notifyResourcesChanged(ctx, *session)
+	return *session, nil
+}
+
+// notifyResourcesChanged 推送 component.invoke(agent-session-resource)，让前端刷新会话结果面板。
+func (s *sessionService) notifyResourcesChanged(ctx context.Context, session Session) {
+	if s == nil || s.hub == nil || session.ID <= 0 || session.UserID <= 0 {
+		return
+	}
+	sessionKey := strconv.FormatInt(session.ID, 10)
+	_ = s.hub.PushMessage(session.UserID, map[string]any{
+		"action": "component.invoke",
+		"payload": map[string]any{
+			"category": "agent-session-resource",
+			"id":       sessionKey,
+			"method":   "sessionResourcesChanged",
+			"args": map[string]any{
+				"session_id": sessionKey,
+				"resources":  session.Resources,
+			},
+		},
+	})
+}
+
 func (s *sessionService) Delete(ctx context.Context, id int64) error {
 	return s.store.Delete(ctx, id)
 }

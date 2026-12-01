@@ -170,6 +170,7 @@ disable-render: true
 | `columns_rules[i]` | 第 i 列是否必填：`1` = 必填。缺省按 `0`。 |
 | `groups[i]` | `1` = 额外渲染 `<别名> Group Name` 输入框，用户填一个分组名（分组名会被前端拼进 `node_name`）。缺省按 `0`。 |
 | `append` | 可选。给这条输入追加子控件，子项 `type` 只能是 `BaseInput` / `BaseInputNumber` / `BaseTextAreaNum` / `BaseSelect`；它们的值会挂在**同一个对象**下（`request_param.<name>.<子项 name>`）。 |
+| `multiple` | 可选。`true` = 文件下拉框多选；选到多个文件后不再渲染列 / sheet，`request_param.<name>.file` 是 id 数组，后端为每个文件各生成一条记录（多文件时 `params.<name>` 是**对象数组**）。 |
 | `rules` | antd 文件选择框的整体校验（列必填由 `columns_rules` 控制，不是 `rules`）。 |
 | `filter` / `group` / `groupField` | 数据源联动（筛选候选文件 / 按元数据字段分组）。`filter` 里是函数，JSON 无法表达，**生成 io_schema 时不要写这些字段**。 |
 
@@ -263,6 +264,21 @@ disable-render: true
 - 列名在 `params$<name>$<别名>`（别名 = io_schema 的 `columns[i]`）；
 - 除 `inputs[].name` 之外，`params.json` 只有 `output_dir` / `project_dir` / `node_cached_dir`
   这几个运行期公共键，其它顶层键（如 `analysis_name`）不会传给脚本，不要依赖。
+
+`multiple: true` 且用户选了多个文件时，`params.<name>` 是**对象数组**（每个元素都有
+`path` / `file` / `form_type` 等键，`file` 是各自的文件 id）：
+
+~~~json
+{
+  "counts": [
+    { "id": "123", "file": "123", "path": "/…/a.tsv", "form_type": "FileSelect", "groups": [] },
+    { "id": "456", "file": "456", "path": "/…/b.tsv", "form_type": "FileSelect", "groups": [] }
+  ]
+}
+~~~
+
+单文件仍输出对象（向后兼容）；写脚本时要兼容两种形态，例如
+`files <- params$counts; if (!is.null(files$path)) files <- list(files)`。
 
 ### 4.6 脚本里怎么读
 

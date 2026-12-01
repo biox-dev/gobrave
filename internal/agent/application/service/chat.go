@@ -869,6 +869,16 @@ func (s *ChatService) GetSessionMeta(ctx context.Context, id int64) (Session, er
 	return s.sessions.Get(ctx, id)
 }
 
+// UpdateSessionResources 整体替换会话的资源类型列表（UI 手动编辑会话结果面板）。
+//
+// 只写 resources 一列；成功后由会话服务推送实时事件，在线前端会自动刷新。
+func (s *ChatService) UpdateSessionResources(ctx context.Context, id int64, resources []SessionResourceType) (Session, error) {
+	if id <= 0 {
+		return Session{}, ErrSessionNotFound
+	}
+	return s.sessions.UpdateResources(ctx, id, resources)
+}
+
 // DeleteSession 删除会话，并级联清理其全部关联数据（含子会话）：
 // 消息、文件历史、任务、权限 / 提问请求、会话资源关联与归属该会话的记忆。
 // 资源关联只删除「会话 ↔ 资源」的关联行，不删除脚本 / 工作流等资源本身。

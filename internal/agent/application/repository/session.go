@@ -60,6 +60,22 @@ func (r *gormSessionStore) UpdateTitle(ctx context.Context, id int64, title stri
 		Updates(map[string]any{"title": title, "updated_at": time.Now().UTC()}).Error
 }
 
+// UpdateResources 整体替换会话的 resources 列表。
+//
+// 字段带 serializer:json，走 Update / Updates 会被再次 JSON 编码，因此直接用原始
+// SQL 写列；不更新 updated_at，避免「编辑会话结果」把会话顶到列表最前面。
+func (r *gormSessionStore) UpdateResources(ctx context.Context, id int64, resources []agent.SessionResourceType) error {
+	if resources == nil {
+		resources = []agent.SessionResourceType{}
+	}
+	raw, err := json.Marshal(resources)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Exec("UPDATE agent_sessions SET resources = ? WHERE id = ?", string(raw), id).Error
+}
+
 // AddResourceType 把资源类型追加到会话的 resources 列表（去重，保持首次出现顺序）。
 func (r *gormSessionStore) AddResourceType(ctx context.Context, id int64, resourceType agent.SessionResourceType) (bool, error) {
 	if id <= 0 || !resourceType.Valid() {

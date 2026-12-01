@@ -154,6 +154,22 @@ func buildAnalysisDictFromDB(
 			continue
 		}
 
+		// FileSelect：request_param 可以是单个对象（file），也可以是多选后的 id
+		// 列表（file / files）或按文件排列的对象数组（io_schema 的 multiple: true）。
+		// 统一解析成「每个文件一条」的文件记录：单文件仍输出对象，多文件输出数组，
+		// 既有脚本按 params.<name>.path 的用法不受影响。
+		if formType == FileSelect {
+			resolved, err := resolveFileSelectValue(ctx, dataService, rawValue, toInterfaceSlice(formItem["columns"]))
+			if err != nil {
+				return nil, fmt.Errorf("resolve %s ids failed: %w", key, err)
+			}
+			if resolved == nil {
+				continue
+			}
+			result[key] = resolved
+			continue
+		}
+
 		ids, isSingle := extractIDs(rawValue)
 		if len(ids) == 0 {
 			continue
@@ -200,19 +216,6 @@ func buildAnalysisDictFromDB(
 				}
 			}
 
-			result[key] = analysisResult
-			continue
-		}
-
-		if formType == FileSelect {
-			analysisResult := copyAnyMap(items[0])
-			if requestMap, ok := rawValue.(map[string]interface{}); ok {
-				for rk, rv := range requestMap {
-					analysisResult[rk] = rv
-				}
-			}
-			analysisResult["form_type"] = formType
-			analysisResult["groups"] = toInterfaceSlice(formItem["columns"])
 			result[key] = analysisResult
 			continue
 		}
@@ -295,6 +298,117 @@ func buildAnalysisDictFromDB(
 	}
 
 	return result, nil
+}
+
+// resolveFileSelectValue 把 FileSelect 的 request_param 值解析成「每个文件一条」
+// 的 params 记录：以 go_file 记录为底，再覆盖请求对象里的键（列别名 / sheet /
+// node_name / append 子字段）。
+//
+// 支持的值形态（见 brave-ui FileSelect 的 multiple 开关）：
+//   - 单选对象：{"file": "1", ...}
+//   - 多选对象：{"file": ["1","2"], ...} 或 {"files": ["1","2"], ...}
+//   - 对象数组：[{"file": "1", ...}, {"file": "2", ...}]
+//
+// 单文件返回对象、多文件返回数组，保证既有脚本按 params.<name>.path 的访问方式
+// 不受影响。
+func resolveFileSelectValue(
+	ctx context.Context,
+	dataService interfaces.DataService,
+	rawValue interface{},
+	groups []interface{},
+) (interface{}, error) {
+	rows := fileSelectRequestRows(rawValue)
+	entries := make([]map[string]interface{}, 0, len(rows))
+	seen := make(map[string]struct{}, len(rows))
+
+	for _, row := range rows {
+		id := extractPrimaryID(row)
+		if id == "" {
+			continue
+		}
+		// 多选列表里同一个 id 重复出现时只保留第一次（与 findCompatAnalysisResultByIDs 一致）。
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+
+		file, err := findFileByID(ctx, dataService, id)
+		if err != nil {
+			return nil, err
+		}
+		if file == nil {
+			return nil, fmt.Errorf("data inconsistency: file id %s not found", id)
+		}
+
+		merged := buildCompatAnalysisResultItem(file)
+		for rk, rv := range row {
+			merged[rk] = rv
+		}
+		merged["form_type"] = FileSelect
+		merged["groups"] = groups
+		entries = append(entries, merged)
+	}
+
+	switch len(entries) {
+	case 0:
+		return nil, nil
+	case 1:
+		return entries[0], nil
+	}
+
+	list := make([]interface{}, 0, len(entries))
+	for _, entry := range entries {
+		list = append(list, entry)
+	}
+	return list, nil
+}
+
+// fileSelectRequestRows 把 FileSelect 的原始值归一化成「每个文件一行」的请求对象。
+// 多选对象里 file/files 以外的键（列别名 / sheet / node_name / append）会复制到
+// 每一行，让每个文件的记录都带上同样的附加参数。
+func fileSelectRequestRows(rawValue interface{}) []map[string]interface{} {
+	switch v := rawValue.(type) {
+	case map[string]interface{}:
+		if fileIDS, ok := v["files"]; ok {
+			if rows := expandFileSelectRows(v, fileIDS); len(rows) > 0 {
+				return rows
+			}
+		}
+		if fileID, ok := v["file"]; ok {
+			switch fileID.(type) {
+			case []interface{}, []string:
+				if rows := expandFileSelectRows(v, fileID); len(rows) > 0 {
+					return rows
+				}
+			}
+		}
+		return []map[string]interface{}{v}
+	case []interface{}:
+		rows := make([]map[string]interface{}, 0, len(v))
+		for _, one := range v {
+			rows = append(rows, fileSelectRequestRows(one)...)
+		}
+		return rows
+	default:
+		id := strings.TrimSpace(anyToString(rawValue))
+		if id == "" {
+			return nil
+		}
+		return []map[string]interface{}{{"file": id}}
+	}
+}
+
+// expandFileSelectRows 按 id 列表把同一份请求对象复制成多行，每行指向自己的文件。
+func expandFileSelectRows(base map[string]interface{}, fileIDS interface{}) []map[string]interface{} {
+	ids := extractIDList(fileIDS)
+	rows := make([]map[string]interface{}, 0, len(ids))
+	for _, id := range ids {
+		row := copyAnyMap(base)
+		delete(row, "files")
+		row["file"] = id
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func findCompatAnalysisResultByIDs(ctx context.Context, dataService interfaces.DataService, ids []string) ([]map[string]interface{}, error) {
@@ -544,11 +658,12 @@ func extractIDs(value interface{}) ([]string, bool) {
 	switch v := value.(type) {
 	case map[string]interface{}:
 		if fileID, ok := v["file"]; ok {
-			id := strings.TrimSpace(anyToString(fileID))
-			if id == "" {
+			// file 也可能是 id 数组（多选文件）。
+			ids := extractIDList(fileID)
+			if len(ids) == 0 {
 				return nil, true
 			}
-			return []string{id}, true
+			return ids, len(ids) == 1
 		}
 		// go-brave-ui/src/components/form-components/components/assay/group-select-assay-button.tsx
 		// <Form.Item label={label} name={[name, "files"]} rules={rules}>
@@ -580,6 +695,10 @@ func extractIDs(value interface{}) ([]string, bool) {
 		for _, item := range v {
 			m, ok := item.(map[string]interface{})
 			if !ok {
+				// 纯 id 数组（多选文件直接存 id 列表）。
+				if id := strings.TrimSpace(anyToString(item)); id != "" {
+					ids = append(ids, id)
+				}
 				continue
 			}
 			if fileID, ok := m["file"]; ok {
@@ -705,6 +824,16 @@ func mergeMissingMapFields(dst map[string]interface{}, src map[string]interface{
 
 func extractIDList(value interface{}) []string {
 	switch v := value.(type) {
+	case []string:
+		result := make([]string, 0, len(v))
+		for _, item := range v {
+			id := strings.TrimSpace(item)
+			if id == "" {
+				continue
+			}
+			result = append(result, id)
+		}
+		return result
 	case []interface{}:
 		result := make([]string, 0, len(v))
 		for _, item := range v {

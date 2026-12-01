@@ -1317,6 +1317,71 @@ func (h *AgentHandler) GetSessionMeta(c *gin.Context) {
 	c.JSON(http.StatusOK, sess)
 }
 
+// sessionResourcesRequest 是「编辑会话结果」接口的请求体。
+type sessionResourcesRequest struct {
+	ID string `json:"id" binding:"required"`
+	// Resources 用指针区分「未传」与「传空数组」：未传是非法请求，空数组表示清空。
+	Resources *[]agenttypes.SessionResourceType `json:"resources" binding:"required"`
+}
+
+// UpdateSessionResources godoc
+// @Summary      编辑会话结果（整体替换资源类型列表）
+// @Description  整体替换会话的 resources 类型列表（空数组表示清空）；只写 resources 一列，
+// @Description  成功后向在线前端推送刷新事件。会话按项目共享，项目成员均可编辑。
+// @Tags         Agent
+// @Accept       json
+// @Produce      json
+// @Param        request  body      handler.sessionResourcesRequest  true  "会话 ID 与资源类型列表"
+// @Success      200      {object}  agenttypes.Session
+// @Failure      400      {object}  errors.AppError
+// @Failure      401      {object}  errors.AppError
+// @Failure      403      {object}  errors.AppError
+// @Failure      404      {object}  errors.AppError
+// @Security     Bearer
+// @Router       /agent/session/resources [post]
+func (h *AgentHandler) UpdateSessionResources(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+
+	var req sessionResourcesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request body").WithDetails(err.Error()))
+		return
+	}
+
+	id, err := parseAgentID(req.ID)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid id").WithDetails(err.Error()))
+		return
+	}
+
+	resources, err := agenttypes.NormalizeSessionResources(*req.Resources)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid resources").WithDetails(err.Error()))
+		return
+	}
+
+	// 与会话详情一致：非项目成员返回 403。
+	sess, err := h.chat.GetSessionMeta(c.Request.Context(), id)
+	if err != nil {
+		handleAgentError(c, err, "failed to get session meta")
+		return
+	}
+	if err := ensureProjectAccessible(c.Request.Context(), h.projects, sess.ProjectID, userID); err != nil {
+		c.Error(err)
+		return
+	}
+
+	updated, err := h.chat.UpdateSessionResources(c.Request.Context(), id, resources)
+	if err != nil {
+		handleAgentError(c, err, "failed to update session resources")
+		return
+	}
+	c.JSON(http.StatusOK, updated)
+}
+
 // sessionForkRequest 是 fork 会话的请求体。
 type sessionForkRequest struct {
 	ID    string `json:"id" binding:"required"` // 源会话 ID

@@ -44,8 +44,8 @@ type Deps struct {
 	AnalysisRunner runtimecontext.AnalysisRunner
 	// MemorySaver 保存用户长期记忆（save_memory）。
 	MemorySaver runtimecontext.MemorySaver
-	// SessionTitle 更新当前会话标题（update_session_title）。
-	SessionTitle runtimecontext.SessionTitleUpdater
+	// SessionUpdater 更新当前会话的标题 / 资源类型（update_session）。
+	SessionUpdater runtimecontext.SessionUpdater
 
 	// 以下为只读浏览能力，按资源拆成窄接口。
 	ScriptBrowser   runtimecontext.ScriptBrowser

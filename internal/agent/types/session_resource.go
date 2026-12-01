@@ -1,5 +1,10 @@
 package types
 
+import (
+	"fmt"
+	"strings"
+)
+
 // SessionResourceType 是「会话结果」的资源类型。
 type SessionResourceType string
 
@@ -32,6 +37,27 @@ func (t SessionResourceType) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// NormalizeSessionResources 清洗并去重资源类型列表（保持首次出现顺序）。
+//
+// 空列表返回非 nil 的空切片，便于调用方区分「清空」与「不更新」；未知类型返回错误，
+// 避免把拼接错误写进会话，导致前端结果面板出现无法渲染的分区。
+func NormalizeSessionResources(in []SessionResourceType) ([]SessionResourceType, error) {
+	out := make([]SessionResourceType, 0, len(in))
+	seen := make(map[SessionResourceType]struct{}, len(in))
+	for _, raw := range in {
+		resourceType := SessionResourceType(strings.TrimSpace(string(raw)))
+		if !resourceType.Valid() {
+			return nil, fmt.Errorf("invalid session resource type %q", raw)
+		}
+		if _, ok := seen[resourceType]; ok {
+			continue
+		}
+		seen[resourceType] = struct{}{}
+		out = append(out, resourceType)
+	}
+	return out, nil
 }
 
 // 会话结果直接记录在 Session.Resources（资源类型字符串列表），不再使用独立关联表。

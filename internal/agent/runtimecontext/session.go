@@ -1,0 +1,47 @@
+package runtimecontext
+
+import "context"
+
+// 本文件定义「更新当前会话」端口，供 builtin 的 update_session 使用。
+//
+// 更新目标固定为当前执行会话（由 tool.SessionIDFrom 提供），不接受模型填写任意
+// session_id：会话属于某个用户 / 项目，放开 ID 会带来越权改名 / 改资源的风险。
+// 实现侧仍会按 userID 做一次归属校验，作为纵深防御。
+//
+// 入参按字段区分「是否更新」：Title / Resources 为 nil 表示该字段保持不变，
+// 因此可以只改标题、只改资源，或两者同时改，不会用零值覆盖另一个字段。
+//
+// Resources 用 []string 而不是 agenttypes.SessionResourceType：agenttypes 依赖本包
+// （history 等），在这里引用它会形成 import cycle；具体取值由工具层与实现层校验。
+
+// SessionUpdater 抽象「更新当前会话标题 / 资源类型」的能力。
+//
+// 与其它写能力一样，它是进程级静态依赖，由 container 装配后经 builtin.Deps 注入；
+// 会话 / 用户取自执行事实（tool.SessionIDFrom / tool.UserIDFrom）。
+type SessionUpdater interface {
+	// UpdateSession 按入参更新当前会话，返回更新后的字段。
+	//
+	// userID > 0 且与会话归属不一致时返回错误；会话不存在时返回错误。
+	// Title / Resources 为 nil 的字段不会被写入；实现负责在成功后把对应事件推给
+	// 该用户的在线前端，使会话列表 / 会话结果面板无需刷新即可更新。
+	UpdateSession(ctx context.Context, sessionID, userID int64, params SessionUpdateParams) (SessionUpdateResult, error)
+}
+
+// SessionUpdateParams 是一次会话更新的入参（nil 字段表示不更新）。
+type SessionUpdateParams struct {
+	// Title 非 nil 时更新会话标题。
+	Title *string
+	// Resources 非 nil 时整体替换会话的资源类型列表（空切片表示清空）。
+	Resources *[]string
+}
+
+// SessionUpdateResult 是一次会话更新的结果。
+type SessionUpdateResult struct {
+	SessionID int64
+	// TitleUpdated 为真时 Title 是更新后的标题。
+	TitleUpdated bool
+	Title        string
+	// ResourcesUpdated 为真时 Resources 是更新后的完整资源类型列表。
+	ResourcesUpdated bool
+	Resources        []string
+}

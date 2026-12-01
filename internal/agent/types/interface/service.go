@@ -29,8 +29,13 @@ type SessionService interface {
 	// UpdateTitle 直接更新会话标题，返回更新后的会话。
 	//
 	// 只写 title / updated_at 两列，避免整行 Save 把陈旧的 CurrentTaskID 等字段
-	// 写回；供 update_session_title 工具（用户明确要求改名）使用。
+	// 写回；供 update_session 工具（用户明确要求改名）使用。
 	UpdateTitle(ctx context.Context, id int64, title string) (types.Session, error)
+	// UpdateResources 整体替换会话的 resources 类型列表，返回更新后的会话。
+	//
+	// 只写 resources 一列，避免整行 Save 覆盖并发变化的其它字段；供 update_session
+	// 工具与「编辑会话结果」接口使用。
+	UpdateResources(ctx context.Context, id int64, resources []types.SessionResourceType) (types.Session, error)
 	// AddResourceType 把资源类型追加到会话的 resources 列表（去重）。
 	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) error
 	Delete(ctx context.Context, id int64) error

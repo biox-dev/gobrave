@@ -469,6 +469,8 @@ func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler) {
 	r.GET("/agent/session/get", handler.GetSession)
 	// 只返回会话本体（不含历史消息）：会话结果面板刷新资源类型时使用。
 	r.GET("/agent/session/meta", handler.GetSessionMeta)
+	// 编辑会话结果：整体替换 Session.Resources（空数组表示清空）。
+	r.POST("/agent/session/resources", handler.UpdateSessionResources)
 	r.POST("/agent/session/fork", handler.ForkSession)
 	r.POST("/agent/session/delete", handler.DeleteSession)
 	// 会话实时流订阅：进入会话页时订阅、离开时退订（项目内成员均可订阅）。
