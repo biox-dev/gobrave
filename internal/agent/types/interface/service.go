@@ -41,7 +41,8 @@ type PlanService interface {
 	// Save 新建（ID=0）或整体覆盖计划，返回保存后的记录。
 	Save(ctx context.Context, plan *types.AgentPlan) (*types.AgentPlan, error)
 	Get(ctx context.Context, id int64) (*types.AgentPlan, error)
-	ListByProject(ctx context.Context, projectID int64) ([]*types.AgentPlan, error)
+	// ListByProject 返回项目下的计划；sessionID != 0 时只返回该 Agent 会话创建的计划。
+	ListByProject(ctx context.Context, projectID, sessionID int64) ([]*types.AgentPlan, error)
 	Delete(ctx context.Context, id int64) error
 	// UpdateItemStatus 上报若干计划节点的执行状态，返回合并状态后的完整计划。
 	//

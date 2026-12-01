@@ -85,7 +85,7 @@ func TestPageAnalysisNodesByProjectIDJoinsScriptName(t *testing.T) {
 	}
 
 	repo := NewAnalysisRepository(db, nil)
-	items, total, err := repo.PageAnalysisNodesByProjectID(ctx, &types.Pagination{Page: 1, PageSize: 20}, 7, 0, 0)
+	items, total, err := repo.PageAnalysisNodesByProjectID(ctx, &types.Pagination{Page: 1, PageSize: 20}, 7, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("PageAnalysisNodesByProjectID: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestPageAnalysisNodesByProjectIDJoinsScriptName(t *testing.T) {
 	}
 
 	// script_id 过滤仍按 analysis_nodes 的列生效，且计数正确。
-	filtered, filteredTotal, err := repo.PageAnalysisNodesByProjectID(ctx, &types.Pagination{Page: 1, PageSize: 20}, 7, script.ID, 0)
+	filtered, filteredTotal, err := repo.PageAnalysisNodesByProjectID(ctx, &types.Pagination{Page: 1, PageSize: 20}, 7, script.ID, 0, 0)
 	if err != nil {
 		t.Fatalf("PageAnalysisNodesByProjectID with script filter: %v", err)
 	}

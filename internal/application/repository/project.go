@@ -236,7 +236,7 @@ func (r *projectRepository) ListProjectReportByProjectID(ctx context.Context, pr
 	return reports, nil
 }
 
-func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) ([]*types.ProjectReport, int64, error) {
+func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64, sessionID int64) ([]*types.ProjectReport, int64, error) {
 	if pagination == nil {
 		pagination = &types.Pagination{}
 	}
@@ -246,6 +246,10 @@ func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pa
 		Model(&types.ProjectReport{}).
 		Select("id, project_id, session_id, title, created_at, updated_at").
 		Where("project_id = ?", projectID)
+	// 会话过滤：只返回该 Agent 会话创建的报告。
+	if sessionID != 0 {
+		base = base.Where("session_id = ?", sessionID)
+	}
 	// 统一关键字搜索：命中报告标题。
 	if keyword := pagination.GetKeyword(); keyword != "" {
 		base = base.Where("title LIKE ?", "%"+keyword+"%")

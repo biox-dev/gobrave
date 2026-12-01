@@ -149,7 +149,8 @@ type SessionSummaryStore interface {
 type PlanStore interface {
 	Save(ctx context.Context, plan *types.AgentPlan) error
 	Get(ctx context.Context, id int64) (*types.AgentPlan, error)
-	ListByProject(ctx context.Context, projectID int64) ([]*types.AgentPlan, error)
+	// ListByProject 返回项目下的计划；sessionID != 0 时只返回该 Agent 会话创建的计划。
+	ListByProject(ctx context.Context, projectID, sessionID int64) ([]*types.AgentPlan, error)
 	Delete(ctx context.Context, id int64) error
 	// UpdateItemStatus 只更新指定节点的 status / session_id / note 列（不动结构列）。
 	// 返回实际命中的行数：0 表示节点 ID 不属于该计划。

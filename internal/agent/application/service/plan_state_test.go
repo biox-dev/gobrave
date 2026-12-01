@@ -75,7 +75,7 @@ func (f *fakePlanStore) Get(_ context.Context, id int64) (*agenttypes.AgentPlan,
 	return &copied, nil
 }
 
-func (f *fakePlanStore) ListByProject(_ context.Context, _ int64) ([]*agenttypes.AgentPlan, error) {
+func (f *fakePlanStore) ListByProject(_ context.Context, _ int64, _ int64) ([]*agenttypes.AgentPlan, error) {
 	if f.plan == nil {
 		return nil, nil
 	}

@@ -112,11 +112,15 @@ func (r *gormPlanStore) Get(ctx context.Context, id int64) (*agent.AgentPlan, er
 	return &plan, nil
 }
 
-// ListByProject 返回项目下的全部计划（按更新时间倒序），并填充节点树。
-func (r *gormPlanStore) ListByProject(ctx context.Context, projectID int64) ([]*agent.AgentPlan, error) {
+// ListByProject 返回项目下的计划（按更新时间倒序），并填充节点树；
+// sessionID != 0 时只返回该 Agent 会话创建的计划。
+func (r *gormPlanStore) ListByProject(ctx context.Context, projectID, sessionID int64) ([]*agent.AgentPlan, error) {
 	var plans []*agent.AgentPlan
-	err := r.db.WithContext(ctx).
-		Where("project_id = ?", projectID).
+	query := r.db.WithContext(ctx).Where("project_id = ?", projectID)
+	if sessionID != 0 {
+		query = query.Where("session_id = ?", sessionID)
+	}
+	err := query.
 		Order("updated_at DESC, id DESC").
 		Find(&plans).Error
 	if err != nil || len(plans) == 0 {

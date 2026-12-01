@@ -210,6 +210,8 @@ type analysisNodeByProjectPageRequest struct {
 	types.Pagination
 	ScriptID   int64 `json:"script_id,string"`
 	AnalysisID int64 `json:"analysis_id,string"`
+	// SessionID 只返回指定 Agent 会话创建的节点（0 表示不过滤）。
+	SessionID int64 `json:"session_id,string"`
 }
 
 type analysisByProjectPageRequest struct {
@@ -1245,7 +1247,7 @@ func (h *AnalysisHandler) PageAnalysisByProject(c *gin.Context) {
 
 // PageAnalysisNodeByProject godoc
 // @Summary      按当前项目分页查询分析节点
-// @Description  默认按当前用户 active project 的 project_id 过滤，支持可选 script_id
+// @Description  默认按当前用户 active project 的 project_id 过滤，支持可选 script_id / analysis_id / session_id
 // @Tags         分析
 // @Accept       json
 // @Produce      json
@@ -1286,7 +1288,8 @@ func (h *AnalysisHandler) PageAnalysisNodeByProject(c *gin.Context) {
 	projectID := activeProject.ID
 	scriptID := req.ScriptID
 	analysisID := req.AnalysisID
-	items, total, err := h.analysisRepo.PageAnalysisNodesByProjectID(c.Request.Context(), &req.Pagination, projectID, scriptID, analysisID)
+	sessionID := req.SessionID
+	items, total, err := h.analysisRepo.PageAnalysisNodesByProjectID(c.Request.Context(), &req.Pagination, projectID, scriptID, analysisID, sessionID)
 	if err != nil {
 		c.Error(errors.NewInternalServerError("failed to page analysis nodes by project").WithDetails(err.Error()))
 		return

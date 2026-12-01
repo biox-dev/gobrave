@@ -55,6 +55,10 @@ func (r *workflowRepository) PageWorkflow(ctx context.Context, pagination *types
 			db = db.Where("id IN ?", query.IDs)
 		}
 
+		if sessionID := query.GetSessionID(); sessionID != 0 {
+			db = db.Where("session_id = ?", sessionID)
+		}
+
 		if workflowID := query.GetWorkflowID(); workflowID != "" {
 			db = db.Where("relation_id = ?", workflowID)
 		}
@@ -167,6 +171,10 @@ func (r *workflowRepository) PageScript(ctx context.Context, pagination *types.P
 
 		if len(query.IDs) > 0 {
 			db = db.Where("id IN ?", query.IDs)
+		}
+
+		if sessionID := query.GetSessionID(); sessionID != 0 {
+			db = db.Where("session_id = ?", sessionID)
 		}
 
 		if scriptID := query.GetScriptID(); scriptID != "" {

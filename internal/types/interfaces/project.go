@@ -32,7 +32,7 @@ type ProjectService interface {
 	UpdateProjectReport(ctx context.Context, userID int64, report *types.ProjectReport) error
 	DeleteProjectReport(ctx context.Context, userID int64, reportID int64) error
 	ListProjectReportByProjectID(ctx context.Context, userID int64, projectID int64) ([]*types.ProjectReport, error)
-	PageProjectReportByProjectID(ctx context.Context, userID int64, projectID int64, pagination *types.Pagination) ([]*types.ProjectReport, int64, error)
+	PageProjectReportByProjectID(ctx context.Context, userID int64, projectID int64, pagination *types.Pagination, sessionID int64) ([]*types.ProjectReport, int64, error)
 	GetProjectReportDetailByID(ctx context.Context, userID int64, reportID int64) (*types.ProjectReport, error)
 	GetProjectReportByID(ctx context.Context, reportID int64) (*types.ProjectReport, error)
 	// GetProjectReportFile 读取报告工作目录下的自身 markdown 文件（output.md）内容。
@@ -83,7 +83,7 @@ type ProjectRepository interface {
 	UpdateProjectReport(ctx context.Context, report *types.ProjectReport) error
 	DeleteProjectReport(ctx context.Context, projectID int64, reportID int64) error
 	ListProjectReportByProjectID(ctx context.Context, projectID int64) ([]*types.ProjectReport, error)
-	PageProjectReportByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) ([]*types.ProjectReport, int64, error)
+	PageProjectReportByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64, sessionID int64) ([]*types.ProjectReport, int64, error)
 	// Literature data access methods.
 	CreateLiterature(ctx context.Context, literature *types.Literature) error
 	GetLiteratureByID(ctx context.Context, literatureID int64) (*types.Literature, error)

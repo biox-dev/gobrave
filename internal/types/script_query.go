@@ -11,6 +11,9 @@ type ScriptPageQuery struct {
 
 	ProjectID int64 `json:"project_id,string,omitempty"`
 
+	// SessionID 只返回指定 Agent 会话创建的脚本（0 表示不过滤）。
+	SessionID int64 `json:"session_id,string,omitempty"`
+
 	ScriptID string `json:"script_id,omitempty"`
 
 	Name string `json:"name,omitempty"`
@@ -30,6 +33,14 @@ type ScriptPageQuery struct {
 	SortBy string `json:"sort_by,omitempty"`
 
 	SortOrder string `json:"sort_order,omitempty"`
+}
+
+// GetSessionID 返回会话过滤条件（0 表示不过滤）。
+func (q *ScriptPageQuery) GetSessionID() int64 {
+	if q == nil {
+		return 0
+	}
+	return q.SessionID
 }
 
 func (q *ScriptPageQuery) GetScriptID() string {

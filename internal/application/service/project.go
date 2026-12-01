@@ -386,7 +386,7 @@ func (s *projectService) ListProjectReportByProjectID(ctx context.Context, userI
 	return s.projectRepo.ListProjectReportByProjectID(ctx, projectID)
 }
 
-func (s *projectService) PageProjectReportByProjectID(ctx context.Context, userID int64, projectID int64, pagination *types.Pagination) ([]*types.ProjectReport, int64, error) {
+func (s *projectService) PageProjectReportByProjectID(ctx context.Context, userID int64, projectID int64, pagination *types.Pagination, sessionID int64) ([]*types.ProjectReport, int64, error) {
 	bound, err := s.projectRepo.ExistsUserProject(ctx, userID, projectID)
 	if err != nil {
 		return nil, 0, err
@@ -395,7 +395,7 @@ func (s *projectService) PageProjectReportByProjectID(ctx context.Context, userI
 		return nil, 0, gorm.ErrRecordNotFound
 	}
 
-	return s.projectRepo.PageProjectReportByProjectID(ctx, pagination, projectID)
+	return s.projectRepo.PageProjectReportByProjectID(ctx, pagination, projectID, sessionID)
 }
 
 func (s *projectService) GetProjectReportDetailByID(ctx context.Context, userID int64, reportID int64) (*types.ProjectReport, error) {

@@ -16,7 +16,7 @@ import (
 type planService interface {
 	Save(ctx context.Context, plan *agenttypes.AgentPlan) (*agenttypes.AgentPlan, error)
 	Get(ctx context.Context, id int64) (*agenttypes.AgentPlan, error)
-	ListByProject(ctx context.Context, projectID int64) ([]*agenttypes.AgentPlan, error)
+	ListByProject(ctx context.Context, projectID, sessionID int64) ([]*agenttypes.AgentPlan, error)
 	Delete(ctx context.Context, id int64) error
 	UpdateItemStatus(ctx context.Context, planID int64, sessionID int64, updates []agenttypes.PlanItemStatusUpdate) (*agenttypes.AgentPlan, error)
 }
@@ -147,7 +147,7 @@ func ListPlans(svc planService) tool.Tool {
 			if svc == nil {
 				return PlanOutput{}, fmt.Errorf("%s: plan service is not available", ListPlansToolName)
 			}
-			plans, err := svc.ListByProject(ctx, projectID)
+			plans, err := svc.ListByProject(ctx, projectID, 0)
 			if err != nil {
 				return PlanOutput{}, fmt.Errorf("%s: %w", ListPlansToolName, err)
 			}

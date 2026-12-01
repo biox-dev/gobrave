@@ -86,11 +86,11 @@ func (s *planService) Get(ctx context.Context, id int64) (*AgentPlan, error) {
 	return s.store.Get(ctx, id)
 }
 
-func (s *planService) ListByProject(ctx context.Context, projectID int64) ([]*AgentPlan, error) {
+func (s *planService) ListByProject(ctx context.Context, projectID, sessionID int64) ([]*AgentPlan, error) {
 	if projectID <= 0 {
 		return nil, nil
 	}
-	return s.store.ListByProject(ctx, projectID)
+	return s.store.ListByProject(ctx, projectID, sessionID)
 }
 
 func (s *planService) Delete(ctx context.Context, id int64) error {

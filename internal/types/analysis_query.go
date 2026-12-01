@@ -11,6 +11,9 @@ type AnalysisQuey struct {
 
 	ProjectID int64 `json:"project_id,string,omitempty"`
 
+	// SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。
+	SessionID int64 `json:"session_id,string,omitempty"`
+
 	AnalysisID string `json:"analysis_id,omitempty"`
 
 	AnalysisName string `json:"analysis_name,omitempty"`
@@ -33,6 +36,14 @@ type AnalysisQuey struct {
 
 // AnalysisQuery is an alias of AnalysisQuey for clearer naming in new code.
 type AnalysisQuery = AnalysisQuey
+
+// GetSessionID 返回会话过滤条件（0 表示不过滤）。
+func (q *AnalysisQuey) GetSessionID() int64 {
+	if q == nil {
+		return 0
+	}
+	return q.SessionID
+}
 
 func (q *AnalysisQuey) GetAnalysisID() string {
 	if q == nil {

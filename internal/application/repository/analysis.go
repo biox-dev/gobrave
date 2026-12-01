@@ -268,6 +268,10 @@ func (r *analysisRepository) PageAnalysisByProjectID(ctx context.Context, pagina
 			db = db.Where("id = ?", *query.ID)
 		}
 
+		if sessionID := query.GetSessionID(); sessionID != 0 {
+			db = db.Where("session_id = ?", sessionID)
+		}
+
 		if analysisID := query.GetAnalysisID(); analysisID != "" {
 			db = db.Where("analysis_id = ?", analysisID)
 		}
@@ -389,7 +393,7 @@ type analysisNodeWithScriptName struct {
 	ScriptName string `gorm:"column:script_name"`
 }
 
-func (r *analysisRepository) PageAnalysisNodesByProjectID(ctx context.Context, pagination *types.Pagination, projectID, scriptID, analysisID int64) ([]*types.AnalysisNode, int64, error) {
+func (r *analysisRepository) PageAnalysisNodesByProjectID(ctx context.Context, pagination *types.Pagination, projectID, scriptID, analysisID, sessionID int64) ([]*types.AnalysisNode, int64, error) {
 	// join 之后 analysis_nodes 与 pipeline_components 都有 project_id 列，条件必须带表名前缀。
 	query := r.db.WithContext(ctx).Table("analysis_nodes").Where("analysis_nodes.project_id = ?", projectID)
 	if scriptID != 0 {
@@ -397,6 +401,9 @@ func (r *analysisRepository) PageAnalysisNodesByProjectID(ctx context.Context, p
 	}
 	if analysisID != 0 {
 		query = query.Where("analysis_nodes.analysis_id = ?", analysisID)
+	}
+	if sessionID != 0 {
+		query = query.Where("analysis_nodes.session_id = ?", sessionID)
 	}
 	if pagination != nil {
 		// 统一关键字搜索：命中节点名称 / 节点 ID / 脚本名。

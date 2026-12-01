@@ -185,14 +185,14 @@ func (b *projectResourceBrowser) ListAnalysisNodesByProject(ctx context.Context,
 
 	// 3) 按分析运行（或全项目）查；关键字未命中时退化为按名字搜索。
 	pagination := &types.Pagination{Page: 1, PageSize: limit}
-	nodes, _, err := b.analysisRepo.PageAnalysisNodesByProjectID(ctx, pagination, projectID, scriptID, analysisID)
+	nodes, _, err := b.analysisRepo.PageAnalysisNodesByProjectID(ctx, pagination, projectID, scriptID, analysisID, 0)
 	if err != nil {
 		return nil, fmt.Errorf("list_project_analysis_node: failed to list nodes: %w", err)
 	}
 	nodes = filterNodeList(nodes, keyword, status)
 	if len(nodes) == 0 && keyword != "" {
 		fuzzy := &types.Pagination{Page: 1, PageSize: limit, Keyword: keyword}
-		nodes, _, err = b.analysisRepo.PageAnalysisNodesByProjectID(ctx, fuzzy, projectID, scriptID, analysisID)
+		nodes, _, err = b.analysisRepo.PageAnalysisNodesByProjectID(ctx, fuzzy, projectID, scriptID, analysisID, 0)
 		if err != nil {
 			return nil, fmt.Errorf("list_project_analysis_node: failed to search nodes: %w", err)
 		}

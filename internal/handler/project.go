@@ -568,6 +568,7 @@ type projectReportDetailRequest struct {
 type projectReportListItem struct {
 	ID        string `json:"id"`
 	ProjectID int64  `json:"project_id,string"`
+	SessionID int64  `json:"session_id,string"`
 	Title     string `json:"title"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -625,6 +626,7 @@ func (h *ProjectHandler) ListProjectReport(c *gin.Context) {
 		result = append(result, projectReportListItem{
 			ID:        strconv.FormatInt(report.ID, 10),
 			ProjectID: report.ProjectID,
+			SessionID: report.SessionID,
 			Title:     report.Title,
 			CreatedAt: report.CreatedAt.Format("2006-01-02 15:04:05"),
 			UpdatedAt: report.UpdatedAt.Format("2006-01-02 15:04:05"),
@@ -636,6 +638,8 @@ func (h *ProjectHandler) ListProjectReport(c *gin.Context) {
 
 type projectReportPageRequest struct {
 	types.Pagination
+	// SessionID 只返回指定 Agent 会话创建的报告（0 表示不过滤）。
+	SessionID int64 `json:"session_id,string"`
 }
 
 // PageProjectReport godoc
@@ -676,7 +680,7 @@ func (h *ProjectHandler) PageProjectReport(c *gin.Context) {
 		return
 	}
 
-	reports, total, err := h.projectService.PageProjectReportByProjectID(ctx, userID, project.ID, &req.Pagination)
+	reports, total, err := h.projectService.PageProjectReportByProjectID(ctx, userID, project.ID, &req.Pagination, req.SessionID)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("active project is not bound to current user"))
@@ -691,6 +695,7 @@ func (h *ProjectHandler) PageProjectReport(c *gin.Context) {
 		result = append(result, projectReportListItem{
 			ID:        strconv.FormatInt(report.ID, 10),
 			ProjectID: report.ProjectID,
+			SessionID: report.SessionID,
 			Title:     report.Title,
 			CreatedAt: report.CreatedAt.Format("2006-01-02 15:04:05"),
 			UpdatedAt: report.UpdatedAt.Format("2006-01-02 15:04:05"),

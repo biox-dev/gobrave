@@ -23,6 +23,11 @@ type planDetailRequest struct {
 	ID int64 `form:"id" binding:"required"`
 }
 
+// listPlanRequest 是计划列表的查询参数：session_id != 0 时只看该会话创建的计划。
+type listPlanRequest struct {
+	SessionID int64 `form:"session_id" json:"session_id"`
+}
+
 type savePlanRequest struct {
 	ID    int64                 `json:"id,string"`
 	Title string                `json:"title" binding:"required"`
@@ -41,6 +46,7 @@ type deletePlanRequest struct {
 type planSummary struct {
 	ID        int64     `json:"id,string"`
 	ProjectID int64     `json:"project_id,string"`
+	SessionID int64     `json:"session_id,string"`
 	Title     string    `json:"title"`
 	Goal      string    `json:"goal"`
 	ItemCount int       `json:"item_count"`
@@ -50,9 +56,10 @@ type planSummary struct {
 
 // ListPlan godoc
 // @Summary      查询项目计划列表
-// @Description  返回当前激活项目下的全部计划（只含标题 / 目标 / 节点数，不含节点树）
+// @Description  返回当前激活项目下的计划（只含标题 / 目标 / 节点数，不含节点树）；传 session_id 时只返回该会话创建的计划
 // @Tags         项目
 // @Produce      json
+// @Param        session_id  query     int64  false  "Agent 会话ID（只看该会话创建的计划）"
 // @Success      200  {array}  planSummary
 // @Security     Bearer
 // @Router       /project/list-plan [get]
@@ -64,13 +71,19 @@ func (h *ProjectHandler) ListPlan(c *gin.Context) {
 		return
 	}
 
+	var req listPlanRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
+		return
+	}
+
 	project, err := h.projectService.GetActiveProjectByUserID(ctx, userID)
 	if err != nil {
 		h.respondPlanError(c, err)
 		return
 	}
 
-	plans, err := h.planService.ListByProject(ctx, project.ID)
+	plans, err := h.planService.ListByProject(ctx, project.ID, req.SessionID)
 	if err != nil {
 		h.respondPlanError(c, err)
 		return
@@ -85,6 +98,7 @@ func (h *ProjectHandler) ListPlan(c *gin.Context) {
 		out = append(out, planSummary{
 			ID:        plan.ID,
 			ProjectID: plan.ProjectID,
+			SessionID: plan.SessionID,
 			Title:     plan.Title,
 			Goal:      plan.Goal,
 			ItemCount: len(plan.Items),
