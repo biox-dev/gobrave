@@ -236,11 +236,11 @@ func (f *FileWithDatasetInfo) NormalizedRole() Role {
 	return f.Role
 }
 
-// DatasetDirFile describes one physical file discovered under a dataset's
-// workspace directory (utils.GetDatasetDir). It is the read model of
+// DatasetDirFile describes one physical file or directory discovered under a
+// dataset's workspace directory (utils.GetDatasetDir). It is the read model of
 // /data/dataset/dir-files and the input of the batch directory import.
 type DatasetDirFile struct {
-	// Name is the file's base name.
+	// Name is the entry's base name.
 	Name string `json:"name"`
 	// RelativePath is the path relative to the dataset directory, using "/" as
 	// the separator so the value is stable across platforms.
@@ -253,9 +253,12 @@ type DatasetDirFile struct {
 	Size   int64  `json:"size"`
 	// ModTime is the physical file's modification time.
 	ModTime string `json:"mod_time"`
-	// Added reports whether a file with this path is already bound to the
-	// dataset (go_file.path + go_dataset_file.dataset_id).
+	// Added reports whether a path is already bound to the dataset
+	// (go_file.path + go_dataset_file.dataset_id).
 	Added bool `json:"added"`
+	// IsDir reports whether this entry is a directory. Directories are only
+	// returned by the non-recursive listing used by the batch import.
+	IsDir bool `json:"is_dir"`
 }
 
 // DatasetDirFilesResponse is the payload of /data/dataset/dir-files: the

@@ -168,8 +168,10 @@ func (s *dataService) ListDatasetDirFiles(ctx context.Context, datasetID int64, 
 }
 
 // listDatasetDirFiles is the shared implementation of the dir-file listing.
-// recursive=false only returns the files sitting directly in the dataset
-// workspace directory; nested directories are skipped entirely.
+// recursive=false returns the files and the top-level directories sitting
+// directly in the dataset workspace directory (so a whole folder can be
+// imported) without descending into those directories. recursive=true walks the
+// whole tree but only reports files.
 func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, recursive bool) (string, []*types.DatasetDirFile, error) {
 	dir, err := s.datasetDir(ctx, datasetID, projectID)
 	if err != nil {
@@ -194,12 +196,22 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 			return walkErr
 		}
 		if entry.IsDir() {
-			// The dataset directory itself is always visited; when recursion is
-			// disabled every sub directory is skipped instead of descended into.
-			if !recursive && path != dir {
-				return fs.SkipDir
+			// The dataset root is always descended into so its direct children
+			// become entries; it is never reported itself.
+			if path == dir {
+				return nil
 			}
-			return nil
+			// Recursive mode only reports files; non-recursive mode reports the
+			// directory itself (a whole folder can be added) without descending.
+			if recursive {
+				return nil
+			}
+			item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry, true)
+			if err != nil {
+				return err
+			}
+			items = append(items, item)
+			return fs.SkipDir
 		}
 		// Symlinks can point outside the dataset directory; skip them so the
 		// importer never registers a path that escaped GetDatasetDir.
@@ -207,30 +219,11 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 			return nil
 		}
 
-		fileInfo, err := entry.Info()
+		item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry, false)
 		if err != nil {
 			return err
 		}
-
-		relativePath, err := filepath.Rel(dir, path)
-		if err != nil {
-			relativePath = entry.Name()
-		}
-
-		added, err := s.dataRepo.ExistsFileByPathInDataset(ctx, datasetID, path)
-		if err != nil {
-			return err
-		}
-
-		items = append(items, &types.DatasetDirFile{
-			Name:         entry.Name(),
-			RelativePath: filepath.ToSlash(relativePath),
-			Path:         path,
-			Format:       strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
-			Size:         fileInfo.Size(),
-			ModTime:      fileInfo.ModTime().Format(time.RFC3339),
-			Added:        added,
-		})
+		items = append(items, item)
 		return nil
 	})
 	if err != nil {
@@ -244,11 +237,50 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 	return dir, items, nil
 }
 
-// ImportDatasetDirFiles registers every file directly inside the dataset
-// workspace directory (top level only; nested directories are not imported)
-// that is not yet bound to the dataset. A file counts as existing when the same
+// newDatasetDirFile builds the listing entry for one path discovered under the
+// dataset workspace directory. Directories report no format and no size.
+func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, datasetDir, path string, entry fs.DirEntry, isDir bool) (*types.DatasetDirFile, error) {
+	fileInfo, err := entry.Info()
+	if err != nil {
+		return nil, err
+	}
+
+	relativePath, err := filepath.Rel(datasetDir, path)
+	if err != nil {
+		relativePath = entry.Name()
+	}
+
+	added, err := s.dataRepo.ExistsFileByPathInDataset(ctx, datasetID, path)
+	if err != nil {
+		return nil, err
+	}
+
+	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	size := fileInfo.Size()
+	if isDir {
+		// A directory has no format and no meaningful byte size.
+		format = ""
+		size = 0
+	}
+
+	return &types.DatasetDirFile{
+		Name:         entry.Name(),
+		RelativePath: filepath.ToSlash(relativePath),
+		Path:         path,
+		Format:       format,
+		Size:         size,
+		ModTime:      fileInfo.ModTime().Format(time.RFC3339),
+		Added:        added,
+		IsDir:        isDir,
+	}, nil
+}
+
+// ImportDatasetDirFiles registers every file and top-level directory directly
+// inside the dataset workspace directory (nested entries are not imported) that
+// is not yet bound to the dataset. An entry counts as existing when the same
 // go_file.path is already linked to the dataset through go_dataset_file, so
-// re-running the import is idempotent.
+// re-running the import is idempotent. A directory is registered by its own path
+// (AddFileToDataset accepts folder paths).
 func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64, role types.Role) (*types.ImportDatasetDirFilesResult, error) {
 	_, files, err := s.listDatasetDirFiles(ctx, datasetID, projectID, false)
 	if err != nil {
@@ -706,33 +738,37 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 			return nil, err
 		}
 		if info.IsDir() {
-			return nil, fmt.Errorf("file path is a directory: %s", resolvedPath)
-		}
-		size = info.Size()
-		// If copy is requested, copy file to analysis_result dir with timestamp prefix
-		if req.IsCopy {
-			destDir := dataset.WorkspaceDir(absBaseDir, req.ProjectID)
-			if err := os.MkdirAll(destDir, 0755); err != nil {
-				return nil, fmt.Errorf("failed to create destination directory: %w", err)
-			}
+			// A folder path is allowed: register the directory itself (a whole
+			// folder can be added to the dataset). Directories keep no byte size
+			// and are never copied.
+			size = 0
+		} else {
+			size = info.Size()
+			// If copy is requested, copy file to analysis_result dir with timestamp prefix
+			if req.IsCopy {
+				destDir := dataset.WorkspaceDir(absBaseDir, req.ProjectID)
+				if err := os.MkdirAll(destDir, 0755); err != nil {
+					return nil, fmt.Errorf("failed to create destination directory: %w", err)
+				}
 
-			origName := strings.TrimSpace(req.FileName)
-			if origName == "" {
-				origName = filepath.Base(resolvedPath)
-			}
-			timestamp := time.Now().Format("20060102150405")
-			destName := timestamp + "_" + origName
-			destPath := filepath.Join(destDir, destName)
+				origName := strings.TrimSpace(req.FileName)
+				if origName == "" {
+					origName = filepath.Base(resolvedPath)
+				}
+				timestamp := time.Now().Format("20060102150405")
+				destName := timestamp + "_" + origName
+				destPath := filepath.Join(destDir, destName)
 
-			if err := copyFile(resolvedPath, destPath); err != nil {
-				return nil, fmt.Errorf("failed to copy file: %w", err)
+				if err := copyFile(resolvedPath, destPath); err != nil {
+					return nil, fmt.Errorf("failed to copy file: %w", err)
+				}
+				// Refresh stat on the new file
+				info, err = os.Stat(destPath)
+				if err != nil {
+					return nil, err
+				}
+				resolvedPath = destPath
 			}
-			// Refresh stat on the new file
-			info, err = os.Stat(destPath)
-			if err != nil {
-				return nil, err
-			}
-			resolvedPath = destPath
 		}
 	}
 

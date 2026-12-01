@@ -80,9 +80,9 @@ type datasetIDQuery struct {
 	DatasetID int64 `form:"dataset_id" binding:"required"`
 }
 
-// importDatasetDirFilesRequest imports every physical file directly inside the
-// dataset workspace directory (top level only) into go_file/go_dataset_file.
-// role defaults to DEFAULT.
+// importDatasetDirFilesRequest imports every physical file and top-level
+// directory directly inside the dataset workspace directory into
+// go_file/go_dataset_file. role defaults to DEFAULT.
 type importDatasetDirFilesRequest struct {
 	DatasetID int64  `json:"dataset_id,string" binding:"required"`
 	Role      string `json:"role"`
@@ -401,7 +401,7 @@ func (h *DataHandler) ListDatasetDirFiles(c *gin.Context) {
 }
 
 // ImportDatasetDirFiles godoc
-// @Summary      批量导入数据集目录文件// @Description  将数据集工作目录（utils.GetDatasetDir）下尚未绑定的文件注册为 go_file 并绑定到数据集；按 path + dataset_id 判重
+// @Summary      批量导入数据集目录文件// @Description  将数据集工作目录（utils.GetDatasetDir）下尚未绑定的文件与文件夹（仅顶层）注册为 go_file 并绑定到数据集；按 path + dataset_id 判重
 // @Tags         数据管理
 // @Accept       json
 // @Produce      json

@@ -162,7 +162,15 @@ func (h *FileHandler) ListProjectDir(c *gin.Context) {
 type previewFileByFileIDQuery struct {
 	// ID is the go_file primary key (go_file.id).
 	ID int64 `form:"id" binding:"required"`
+	// Limit caps how many rows (table) / lines (text) are returned so a large
+	// file does not have to be rendered in full. <= 0 keeps the service default.
+	Limit int `form:"limit"`
 }
+
+// previewFileMaxLimit 是预览接口客户端可请求的最大行数：与服务默认值
+// （fileContentService 的 filePreviewDefaultRows = 2000）保持一致，避免一次
+// 预览返回过多内容。
+const previewFileMaxLimit = 2000
 
 // PreviewFileByFileID godoc
 // @Summary      根据文件ID读取文件预览
@@ -172,6 +180,7 @@ type previewFileByFileIDQuery struct {
 // @Tags         文件
 // @Produce      json
 // @Param        id       query     integer  true   "文件主键 ID"
+// @Param        limit    query     integer  false  "返回的最大行数（表格行 / 文本行），≤ 0 时用服务默认值（2000 行）"
 // @Success      200      {object}  interfaces.FilePreviewResult
 // @Failure      400      {object}  appErrors.AppError
 // @Failure      401      {object}  appErrors.AppError
@@ -196,11 +205,21 @@ func (h *FileHandler) PreviewFileByFileID(c *gin.Context) {
 		return
 	}
 
+	// limit 只做上限裁剪：未传 / 非正数时保持服务默认行为。
+	limit := req.Limit
+	if limit < 0 {
+		limit = 0
+	}
+	if limit > previewFileMaxLimit {
+		limit = previewFileMaxLimit
+	}
+
 	// 文件格式优先取 go_file.format（导入 / 建文件时记录），前端不再传递 format；
 	// format 为空时由 FileContentService 回退到路径后缀推断。
 	result, err := h.fileService.ReadFileContent(c.Request.Context(), interfaces.FileContentInput{
 		FilePath: file.Path,
 		Format:   file.Format,
+		Limit:    limit,
 	})
 	if err != nil {
 		switch {
