@@ -1,6 +1,6 @@
 ---
 name: analysis-script-authoring
-description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 terminal_exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_file roles=DATABASE 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记，path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
+description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 terminal_exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记，path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
 ---
 
 ## 脚本创建与修改规范（总入口）
@@ -848,7 +848,8 @@ export PATH="/…/package/conda-<id>/prokka/bin:$PATH"
 ### 1. 先查已登记的数据库，不要重复下载
 
 ```
-list_file(roles=["DATABASE"])
+list_dataset()   # 找到参考数据库所在数据集（通常是 DATABASES；不确定时 ask_user 让用户选）
+list_file(dataset_id="<参考数据库所在数据集 id>", roles=["DATABASE"])
 ```
 
 - 有匹配的库 → 直接用返回的 `path`（索引可能只是一个**前缀**，如 `.../GRCh38/genome`，
@@ -928,8 +929,8 @@ add_file_to_dataset(dataset_id="<目标 dataset>", path="<库路径>", role="DAT
 - **只登记一个 file**：一个数据库目录登记一次即可，不要逐个文件登记（否则 `list_file` 会被刷屏，
   下游也不知道该用哪个 path）；
 - `file_name` 写清「库名 + 版本」（如 `eggnog-mapper-5.0.2`），便于用户在下拉框里辨认；
-- 登记后回到 `list_file(roles=["DATABASE"])` 核对 `path` 正确，再把该 `path`（或索引前缀）写进脚本
-  io_schema 的数据库参数 `initialValue` 与 README。
+- 登记后回到 `list_file(dataset_id="<目标 dataset>", roles=["DATABASE"])` 核对 `path` 正确，再把该
+  `path`（或索引前缀）写进脚本 io_schema 的数据库参数 `initialValue` 与 README。
 
 ### 6. 脚本侧只读登记后的路径
 

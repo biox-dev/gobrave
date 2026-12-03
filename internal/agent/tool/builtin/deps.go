@@ -26,7 +26,7 @@ type Deps struct {
 	UIActions runtimecontext.UIActionPusher
 	// FileReader 按 go_file 主键解析文件路径并读取文件内容（get_file）。
 	FileReader runtimecontext.FileReader
-	// FileBrowser 按项目列出文件、按项目列出数据集（list_file / list_dataset）。
+	// FileBrowser 按数据集列出文件、按项目列出数据集（list_file / list_dataset）。
 	FileBrowser runtimecontext.DatasetBrowser
 	// FileUpdater 更新项目下文件元数据（update_file）。
 	FileUpdater   runtimecontext.FileUpdater // ScriptCreator 创建脚本（create_script）；同时实现 ScriptUpdater 时也用于 update_script。

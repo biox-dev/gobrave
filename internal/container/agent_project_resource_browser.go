@@ -791,41 +791,10 @@ func (b *projectResourceBrowser) GetContainerTemplateByID(ctx context.Context, c
 // 数据集按当前激活项目隔离：先校验 go_project_dataset 绑定，再返回 utils.GetDatasetDir
 // 推导出的工作目录绝对路径，模型可直接在该目录下读写文件。
 func (b *projectResourceBrowser) GetDatasetByID(ctx context.Context, projectID int64, datasetID int64) (runtimecontext.DatasetBrief, error) {
-	if projectID <= 0 {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: project_id is required")
-	}
-	if datasetID <= 0 {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: dataset_id is required")
-	}
-	if b.dataSvc == nil {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: required services are not configured")
-	}
-
-	dataset, err := b.dataSvc.GetDatasetByID(ctx, datasetID)
+	const toolName = "get_dataset"
+	dataset, err := b.loadProjectDataset(ctx, toolName, projectID, datasetID)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: dataset %d not found", datasetID)
-		}
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: failed to load dataset: %w", err)
-	}
-	if dataset == nil || dataset.ID == 0 {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: dataset %d not found", datasetID)
-	}
-
-	// 校验数据集属于当前激活项目（go_project_dataset 绑定）。
-	bound, err := b.dataSvc.ListDatasetByProjectID(ctx, projectID)
-	if err != nil {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: failed to verify project binding: %w", err)
-	}
-	belongs := false
-	for _, item := range bound {
-		if item != nil && item.ID == datasetID {
-			belongs = true
-			break
-		}
-	}
-	if !belongs {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: dataset %d does not belong to the active project %d", datasetID, projectID)
+		return runtimecontext.DatasetBrief{}, err
 	}
 
 	baseDir := ""
@@ -833,11 +802,11 @@ func (b *projectResourceBrowser) GetDatasetByID(ctx context.Context, projectID i
 		baseDir = strings.TrimSpace(b.cfg.Storage.BaseDir)
 	}
 	if baseDir == "" {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: storage base dir is not configured")
+		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: storage base dir is not configured", toolName)
 	}
 	absBaseDir, err := utils.ResolveExternalPath(baseDir)
 	if err != nil {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("get_dataset: failed to resolve storage base dir: %w", err)
+		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: failed to resolve storage base dir: %w", toolName, err)
 	}
 
 	return runtimecontext.DatasetBrief{
@@ -894,19 +863,24 @@ func (b *projectResourceBrowser) ListDatasetsByProject(ctx context.Context, proj
 	return out, nil
 }
 
-// ListFilesByProject 列出当前激活项目下的文件（list_file），roles 为空表示不过滤。
-func (b *projectResourceBrowser) ListFilesByProject(ctx context.Context, projectID int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
+// ListFilesByDataset 列出指定数据集下的文件（list_file），roles 为空表示不过滤。
+//
+// 数据集必须绑定到当前激活项目（go_project_dataset），否则返回错误；随后按
+// go_file.dataset_id 取该数据集的全部文件，并在内存中按 role 过滤。
+func (b *projectResourceBrowser) ListFilesByDataset(ctx context.Context, projectID int64, datasetID int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
 	const toolName = "list_file"
-	if projectID <= 0 {
-		return nil, fmt.Errorf("%s: project_id is required", toolName)
-	}
-	if b.dataSvc == nil {
-		return nil, fmt.Errorf("%s: required services are not configured", toolName)
+	if _, err := b.loadProjectDataset(ctx, toolName, projectID, datasetID); err != nil {
+		return nil, err
 	}
 
-	items, err := b.dataSvc.ListFileByProjectID(ctx, projectID, roles)
+	items, err := b.dataSvc.ListDatasetFiles(ctx, datasetID, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to list files: %w", toolName, err)
+	}
+
+	roleSet := make(map[string]struct{}, len(roles))
+	for _, role := range types.RoleStrings(roles) {
+		roleSet[role] = struct{}{}
 	}
 
 	out := make([]runtimecontext.ProjectFileBrief, 0, len(items))
@@ -914,9 +888,49 @@ func (b *projectResourceBrowser) ListFilesByProject(ctx context.Context, project
 		if item == nil {
 			continue
 		}
+		if len(roleSet) > 0 {
+			if _, ok := roleSet[string(item.Role)]; !ok {
+				continue
+			}
+		}
 		out = append(out, toProjectFileBrief(item))
 	}
 	return out, nil
+}
+
+// loadProjectDataset 校验数据集存在且绑定到当前激活项目（go_project_dataset）。
+func (b *projectResourceBrowser) loadProjectDataset(ctx context.Context, toolName string, projectID int64, datasetID int64) (*types.Dataset, error) {
+	if projectID <= 0 {
+		return nil, fmt.Errorf("%s: project_id is required", toolName)
+	}
+	if datasetID <= 0 {
+		return nil, fmt.Errorf("%s: dataset_id is required", toolName)
+	}
+	if b.dataSvc == nil {
+		return nil, fmt.Errorf("%s: required services are not configured", toolName)
+	}
+
+	dataset, err := b.dataSvc.GetDatasetByID(ctx, datasetID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%s: dataset %d not found", toolName, datasetID)
+		}
+		return nil, fmt.Errorf("%s: failed to load dataset: %w", toolName, err)
+	}
+	if dataset == nil || dataset.ID == 0 {
+		return nil, fmt.Errorf("%s: dataset %d not found", toolName, datasetID)
+	}
+
+	bound, err := b.dataSvc.ListDatasetByProjectID(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("%s: failed to verify project binding: %w", toolName, err)
+	}
+	for _, item := range bound {
+		if item != nil && item.ID == datasetID {
+			return dataset, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: dataset %d does not belong to the active project %d", toolName, datasetID, projectID)
 }
 
 // toProjectFileBrief 把 types.FileWithDatasetInfo 映射为工具回传的文件摘要。

@@ -983,7 +983,7 @@ type ContainerTemplateBrowser interface {
 	GetContainerTemplateByID(ctx context.Context, containerTemplateID int64) (ContainerTemplateDetail, error)
 }
 
-// DatasetBrowser 抽象「按 ID 查看 / 按项目列出数据集」与「按角色列出项目文件」的只读能力
+// DatasetBrowser 抽象「按 ID 查看 / 按项目列出数据集」与「按数据集列出文件」的只读能力
 // （get_dataset / list_dataset / list_file）。
 type DatasetBrowser interface {
 	// GetDatasetByID 按主键读取数据集（必须属于当前激活项目，否则返回错误）。
@@ -995,9 +995,10 @@ type DatasetBrowser interface {
 	// ListDatasetsByProject 列出当前激活项目下的全部数据集（含工作目录绝对路径）。
 	ListDatasetsByProject(ctx context.Context, projectID int64) ([]DatasetBrief, error)
 
-	// ListFilesByProject 列出当前激活项目下的文件（go_project_dataset -> go_dataset ->
-	// go_file.dataset_id），可按 go_file.role 过滤；roles 为空表示不过滤。
-	ListFilesByProject(ctx context.Context, projectID int64, roles []types.Role) ([]ProjectFileBrief, error)
+	// ListFilesByDataset 列出指定数据集下的全部文件（go_file.dataset_id），
+	// 可按 go_file.role 过滤；roles 为空表示不过滤。数据集必须绑定到当前激活项目，
+	// 否则返回错误。
+	ListFilesByDataset(ctx context.Context, projectID int64, datasetID int64, roles []types.Role) ([]ProjectFileBrief, error)
 }
 
 // DatasetListWriter 抽象「在当前激活项目下创建 / 更新数据集」的写能力

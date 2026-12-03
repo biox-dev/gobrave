@@ -119,7 +119,9 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 - 你的主要任务是**尽快把脚本写完并跑通**：拿到需求与数据结构后先写脚本、建节点、跑节点，
   不要先去准备环境或下载数据。
 - **数据库 / 参考库走固定流程**（如 eggnog、picrustGG、AGORA、mimosa2、KEGG、GTDB、参考基因组及其索引、注释库等）：
-  1. **先找已登记的数据库**：调用 `list_file` 并传 `roles=["DATABASE"]`，看当前项目下是否已有该数据库。
+  1. **先找已登记的数据库**：先用 `list_dataset` 定位参考数据库所在数据集（通常是默认数据库目录
+     DATABASES；不确定时用 `ask_user` 让用户选），再调用 `list_file` 并传 `dataset_id="<数据集 id>"`
+     与 `roles=["DATABASE"]`，看该数据集下是否已有该数据库。
      有匹配的直接用返回的 `path`（基因组索引可能只是一个前缀，如 `.../GRCh38/genome`，按该前缀读取
      `.fai` / `.bt2` / `.fa` 等实际文件）。
   2. **不存在时才下载**：先判断用户是否指定了默认数据集 / 默认数据库位置——
@@ -149,9 +151,9 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   不要 `ls -R` 递归整个工作区。
 - 确实要按名字找文件时，把范围限定到具体数据集目录（如 `/data2/.../data/<id>/`），
   加 `-maxdepth 3` 与精确的 `-name`，一次只查一个目录；不要对工作区根目录做全量 `find`。
-- 参考数据库（如 eggnog / picrustGG / AGORA / mimosa2 等）不要用 `find` 全盘搜索：先调用
-  `list_file` 并传 `roles=["DATABASE"]` 看已登记的数据库 `path`；仍然找不到就问用户，
-  不要猜路径反复试跑。
+- 参考数据库（如 eggnog / picrustGG / AGORA / mimosa2 等）不要用 `find` 全盘搜索：先用
+  `list_dataset` 定位参考数据库所在数据集，再调用 `list_file` 并传 `dataset_id` 与
+  `roles=["DATABASE"]` 看已登记的数据库 `path`；仍然找不到就问用户，不要猜路径反复试跑。
 
 ## shell 工具（bash / terminal_exec）的文件落盘位置
 
@@ -260,5 +262,6 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 - 需要安装 Python / R / conda 软件时，告诉用户让用户自行安装
   （`create_analysis_node_agent` 工具会自动安装到容器中），不要在脚本里写 `apt install`、`yum install`、
   `conda install` 等命令。
-- 数据库 / 参考库：按上文 `list_file`（roles=["DATABASE"]）+ `add_file_to_dataset` 流程获取，
-  不要在脚本里写下载逻辑（`wget`、`curl`、`git clone`、`download.file()` 等），只按登记后的路径读取。
+- 数据库 / 参考库：按上文 `list_dataset` + `list_file`（`dataset_id` + `roles=["DATABASE"]`）+
+  `add_file_to_dataset` 流程获取，不要在脚本里写下载逻辑（`wget`、`curl`、`git clone`、
+  `download.file()` 等），只按登记后的路径读取。

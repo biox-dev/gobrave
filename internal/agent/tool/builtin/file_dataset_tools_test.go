@@ -13,9 +13,10 @@ import (
 
 // fakeFileDatasetBrowser 记录工具调用并回放固定结果。
 type fakeFileDatasetBrowser struct {
-	listedRoles []types.Role
-	listedFiles []runtimecontext.ProjectFileBrief
-	datasets    []runtimecontext.DatasetBrief
+	listedDatasetID int64
+	listedRoles     []types.Role
+	listedFiles     []runtimecontext.ProjectFileBrief
+	datasets        []runtimecontext.DatasetBrief
 }
 
 func (f *fakeFileDatasetBrowser) GetDatasetByID(_ context.Context, _ int64, datasetID int64) (runtimecontext.DatasetBrief, error) {
@@ -26,7 +27,8 @@ func (f *fakeFileDatasetBrowser) ListDatasetsByProject(_ context.Context, _ int6
 	return f.datasets, nil
 }
 
-func (f *fakeFileDatasetBrowser) ListFilesByProject(_ context.Context, _ int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
+func (f *fakeFileDatasetBrowser) ListFilesByDataset(_ context.Context, _ int64, datasetID int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
+	f.listedDatasetID = datasetID
 	f.listedRoles = roles
 	return f.listedFiles, nil
 }
@@ -80,12 +82,15 @@ func TestListFileTool(t *testing.T) {
 	res := exec.Execute(testProjectCtx(), tool.Call{
 		ID:        "c1",
 		Name:      ListFileToolName,
-		Arguments: json.RawMessage(`{"roles":["default","unknown"]}`),
+		Arguments: json.RawMessage(`{"dataset_id":"@dataset:55","roles":["default","unknown"]}`),
 	})
 	if res.IsError {
 		t.Fatalf("unexpected error: %v", res.Content)
 	}
 	// 未知角色被丢弃，合法角色按枚举归一化。
+	if browser.listedDatasetID != 55 {
+		t.Fatalf("unexpected dataset id: %d", browser.listedDatasetID)
+	}
 	if len(browser.listedRoles) != 1 || browser.listedRoles[0] != types.RoleDefault {
 		t.Fatalf("unexpected roles: %v", browser.listedRoles)
 	}
@@ -93,7 +98,7 @@ func TestListFileTool(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if out.Total != 1 || out.Files[0].FileID != 99 {
+	if out.DatasetID != 55 || out.Total != 1 || out.Files[0].FileID != 99 {
 		t.Fatalf("unexpected output: %+v", out)
 	}
 }
