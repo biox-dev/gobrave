@@ -102,12 +102,15 @@ type taskIDQueryParams struct {
 
 type chatRequest struct {
 	// SessionID 对应前端的 conversation_id（保持 API 兼容），为空则新建会话。
-	SessionID  string `json:"conversation_id"`
-	Message    string `json:"message" binding:"required"` // 本轮用户输入
-	Provider   string `json:"provider"`
-	Model      string `json:"model"`
-	ProfileID  int64  `json:"profile_id,string"` // AgentProfile ID（为空取默认；实际以当前用户配置为准）
-	WorkingDir string `json:"working_dir"`
+	SessionID string `json:"conversation_id"`
+	Message   string `json:"message" binding:"required"` // 本轮用户输入
+	// Refs 是本轮消息里引用 chip 的展示元数据（资源名称）。只写入 user 消息的 data 供历史展示，
+	// 模型 / 工具仍然只解析 Message 里的 `@<kind>:<id>` 文本。
+	Refs       []agenttypes.MessageRef `json:"refs"`
+	Provider   string                  `json:"provider"`
+	Model      string                  `json:"model"`
+	ProfileID  int64                   `json:"profile_id,string"` // AgentProfile ID（为空取默认；实际以当前用户配置为准）
+	WorkingDir string                  `json:"working_dir"`
 }
 
 // ---- 分页请求结构（沿用 types.Pagination，与 Analysis 的分页接口保持一致） ----
@@ -336,6 +339,7 @@ func (h *AgentHandler) Chat(c *gin.Context) {
 		ProjectID: projectID,
 		SessionID: sessionID,
 		Message:   req.Message,
+		Refs:      req.Refs,
 		Provider:  req.Provider,
 		Model:     req.Model,
 		ProfileID: profileID,

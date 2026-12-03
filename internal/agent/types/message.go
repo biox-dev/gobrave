@@ -40,6 +40,21 @@ const (
 	MessageKindToolResult = KindToolResult
 )
 
+// MessageRef 是用户消息里一条引用 chip 的展示元数据（如 `@dataset:123` 对应的数据集名称）。
+//
+// 它只用于会话历史的 UI 展示：模型与工具仍然只解析 Content 里的 `@<kind>:<id>` 文本，
+// Refs 不会进入 Prompt。
+type MessageRef struct {
+	Kind  string `json:"kind"`            // 引用类型：file / dataset / container / report / analysis_node / …
+	ID    string `json:"id"`              // 资源 ID（与 Content 里 `@<kind>:<id>` 的 id 一致）
+	Label string `json:"label,omitempty"` // chip 上显示的资源名称
+}
+
+// UserMessageData 是 KindUser 消息的附加数据（存入 agent_messages.data）。
+type UserMessageData struct {
+	Refs []MessageRef `json:"refs,omitempty"`
+}
+
 // Message 是一条会话消息，以独立表持久化。
 //
 // 它既用于落库（ID / SessionID / Seq / CreatedAt），也用于拼装 Agent 请求

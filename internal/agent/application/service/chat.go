@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,8 +35,11 @@ type TurnInput struct {
 	ProjectID int64
 	SessionID int64  // 为 0 则创建新会话
 	Message   string // 本轮用户输入
-	Provider  string
-	Model     string
+	// Refs 是本轮用户消息里引用 chip 的展示元数据（资源名称），写入 user 消息的 data，
+	// 不会进入 Prompt；为空表示没有引用。
+	Refs     []MessageRef
+	Provider string
+	Model    string
 	// RuntimeContext 是本轮调用的运行时上下文（业务类型 / 变量 / 工作目录）。
 	RuntimeContext *runtimecontext.RuntimeContext
 	ProfileID      int64 // AgentProfile ID（为 0 取默认）
@@ -171,6 +175,11 @@ func (s *ChatService) CreateTurn(ctx context.Context, in TurnInput) (*Task, Sess
 	}
 
 	// 追加 user 消息。
+	// refs 只随消息落库供历史展示，模型 / 工具仍只看 Content 里的 `@<kind>:<id>`。
+	var data any
+	if len(in.Refs) > 0 {
+		data = UserMessageData{Refs: in.Refs}
+	}
 	if _, err := s.messages.Create(ctx, MessageCreateParams{
 		SessionID: sess.ID,
 		Role:      RoleUser,
@@ -178,6 +187,7 @@ func (s *ChatService) CreateTurn(ctx context.Context, in TurnInput) (*Task, Sess
 		UserID:    in.UserID,
 		Content:   in.Message,
 		TaskID:    taskID,
+		Data:      data,
 	}); err != nil {
 		l.Unlock()
 		return nil, Session{}, err
@@ -541,14 +551,17 @@ func (s *ChatService) RetryTurn(ctx context.Context, in TurnInput, taskID int64)
 	}
 
 	// 原用户输入取自该任务的 user 消消息；没有则说明这一轮没有可重试的提问。
+	// refs 一并复用，重试后的消息在历史里仍显示资源名称。
 	msgs, err := s.messages.ListByTask(ctx, taskID)
 	if err != nil {
 		return nil, Session{}, err
 	}
 	message := ""
+	var refs []MessageRef
 	for _, m := range msgs {
 		if m.Role == RoleUser {
 			message = m.Content
+			refs = messageRefsFromData(m.Data)
 			break
 		}
 	}
@@ -563,7 +576,24 @@ func (s *ChatService) RetryTurn(ctx context.Context, in TurnInput, taskID int64)
 
 	in.SessionID = sessionID
 	in.Message = message
+	in.Refs = refs
 	return s.CreateTurn(ctx, in)
+}
+
+// messageRefsFromData 从用户消息的 data 里取出引用元数据（兼容 data 为 nil / 非本结构）。
+func messageRefsFromData(data any) []MessageRef {
+	if data == nil {
+		return nil
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil
+	}
+	var payload UserMessageData
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	return payload.Refs
 }
 
 // clearCurrentTask 清理会话上指向 taskID 的「当前活跃轮次」，避免前端把已删除 /
@@ -658,10 +688,12 @@ func (s *ChatService) ForkTurn(ctx context.Context, in TurnInput, upToSeq int64,
 
 	// 该轮的原始 user 输入（未显式给出时取截止历史里的最后一条用户消息）。
 	message := strings.TrimSpace(in.Message)
+	var refs []MessageRef
 	if message == "" {
 		for i := len(keptMsgs) - 1; i >= 0; i-- {
 			if keptMsgs[i].Role == RoleUser {
 				message = keptMsgs[i].Content
+				refs = messageRefsFromData(keptMsgs[i].Data)
 				break
 			}
 		}
@@ -673,6 +705,7 @@ func (s *ChatService) ForkTurn(ctx context.Context, in TurnInput, upToSeq int64,
 
 	in.SessionID = forked.ID
 	in.Message = message
+	in.Refs = refs
 	in.TaskID = 0
 	// CreateTurn 会在新会话上重新加同一把锁（newSessionID 的锁），与这里持有的源会话锁互不影响。
 	task, forkedSess, err := s.CreateTurn(ctx, in)
