@@ -232,19 +232,20 @@ definitions:
     properties:
       analysis_node_id:
         type: integer
-      assay_id:
-        description: |-
-          AssayID owns the file (int64 PK of go_assay). 0 means the file is not
-          owned by any assay.
-        example: "0"
-        type: string
       created_at:
+        type: string
+      dataset_id:
+        description: |-
+          DatasetID is the dataset the file belongs to (int64 PK of go_dataset).
+          The relation is Dataset -> File 1:N: a file lives in at most one dataset.
+          0 means the file is not attached to any dataset (e.g. a DAG node output).
+        example: "0"
         type: string
       description:
         type: string
       file_key:
         description: |-
-          FileKey is the file's key inside its owning assay, e.g. FASTQ_R1 or BAM.
+          FileKey is the file's key inside its dataset, e.g. FASTQ_R1 or BAM.
           Analysis form inputs use it to map the file onto the matching key of
           their resolver.accept_formats (see buildParseAnalysisResult).
         type: string
@@ -805,6 +806,10 @@ definitions:
       script_id:
         example: "0"
         type: string
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的节点（0 表示不过滤）。
+        example: "0"
+        type: string
     type: object
   handler.appSessionCreateByAnalysisNodeRequest:
     properties:
@@ -864,24 +869,6 @@ definitions:
       query:
         $ref: '#/definitions/handler.appSessionPageQuery'
     type: object
-  handler.assayByProjectPageRequest:
-    properties:
-      keyword:
-        description: |-
-          Keyword 是所有分页列表共用的模糊搜索关键字（空表示不过滤）。
-          统一放在 Pagination 上，使各分页接口无需各自新增字段即可支持搜索；
-          仓储层按各自实体的名称列实现 LIKE 过滤。
-        type: string
-      page:
-        description: Page
-        minimum: 1
-        type: integer
-      page_size:
-        description: Page size
-        maximum: 1000
-        minimum: 1
-        type: integer
-    type: object
   handler.bindLiteratureRequest:
     properties:
       literature_id:
@@ -906,6 +893,13 @@ definitions:
         type: string
       provider:
         type: string
+      refs:
+        description: |-
+          Refs 是本轮消息里引用 chip 的展示元数据（资源名称）。只写入 user 消息的 data 供历史展示，
+          模型 / 工具仍然只解析 Message 里的 `@<kind>:<id>` 文本。
+        items:
+          $ref: '#/definitions/types.MessageRef'
+        type: array
       working_dir:
         type: string
     required:
@@ -1177,6 +1171,49 @@ definitions:
         minimum: 1
         type: integer
     type: object
+  handler.datasetMatchFileItem:
+    properties:
+      file_name:
+        type: string
+      format:
+        type: string
+      id:
+        type: string
+      path:
+        type: string
+      size:
+        type: integer
+    type: object
+  handler.datasetMatchFilesRequest:
+    properties:
+      columns:
+        items:
+          type: string
+        type: array
+      dataset_id:
+        example: "0"
+        type: string
+      patterns:
+        additionalProperties: {}
+        type: object
+    required:
+    - dataset_id
+    type: object
+  handler.datasetMatchFilesResponse:
+    properties:
+      columns:
+        items:
+          type: string
+        type: array
+      rows:
+        items:
+          additionalProperties:
+            $ref: '#/definitions/handler.datasetMatchFileItem'
+          type: object
+        type: array
+      total:
+        type: integer
+    type: object
   handler.deleteLiteratureRequest:
     properties:
       id:
@@ -1328,6 +1365,10 @@ definitions:
         example: "0"
         type: string
       server_status:
+        type: string
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。
+        example: "0"
         type: string
       sort_by:
         type: string
@@ -1523,6 +1564,9 @@ definitions:
       project_id:
         example: "0"
         type: string
+      session_id:
+        example: "0"
+        type: string
       title:
         type: string
       updated_at:
@@ -1625,6 +1669,9 @@ definitions:
       project_id:
         example: "0"
         type: string
+      session_id:
+        example: "0"
+        type: string
       title:
         type: string
       updated_at:
@@ -1647,6 +1694,10 @@ definitions:
         maximum: 1000
         minimum: 1
         type: integer
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的报告（0 表示不过滤）。
+        example: "0"
+        type: string
     type: object
   handler.questionAnswerBody:
     properties:
@@ -1813,6 +1864,19 @@ definitions:
         maximum: 1000
         minimum: 1
         type: integer
+    type: object
+  handler.sessionResourcesRequest:
+    properties:
+      id:
+        type: string
+      resources:
+        description: Resources 用指针区分「未传」与「传空数组」：未传是非法请求，空数组表示清空。
+        items:
+          $ref: '#/definitions/types.SessionResourceType'
+        type: array
+    required:
+    - id
+    - resources
     type: object
   handler.sessionSubscribeBody:
     properties:
@@ -2208,6 +2272,16 @@ definitions:
         type: string
       provider:
         type: string
+      resources:
+        description: |-
+          Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /
+          analysis / project_report / plan）。
+
+          由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。
+          前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。
+        items:
+          $ref: '#/definitions/types.SessionResourceType'
+        type: array
       title:
         type: string
       updated_at:
@@ -2404,8 +2478,6 @@ definitions:
     type: object
   types.AddFileToDatasetResponse:
     properties:
-      dataset_file:
-        $ref: '#/definitions/types.DatasetFile'
       file:
         $ref: '#/definitions/github_com_biox-dev_gobrave_internal_types.File'
     type: object
@@ -2435,6 +2507,10 @@ definitions:
           $ref: '#/definitions/types.PlanItem'
         type: array
       project_id:
+        example: "0"
+        type: string
+      session_id:
+        description: SessionID 是创建该计划的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
       title:
@@ -2514,7 +2590,7 @@ definitions:
       output_file_ids:
         allOf:
         - $ref: '#/definitions/types.JSONMap'
-        description: '输出句柄 -> go_file id，供下游 SelectAssay 输入还原为 {"files": "<id>"}'
+        description: '输出句柄 -> go_file id，供下游文件选择输入还原为 {"files": "<id>"}'
       output_patterns:
         $ref: '#/definitions/types.JSONMap'
       output_validation_errors:
@@ -2552,6 +2628,10 @@ definitions:
         type: string
       server_status:
         type: string
+      session_id:
+        description: SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。
+        example: "0"
+        type: string
       started_at:
         type: string
       status:
@@ -2585,6 +2665,10 @@ definitions:
         example: "0"
         type: string
       server_status:
+        type: string
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。
+        example: "0"
         type: string
       sort_by:
         type: string
@@ -2670,72 +2754,6 @@ definitions:
           $ref: '#/definitions/types.QuestionAnswer'
         type: array
       request_id:
-        type: string
-    type: object
-  types.Assay:
-    properties:
-      assay_type:
-        type: string
-      created_at:
-        type: string
-      description:
-        type: string
-      id:
-        example: "0"
-        type: string
-      library_id:
-        type: string
-      metadata:
-        type: string
-      platform:
-        type: string
-      role:
-        allOf:
-        - $ref: '#/definitions/types.Role'
-        description: |-
-          Role 是该 assay 的角色（列 go_assay.role），取值见 Role*（DEFAULT / TABLE /
-          DATABASE）。input_type=assay 的表单输入用 resolver.accept_formats 与之匹配
-          （与 go_file.role 口径一致）。
-      sample_name:
-        description: |-
-          SampleName 是样本的业务编号兼展示名（列 go_assay.sample_name），例如
-          S-001 / 脾脏-6。无需全局唯一，只在同一个 dataset 下唯一（经
-          go_dataset_assay 绑定判定）；同一个名字可以出现在不同 dataset。
-        type: string
-      updated_at:
-        type: string
-    type: object
-  types.AssayWithDatasetInfo:
-    properties:
-      assay_type:
-        type: string
-      created_at:
-        type: string
-      dataset_id:
-        type: string
-      dataset_name:
-        type: string
-      description:
-        type: string
-      id:
-        example: "0"
-        type: string
-      library_id:
-        type: string
-      metadata:
-        type: string
-      platform:
-        type: string
-      role:
-        allOf:
-        - $ref: '#/definitions/types.Role'
-        description: |-
-          Role 是该 assay 的角色（go_assay.role），取值见 Role*；
-          input_type=assay 的表单输入用 resolver.accept_formats 与之匹配，
-          resolveFormAnalysisResult 据此把 assay 分组挂到 analysis_result[role]。
-      sample_name:
-        type: string
-      updated_at:
         type: string
     type: object
   types.ContainerCleanupResult:
@@ -2977,26 +2995,12 @@ definitions:
       updated_at:
         type: string
     type: object
-  types.DatasetAssay:
-    properties:
-      assay_id:
-        example: "0"
-        type: string
-      created_at:
-        type: string
-      dataset_id:
-        example: "0"
-        type: string
-      id:
-        example: "0"
-        type: string
-    type: object
   types.DatasetDirFile:
     properties:
       added:
         description: |-
-          Added reports whether a path is already bound to the dataset
-          (go_file.path + go_dataset_file.dataset_id).
+          Added reports whether a file with the same path already belongs to the
+          dataset (go_file.dataset_id + go_file.path).
         type: boolean
       format:
         description: Format is the lower-cased extension without the leading dot.
@@ -3027,20 +3031,6 @@ definitions:
           $ref: '#/definitions/types.DatasetDirFile'
         type: array
       path:
-        type: string
-    type: object
-  types.DatasetFile:
-    properties:
-      created_at:
-        type: string
-      dataset_id:
-        example: "0"
-        type: string
-      file_id:
-        example: "0"
-        type: string
-      id:
-        example: "0"
         type: string
     type: object
   types.FileWithDatasetInfo:
@@ -3088,30 +3078,6 @@ definitions:
         type: string
       updated_at:
         type: string
-    type: object
-  types.ImportAssayTSVRequest:
-    properties:
-      content:
-        type: string
-      dataset_id:
-        example: "0"
-        type: string
-    required:
-    - content
-    - dataset_id
-    type: object
-  types.ImportAssayTSVResult:
-    properties:
-      assays_created:
-        type: integer
-      assays_updated:
-        type: integer
-      files_created:
-        type: integer
-      files_updated:
-        type: integer
-      rows:
-        type: integer
     type: object
   types.ImportDatasetDirFilesResult:
     properties:
@@ -3261,6 +3227,18 @@ definitions:
         description: |-
           Username 是用户消息所属用户的显示名。它不是 agent_messages 表的列：会话详情
           接口会按 UserID 批量（IN 查询）从 users 表回填，用于前端在用户头像下展示。
+        type: string
+    type: object
+  types.MessageRef:
+    properties:
+      id:
+        description: 资源 ID（与 Content 里 `@<kind>:<id>` 的 id 一致）
+        type: string
+      kind:
+        description: 引用类型：file / dataset / container / report / analysis_node / …
+        type: string
+      label:
+        description: chip 上显示的资源名称
         type: string
     type: object
   types.Operation:
@@ -3466,6 +3444,10 @@ definitions:
         example: "0"
         type: string
       project_id:
+        example: "0"
+        type: string
+      session_id:
+        description: SessionID 是创建该报告的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
       title:
@@ -3791,6 +3773,10 @@ definitions:
         type: string
       script_type:
         type: string
+      session_id:
+        description: SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
+        example: "0"
+        type: string
       store_id:
         example: "0"
         type: string
@@ -3836,6 +3822,10 @@ definitions:
       script_id:
         type: string
       script_type:
+        type: string
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的脚本（0 表示不过滤）。
+        example: "0"
         type: string
       sort_by:
         type: string
@@ -3905,6 +3895,10 @@ definitions:
         type: string
       script_type:
         type: string
+      session_id:
+        description: SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
+        example: "0"
+        type: string
       store_id:
         example: "0"
         type: string
@@ -3917,6 +3911,80 @@ definitions:
       updated_at:
         type: string
     type: object
+  types.Session:
+    properties:
+      active_task_status:
+        allOf:
+        - $ref: '#/definitions/types.TaskStatus'
+        description: |-
+          ActiveTaskStatus 是 CurrentTaskID 指向任务的当前状态（running / waiting_permission /
+          failed / canceled 等），由会话列表接口批量回填（gorm:"-" 不落库）。
+
+          不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时
+          该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
+      created_at:
+        type: string
+      current_task_id:
+        description: |-
+          CurrentTaskID 记录当前活跃轮次（running / waiting_permission）的任务 ID；
+          轮次正常结束时置空。failed 但仍有检查点（可续跑）的任务会保留该指针，
+          供前端刷新 / 切换会话时展示「Continue」并从 /agent/task/resume 恢复执行。
+        example: "0"
+        type: string
+      id:
+        example: "0"
+        type: string
+      model:
+        type: string
+      parent_session_id:
+        description: ParentSessionID 指向父会话（如子任务会话 / 标题生成会话），0 表示顶层会话。
+        example: "0"
+        type: string
+      project_id:
+        description: ProjectID 是会话所属项目（创建时取用户当前激活项目），会话列表按项目隔离。
+        example: "0"
+        type: string
+      provider:
+        type: string
+      resources:
+        description: |-
+          Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /
+          analysis / project_report / plan）。
+
+          由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。
+          前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。
+        items:
+          $ref: '#/definitions/types.SessionResourceType'
+        type: array
+      title:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        example: "0"
+        type: string
+      username:
+        description: |-
+          Username 是会话所属用户的显示名。它不是 agent_sessions 表的列：会话列表接口
+          会按 UserID 批量从 users 表回填，用于「项目内所有会话」视图展示发起人。
+        type: string
+    type: object
+  types.SessionResourceType:
+    enum:
+    - script
+    - workflow
+    - analysis_node
+    - analysis
+    - project_report
+    - plan
+    type: string
+    x-enum-varnames:
+    - SessionResourceTypeScript
+    - SessionResourceTypeWorkflow
+    - SessionResourceTypeAnalysisNode
+    - SessionResourceTypeAnalysis
+    - SessionResourceTypeProjectReport
+    - SessionResourceTypePlan
   types.SessionUser:
     properties:
       id:
@@ -4175,6 +4243,10 @@ definitions:
         type: string
       relation_type:
         type: string
+      session_id:
+        description: SessionID 是创建该工作流的 Agent 会话；手动创建时为 0。
+        example: "0"
+        type: string
       store_id:
         example: "0"
         type: string
@@ -4210,6 +4282,10 @@ definitions:
         example: "0"
         type: string
       relation_type:
+        type: string
+      session_id:
+        description: SessionID 只返回指定 Agent 会话创建的工作流（0 表示不过滤）。
+        example: "0"
         type: string
       sort_by:
         type: string
@@ -5060,6 +5136,47 @@ paths:
       summary: 获取会话（含一页历史消息）
       tags:
       - Agent
+  /agent/session/meta:
+    get:
+      consumes:
+      - application/json
+      description: |-
+        只返回会话对象（标题 / 当前任务状态 / 资源类型等），不查询消息表；
+        供会话结果面板等只需 Session.Resources 的轻量场景使用。
+      parameters:
+      - description: 会话 ID
+        in: query
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 获取会话本体（不含历史消息）
+      tags:
+      - Agent
   /agent/session/page:
     post:
       consumes:
@@ -5091,6 +5208,48 @@ paths:
       security:
       - Bearer: []
       summary: 分页查询当前项目下的所有会话
+      tags:
+      - Agent
+  /agent/session/resources:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        整体替换会话的 resources 类型列表（空数组表示清空）；只写 resources 一列，
+        成功后向在线前端推送刷新事件。会话按项目共享，项目成员均可编辑。
+      parameters:
+      - description: 会话 ID 与资源类型列表
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.sessionResourcesRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 编辑会话结果（整体替换资源类型列表）
       tags:
       - Agent
   /agent/session/subscribe:
@@ -6488,7 +6647,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: 默认按当前用户 active project 的 project_id 过滤，支持可选 script_id
+      description: 默认按当前用户 active project 的 project_id 过滤，支持可选 script_id / analysis_id
+        / session_id
       parameters:
       - description: 分页请求参数
         in: body
@@ -8490,477 +8650,6 @@ paths:
       summary: 新建容器终端会话
       tags:
       - 容器管理
-  /data/assay/create:
-    post:
-      consumes:
-      - application/json
-      description: 创建 Assay 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.Assay'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.Assay'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 创建 Assay
-      tags:
-      - 数据管理
-  /data/assay/delete:
-    post:
-      consumes:
-      - application/json
-      description: 按 ID 删除 Assay，并手动清理关联映射关系
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/handler.idBody'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 删除 Assay
-      tags:
-      - 数据管理
-  /data/assay/get:
-    get:
-      description: 按 ID 查询 Assay 详情
-      parameters:
-      - description: 主键 ID
-        in: query
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.Assay'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 获取 Assay
-      tags:
-      - 数据管理
-  /data/assay/list:
-    get:
-      description: 查询 Assay 列表
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/types.Assay'
-            type: array
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: Assay 列表
-      tags:
-      - 数据管理
-  /data/assay/list-by-project:
-    get:
-      description: 查询当前用户激活项目下所有样本的 Assay
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/types.AssayWithDatasetInfo'
-            type: array
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 按当前激活项目查询 Assay 列表
-      tags:
-      - 数据管理
-  /data/assay/list-by-project-page:
-    post:
-      consumes:
-      - application/json
-      description: 根据 project_id 分页查询其下的 Assay，并返回所属 dataset 等信息
-      parameters:
-      - description: 分页请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/handler.assayByProjectPageRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 按项目分页查询 Assay
-      tags:
-      - 数据管理
-  /data/assay/update:
-    post:
-      consumes:
-      - application/json
-      description: 按 ID 更新 Assay 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.Assay'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 更新 Assay
-      tags:
-      - 数据管理
-  /data/dataset-assay/create:
-    post:
-      consumes:
-      - application/json
-      description: 创建 DatasetAssay 记录（数据集直接与 Assay 关联）
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.DatasetAssay'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.DatasetAssay'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 创建数据集-Assay 映射
-      tags:
-      - 数据管理
-  /data/dataset-assay/delete:
-    post:
-      consumes:
-      - application/json
-      description: 按 ID 删除 DatasetAssay 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/handler.idBody'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 删除数据集-Assay 映射
-      tags:
-      - 数据管理
-  /data/dataset-assay/get:
-    get:
-      description: 按 ID 查询 DatasetAssay 详情
-      parameters:
-      - description: 主键 ID
-        in: query
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.DatasetAssay'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 获取数据集-Assay 映射
-      tags:
-      - 数据管理
-  /data/dataset-assay/get-by-assay:
-    get:
-      description: 返回 Assay 绑定的 DatasetAssay；尚未绑定任何数据集时返回 null
-      parameters:
-      - description: Assay 主键 ID
-        in: query
-        name: assay_id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.DatasetAssay'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 按 Assay 查询数据集映射
-      tags:
-      - 数据管理
-  /data/dataset-assay/list:
-    get:
-      description: 查询 DatasetAssay 列表
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/types.DatasetAssay'
-            type: array
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 数据集-Assay 映射列表
-      tags:
-      - 数据管理
-  /data/dataset-assay/update:
-    post:
-      consumes:
-      - application/json
-      description: 按 ID 更新 DatasetAssay 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.DatasetAssay'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 更新数据集-Assay 映射
-      tags:
-      - 数据管理
   /data/dataset-file/add-file:
     post:
       consumes:
@@ -8999,150 +8688,6 @@ paths:
       security:
       - Bearer: []
       summary: 按路径添加文件到数据集
-      tags:
-      - 数据管理
-  /data/dataset-file/create:
-    post:
-      consumes:
-      - application/json
-      description: 创建 DatasetFile 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.DatasetFile'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.DatasetFile'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 创建数据集-文件映射
-      tags:
-      - 数据管理
-  /data/dataset-file/delete:
-    post:
-      consumes:
-      - application/json
-      description: 按 ID 删除 DatasetFile 记录
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/handler.idBody'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 删除数据集-文件映射
-      tags:
-      - 数据管理
-  /data/dataset-file/get:
-    get:
-      description: 按 ID 查询 DatasetFile 详情
-      parameters:
-      - description: 主键 ID
-        in: query
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.DatasetFile'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 获取数据集-文件映射
-      tags:
-      - 数据管理
-  /data/dataset-file/list:
-    get:
-      description: 查询 DatasetFile 列表
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/types.DatasetFile'
-            type: array
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 数据集-文件映射列表
       tags:
       - 数据管理
   /data/dataset-file/upload:
@@ -9451,8 +8996,8 @@ paths:
       - 数据管理
   /data/dataset/files:
     get:
-      description: 返回绑定到指定数据集的文件（go_dataset_file -> go_file）；parent_id 传 0 只返回根目录条目，传目录行
-        id 返回该目录的直接子项，不传返回全部
+      description: 返回归属于指定数据集的文件（go_file.dataset_id）；parent_id 传 0 只返回根目录条目，传目录行 id
+        返回该目录的直接子项，不传返回全部
       parameters:
       - description: 数据集 ID
         in: query
@@ -9701,6 +9246,43 @@ paths:
       security:
       - Bearer: []
       summary: 分页查询共享数据集
+      tags:
+      - 数据管理
+  /data/dataset/match-files:
+    post:
+      consumes:
+      - application/json
+      description: 按每个列的通配模式（如 reads1=*_R1.fq.gz、reads2=*_R2.fq.gz）在数据集内匹配文件，按样本分组返回，供
+        DatasetSelect 表单预览
+      parameters:
+      - description: 数据集 ID + 列通配模式
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.datasetMatchFilesRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.datasetMatchFilesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 预览数据集文件匹配
       tags:
       - 数据管理
   /data/dataset/update:
@@ -9962,41 +9544,6 @@ paths:
       summary: 按分析节点查询文件列表
       tags:
       - 数据管理
-  /data/file/list-by-assay:
-    get:
-      description: 返回某个 Assay 所拥有的全部文件（无文件时返回空数组）
-      parameters:
-      - description: Assay 主键 ID
-        in: query
-        name: assay_id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/github_com_biox-dev_gobrave_internal_types.File'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 按 Assay 查询文件列表
-      tags:
-      - 数据管理
   /data/file/list-by-project:
     get:
       description: 根据 project_id 查询关联的所有文件；支持按 go_file.role 过滤
@@ -10078,7 +9625,7 @@ paths:
       - 数据管理
   /data/file/roles:
     get:
-      description: 返回 go_file.role / go_assay.role 的合法取值（DEFAULT / TABLE / DATABASE），供前端下拉框使用
+      description: 返回 go_file.role 的合法取值（DEFAULT / TABLE / DATABASE），供前端下拉框使用
       produces:
       - application/json
       responses:
@@ -10137,47 +9684,6 @@ paths:
       security:
       - Bearer: []
       summary: 更新文件
-      tags:
-      - 数据管理
-  /data/import/assay-tsv:
-    post:
-      consumes:
-      - application/json
-      description: 解析 TSV 文本（表头为列名），按 dataset+sample_name+assay_role、assay+文件列 逐级
-        upsert；未映射的列作为 File 列（FileKey=列名）
-      parameters:
-      - description: 请求参数
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/types.ImportAssayTSVRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/types.ImportAssayTSVResult'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 通过 TSV 导入 Assay/File
       tags:
       - 数据管理
   /data/project-dataset/create:
@@ -11094,7 +10600,13 @@ paths:
       - 项目
   /project/list-plan:
     get:
-      description: 返回当前激活项目下的全部计划（只含标题 / 目标 / 节点数，不含节点树）
+      description: 返回当前激活项目下的计划（只含标题 / 目标 / 节点数，不含节点树）；传 session_id 时只返回该会话创建的计划
+      parameters:
+      - description: Agent 会话ID（只看该会话创建的计划）
+        format: int64
+        in: query
+        name: session_id
+        type: integer
       produces:
       - application/json
       responses:

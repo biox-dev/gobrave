@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strings"
 
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -282,27 +281,13 @@ func (r *dataRepository) GetFileByID(ctx context.Context, id int64) (*types.File
 	return item, nil
 }
 
-// GetFileByPathAndAssayID resolves a path to its file row within one assay scope.
-// Paths are only unique per assay (assayID 0 = files not owned by any assay), so
-// the same physical path can legitimately back one row per assay.
-func (r *dataRepository) GetFileByPathAndAssayID(ctx context.Context, path string, assayID int64) (*types.File, error) {
-	item := &types.File{}
-	if err := r.db.WithContext(ctx).
-		Where("path = ? AND assay_id = ?", path, assayID).
-		Order("id ASC").
-		Take(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-// GetFileByPathAndAssayIDAndDatasetID resolves a path within one dataset scope
+// GetFileByPathAndDatasetID resolves a path within one dataset scope
 // (datasetID 0 = files not attached to any dataset). The dataset relation is
 // Dataset -> File 1:N, so rows owned by other datasets must not be matched.
-func (r *dataRepository) GetFileByPathAndAssayIDAndDatasetID(ctx context.Context, path string, assayID int64, datasetID int64) (*types.File, error) {
+func (r *dataRepository) GetFileByPathAndDatasetID(ctx context.Context, path string, datasetID int64) (*types.File, error) {
 	item := &types.File{}
 	if err := r.db.WithContext(ctx).
-		Where("path = ? AND assay_id = ? AND dataset_id = ?", path, assayID, datasetID).
+		Where("path = ? AND dataset_id = ?", path, datasetID).
 		Order("id ASC").
 		Take(item).Error; err != nil {
 		return nil, err
@@ -323,9 +308,6 @@ func (r *dataRepository) UpdateFile(ctx context.Context, file *types.File) error
 	}
 	// Optional columns follow the non-zero convention used by the rest of this
 	// method: leave them empty to keep the stored value.
-	if file.AssayID != 0 {
-		updates["assay_id"] = file.AssayID
-	}
 	if file.FileKey != "" {
 		updates["file_key"] = file.FileKey
 	}
@@ -359,42 +341,6 @@ func (r *dataRepository) DeleteFile(ctx context.Context, id int64) error {
 func (r *dataRepository) ListFile(ctx context.Context) ([]*types.File, error) {
 	items := make([]*types.File, 0)
 	err := r.db.WithContext(ctx).Order("id DESC").Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// ListFileByAssayID returns the files owned by one assay ordered by creation
-// order (oldest first), matching the order the analysis input resolver relies on
-// when a role appears more than once.
-func (r *dataRepository) ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error) {
-	items := make([]*types.File, 0)
-	err := r.db.WithContext(ctx).Where("assay_id = ?", assayID).Order("id ASC").Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// ListFileByAssayIDAndRole returns the files owned by one assay ordered by
-// creation order (oldest first), keeping only the assays whose go_assay.role is
-// in roles. An empty roles slice adds no role condition at all, so every file of
-// the assay is returned — matching ListAssayByProjectID's "empty roles means no
-// condition" convention. The assay's role lives on go_assay, hence the join.
-func (r *dataRepository) ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error) {
-	items := make([]*types.File, 0)
-	query := r.db.WithContext(ctx).
-		Table("go_file AS f").
-		Select("f.*").
-		Joins("JOIN go_assay AS a ON a.id = f.assay_id").
-		Where("f.assay_id = ?", assayID)
-
-	if len(roles) > 0 {
-		query = query.Where("a.role IN ?", types.RoleStrings(roles))
-	}
-
-	err := query.Order("f.id ASC").Find(&items).Error
 	if err != nil {
 		return nil, err
 	}
@@ -566,183 +512,6 @@ func (r *dataRepository) WithTransaction(ctx context.Context, fn func(interfaces
 	})
 }
 
-func (r *dataRepository) CreateAssay(ctx context.Context, assay *types.Assay) error {
-	return r.db.WithContext(ctx).Create(assay).Error
-}
-
-func (r *dataRepository) GetAssayByID(ctx context.Context, id int64) (*types.Assay, error) {
-	item := &types.Assay{}
-	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-func (r *dataRepository) UpdateAssay(ctx context.Context, assay *types.Assay) error {
-	return r.db.WithContext(ctx).Model(&types.Assay{}).
-		Where("id = ?", assay.ID).
-		Updates(map[string]interface{}{
-			"sample_name": assay.SampleName,
-			"assay_type":  assay.AssayType,
-			"platform":    assay.Platform,
-			"library_id":  assay.LibraryID,
-			"role":        assay.Role,
-			"metadata":    assay.Metadata,
-			"description": assay.Description,
-		}).Error
-}
-
-func (r *dataRepository) DeleteAssay(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.Assay{}).Error
-}
-
-func (r *dataRepository) ListAssay(ctx context.Context) ([]*types.Assay, error) {
-	items := make([]*types.Assay, 0)
-	err := r.db.WithContext(ctx).Order("id DESC").Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-// assayWithDatasetSelect is the shared projection of the assay read model: the
-// assay row plus the dataset it is bound to through go_dataset_assay. The assay
-// itself carries its SampleName, so no sample join is needed.
-const assayWithDatasetSelect = `
-	a.id,
-	a.sample_name,
-	a.assay_type,
-	a.platform,
-	a.library_id,
-	a.role,
-	a.metadata,
-	a.description,
-	a.created_at,
-	a.updated_at,
-	d.id AS dataset_id,
-	d.dataset_name`
-
-// assayByProjectBase builds the query resolving a project's assays through the
-// project's datasets: go_project_dataset -> go_dataset_assay -> go_assay. A
-// dataset binds directly to the assay, and files follow the assay.
-func (r *dataRepository) assayByProjectBase(ctx context.Context, projectID int64) *gorm.DB {
-	return r.db.WithContext(ctx).
-		Table("go_project_dataset AS pd").
-		Select(assayWithDatasetSelect).
-		Joins("JOIN go_dataset AS d ON d.id = pd.dataset_id").
-		Joins("JOIN go_dataset_assay AS da ON da.dataset_id = d.id").
-		Joins("JOIN go_assay AS a ON a.id = da.assay_id").
-		Where("pd.project_id = ?", projectID)
-}
-
-func (r *dataRepository) PageAssayByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) ([]*types.AssayWithDatasetInfo, int64, error) {
-	if pagination == nil {
-		pagination = &types.Pagination{}
-	}
-
-	items := make([]*types.AssayWithDatasetInfo, 0)
-	var total int64
-
-	// 统一关键字搜索：命中样本名 / assay 类型 / 角色。
-	base := func() *gorm.DB {
-		query := r.assayByProjectBase(ctx, projectID)
-		if keyword := pagination.GetKeyword(); keyword != "" {
-			like := "%" + keyword + "%"
-			query = query.Where("(a.sample_name LIKE ? OR a.assay_type LIKE ? OR a.role LIKE ?)", like, like, like)
-		}
-		return query
-	}
-
-	if err := base().
-		Select("COUNT(DISTINCT a.id)").
-		Scan(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// Grouping by the joined PKs (a.id, d.id) keeps the extra columns valid
-	// under MySQL's ONLY_FULL_GROUP_BY while collapsing the row to one per assay
-	// (an assay bound to several datasets would otherwise duplicate).
-	err := base().
-		Group("a.id, d.id").
-		Order("a.id DESC").
-		Offset(pagination.Offset()).
-		Limit(pagination.Limit()).
-		Find(&items).Error
-	if err != nil {
-		return nil, 0, err
-	}
-
-	if len(items) == 0 {
-		return []*types.AssayWithDatasetInfo{}, total, nil
-	}
-
-	return items, total, nil
-}
-
-// ListAssayByProjectID returns the project's assays, resolved through the
-// project's datasets. When roles is non-empty the query filters on
-// go_assay.role; an empty roles slice adds no role condition at all, so every
-// assay of the project is returned.
-func (r *dataRepository) ListAssayByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.AssayWithDatasetInfo, error) {
-	items := make([]*types.AssayWithDatasetInfo, 0)
-	query := r.assayByProjectBase(ctx, projectID)
-
-	if len(roles) > 0 {
-		query = query.Where("a.role IN ?", types.RoleStrings(roles))
-	}
-
-	err := query.
-		Group("a.id, d.id").
-		Order("a.id DESC").
-		Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func (r *dataRepository) CreateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error {
-	return r.db.WithContext(ctx).Create(datasetAssay).Error
-}
-
-func (r *dataRepository) GetDatasetAssayByID(ctx context.Context, id int64) (*types.DatasetAssay, error) {
-	item := &types.DatasetAssay{}
-	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-func (r *dataRepository) GetDatasetAssayByAssayID(ctx context.Context, assayID int64) (*types.DatasetAssay, error) {
-	item := &types.DatasetAssay{}
-	if err := r.db.WithContext(ctx).Where("assay_id = ?", assayID).Order("id ASC").Take(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-func (r *dataRepository) UpdateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error {
-	return r.db.WithContext(ctx).Model(&types.DatasetAssay{}).
-		Where("id = ?", datasetAssay.ID).
-		Updates(map[string]interface{}{
-			"dataset_id": datasetAssay.DatasetID,
-			"assay_id":   datasetAssay.AssayID,
-		}).Error
-}
-
-func (r *dataRepository) DeleteDatasetAssay(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.DatasetAssay{}).Error
-}
-
-func (r *dataRepository) ListDatasetAssay(ctx context.Context) ([]*types.DatasetAssay, error) {
-	items := make([]*types.DatasetAssay, 0)
-	err := r.db.WithContext(ctx).Order("id DESC").Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 func (r *dataRepository) ExistsProjectByID(ctx context.Context, id int64) (bool, error) {
 	var count int64
 	err := r.db.WithContext(ctx).Model(&types.Project{}).Where("id = ?", id).Count(&count).Error
@@ -759,69 +528,6 @@ func (r *dataRepository) ExistsFileByID(ctx context.Context, id int64) (bool, er
 	var count int64
 	err := r.db.WithContext(ctx).Model(&types.File{}).Where("id = ?", id).Count(&count).Error
 	return count > 0, err
-}
-
-func (r *dataRepository) ExistsAssayByID(ctx context.Context, id int64) (bool, error) {
-	var count int64
-	err := r.db.WithContext(ctx).Model(&types.Assay{}).Where("id = ?", id).Count(&count).Error
-	return count > 0, err
-}
-
-// ExistsAssayNameInDataset reports whether another assay with the same
-// sample_name + role (excluding excludeAssayID) is already bound to datasetID.
-// sample_name is only unique inside a dataset (per role), so the check joins
-// go_dataset_assay instead of looking at go_assay alone.
-func (r *dataRepository) ExistsAssayNameInDataset(ctx context.Context, datasetID int64, sampleName string, role types.Role, excludeAssayID int64) (bool, error) {
-	if datasetID == 0 || strings.TrimSpace(sampleName) == "" {
-		return false, nil
-	}
-
-	var count int64
-	query := r.db.WithContext(ctx).
-		Table("go_assay AS a").
-		Joins("JOIN go_dataset_assay AS da ON da.assay_id = a.id").
-		Where("da.dataset_id = ? AND a.sample_name = ? AND a.role = ?", datasetID, sampleName, role)
-	if excludeAssayID != 0 {
-		query = query.Where("a.id <> ?", excludeAssayID)
-	}
-	if err := query.Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
-}
-
-// GetAssayByNameAndDatasetID resolves an assay by its business natural key inside
-// one dataset (sample_name + role). Assays are only "in" a dataset through
-// go_dataset_assay, so the lookup joins that binding; it returns
-// gorm.ErrRecordNotFound when no assay is bound to the dataset yet (the importer
-// then creates the assay and the binding).
-func (r *dataRepository) GetAssayByNameAndDatasetID(ctx context.Context, datasetID int64, sampleName string, role types.Role) (*types.Assay, error) {
-	item := &types.Assay{}
-	err := r.db.WithContext(ctx).
-		Table("go_assay AS a").
-		Select("a.*").
-		Joins("JOIN go_dataset_assay AS da ON da.assay_id = a.id").
-		Where("da.dataset_id = ? AND a.sample_name = ? AND a.role = ?", datasetID, sampleName, role).
-		Order("a.id ASC").
-		Take(item).Error
-	if err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-// GetFileByAssayIDAndFileKey resolves a file by its owning assay and file key
-// (the TSV column name, e.g. FASTQ_R1).
-func (r *dataRepository) GetFileByAssayIDAndFileKey(ctx context.Context, assayID int64, fileKey string) (*types.File, error) {
-	item := &types.File{}
-	err := r.db.WithContext(ctx).
-		Where("assay_id = ? AND file_key = ?", assayID, fileKey).
-		Order("id ASC").
-		Take(item).Error
-	if err != nil {
-		return nil, err
-	}
-	return item, nil
 }
 
 // GetFileByAnalysisNodeIDAndFileKey resolves a file produced by a DAG node by the
@@ -852,9 +558,6 @@ func (r *dataRepository) DeleteDatasetWithRelations(ctx context.Context, id int6
 			Update("dataset_id", 0).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("dataset_id = ?", id).Delete(&types.DatasetAssay{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Where("id = ?", id).Delete(&types.Dataset{}).Error; err != nil {
 			return err
 		}
@@ -862,31 +565,8 @@ func (r *dataRepository) DeleteDatasetWithRelations(ctx context.Context, id int6
 	})
 }
 
-// DeleteFileWithRelations removes a file row. Both the assay and the dataset
-// bindings live on the row itself, so there is no join table left to clean up.
+// DeleteFileWithRelations removes a file row. The dataset binding lives on the
+// row itself, so there is no join table left to clean up.
 func (r *dataRepository) DeleteFileWithRelations(ctx context.Context, id int64) error {
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.File{}).Error
-}
-
-// deleteAssayTreeTx removes one assay together with the files it owns and the
-// assay's dataset binding (go_dataset_assay). Files are assay-private, so they go
-// away with their assay. It runs on an existing transaction so callers can
-// cascade across a whole subtree.
-func deleteAssayTreeTx(tx *gorm.DB, id int64) error {
-	if err := tx.Where("assay_id = ?", id).Delete(&types.File{}).Error; err != nil {
-		return err
-	}
-	if err := tx.Where("assay_id = ?", id).Delete(&types.DatasetAssay{}).Error; err != nil {
-		return err
-	}
-	return tx.Where("id = ?", id).Delete(&types.Assay{}).Error
-}
-
-// DeleteAssayWithRelations removes an assay, its dataset binding
-// (go_dataset_assay) and the files it owns. Files are assay-private, so they go
-// away with their assay.
-func (r *dataRepository) DeleteAssayWithRelations(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return deleteAssayTreeTx(tx, id)
-	})
 }

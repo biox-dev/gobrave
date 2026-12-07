@@ -201,7 +201,6 @@ func RegisterDataRoutes(r *gin.RouterGroup, handler *handler.DataHandler) {
 	r.GET("/data/dataset/files", handler.ListDatasetFiles)
 	r.POST("/data/dataset/match-files", handler.MatchDatasetFiles)
 	r.POST("/data/dataset/import-dir-files", handler.ImportDatasetDirFiles)
-	r.POST("/data/import/assay-tsv", handler.ImportAssayTSV)
 
 	r.POST("/data/project-dataset/create", handler.CreateProjectDataset)
 	r.GET("/data/project-dataset/get", handler.GetProjectDataset)
@@ -217,27 +216,11 @@ func RegisterDataRoutes(r *gin.RouterGroup, handler *handler.DataHandler) {
 	r.GET("/data/file/roles", handler.ListFileRoles)
 	r.GET("/data/file/list-by-project", handler.ListFileByProjectID)
 	r.GET("/data/file/list-by-project-group", handler.ListFileByProjectIDGroupByRole)
-	r.GET("/data/file/list-by-assay", handler.ListFileByAssayID)
 	r.GET("/data/file/list-by-analysis-node", handler.ListFileByAnalysisNodeID)
 	r.GET("/data/file/columns", handler.GetFileColumns)
 
 	r.POST("/data/dataset-file/add-file", handler.AddFileToDataset)
 	r.POST("/data/dataset-file/upload", handler.UploadFileToDataset)
-
-	r.POST("/data/assay/create", handler.CreateAssay)
-	r.GET("/data/assay/get", handler.GetAssay)
-	r.POST("/data/assay/update", handler.UpdateAssay)
-	r.POST("/data/assay/delete", handler.DeleteAssay)
-	r.GET("/data/assay/list", handler.ListAssay)
-	r.GET("/data/assay/list-by-project", handler.ListAssayByProjectID)
-	r.POST("/data/assay/list-by-project-page", handler.PageAssayByProjectID)
-
-	r.POST("/data/dataset-assay/create", handler.CreateDatasetAssay)
-	r.GET("/data/dataset-assay/get", handler.GetDatasetAssay)
-	r.GET("/data/dataset-assay/get-by-assay", handler.GetDatasetAssayByAssayID)
-	r.POST("/data/dataset-assay/update", handler.UpdateDatasetAssay)
-	r.POST("/data/dataset-assay/delete", handler.DeleteDatasetAssay)
-	r.GET("/data/dataset-assay/list", handler.ListDatasetAssay)
 }
 
 func RegisterContainerRoutes(r *gin.RouterGroup, handler *handler.ContainerHandler) {

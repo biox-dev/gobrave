@@ -1149,6 +1149,67 @@
                 }
             }
         },
+        "/agent/session/meta": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "只返回会话对象（标题 / 当前任务状态 / 资源类型等），不查询消息表；\n供会话结果面板等只需 Session.Resources 的轻量场景使用。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "获取会话本体（不含历史消息）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "会话 ID",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
         "/agent/session/page": {
             "post": {
                 "security": [
@@ -1194,6 +1255,69 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent/session/resources": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "整体替换会话的 resources 类型列表（空数组表示清空）；只写 resources 一列，\n成功后向在线前端推送刷新事件。会话按项目共享，项目成员均可编辑。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "编辑会话结果（整体替换资源类型列表）",
+                "parameters": [
+                    {
+                        "description": "会话 ID 与资源类型列表",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.sessionResourcesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -3123,7 +3247,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "默认按当前用户 active project 的 project_id 过滤，支持可选 script_id",
+                "description": "默认按当前用户 active project 的 project_id 过滤，支持可选 script_id / analysis_id / session_id",
                 "consumes": [
                     "application/json"
                 ],
@@ -6477,748 +6601,6 @@
                 }
             }
         },
-        "/data/assay/create": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "创建 Assay 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "创建 Assay",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.Assay"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.Assay"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/delete": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 删除 Assay，并手动清理关联映射关系",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "删除 Assay",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handler.idBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/get": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 查询 Assay 详情",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "获取 Assay",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "主键 ID",
-                        "name": "id",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.Assay"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/list": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "查询 Assay 列表",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "Assay 列表",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/types.Assay"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/list-by-project": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "查询当前用户激活项目下所有样本的 Assay",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "按当前激活项目查询 Assay 列表",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/types.AssayWithDatasetInfo"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/list-by-project-page": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "根据 project_id 分页查询其下的 Assay，并返回所属 dataset 等信息",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "按项目分页查询 Assay",
-                "parameters": [
-                    {
-                        "description": "分页请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handler.assayByProjectPageRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/assay/update": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 更新 Assay 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "更新 Assay",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.Assay"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/create": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "创建 DatasetAssay 记录（数据集直接与 Assay 关联）",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "创建数据集-Assay 映射",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetAssay"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetAssay"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/delete": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 删除 DatasetAssay 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "删除数据集-Assay 映射",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handler.idBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/get": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 查询 DatasetAssay 详情",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "获取数据集-Assay 映射",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "主键 ID",
-                        "name": "id",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetAssay"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/get-by-assay": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "返回 Assay 绑定的 DatasetAssay；尚未绑定任何数据集时返回 null",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "按 Assay 查询数据集映射",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Assay 主键 ID",
-                        "name": "assay_id",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetAssay"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/list": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "查询 DatasetAssay 列表",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "数据集-Assay 映射列表",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/types.DatasetAssay"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-assay/update": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 更新 DatasetAssay 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "更新数据集-Assay 映射",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetAssay"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
         "/data/dataset-file/add-file": {
             "post": {
                 "security": [
@@ -7269,233 +6651,6 @@
                     },
                     "404": {
                         "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-file/create": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "创建 DatasetFile 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "创建数据集-文件映射",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetFile"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetFile"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-file/delete": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 删除 DatasetFile 记录",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "删除数据集-文件映射",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handler.idBody"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-file/get": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 ID 查询 DatasetFile 详情",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "获取数据集-文件映射",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "主键 ID",
-                        "name": "id",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.DatasetFile"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/dataset-file/list": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "查询 DatasetFile 列表",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "数据集-文件映射列表",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/types.DatasetFile"
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -7987,7 +7142,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "返回绑定到指定数据集的文件（go_dataset_file -\u003e go_file）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部",
+                "description": "返回归属于指定数据集的文件（go_file.dataset_id）；parent_id 传 0 只返回根目录条目，传目录行 id 返回该目录的直接子项，不传返回全部",
                 "produces": [
                     "application/json"
                 ],
@@ -8362,6 +7517,63 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/data/dataset/match-files": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "按每个列的通配模式（如 reads1=*_R1.fq.gz、reads2=*_R2.fq.gz）在数据集内匹配文件，按样本分组返回，供 DatasetSelect 表单预览",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "数据管理"
+                ],
+                "summary": "预览数据集文件匹配",
+                "parameters": [
+                    {
+                        "description": "数据集 ID + 列通配模式",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.datasetMatchFilesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.datasetMatchFilesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -8782,61 +7994,6 @@
                 }
             }
         },
-        "/data/file/list-by-assay": {
-            "get": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "返回某个 Assay 所拥有的全部文件（无文件时返回空数组）",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "按 Assay 查询文件列表",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Assay 主键 ID",
-                        "name": "assay_id",
-                        "in": "query",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/github_com_biox-dev_gobrave_internal_types.File"
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
         "/data/file/list-by-project": {
             "get": {
                 "security": [
@@ -8967,7 +8124,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "返回 go_file.role / go_assay.role 的合法取值（DEFAULT / TABLE / DATABASE），供前端下拉框使用",
+                "description": "返回 go_file.role 的合法取值（DEFAULT / TABLE / DATABASE），供前端下拉框使用",
                 "produces": [
                     "application/json"
                 ],
@@ -9031,69 +8188,6 @@
                             "additionalProperties": {
                                 "type": "string"
                             }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
-        "/data/import/assay-tsv": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "解析 TSV 文本（表头为列名），按 dataset+sample_name+assay_role、assay+文件列 逐级 upsert；未映射的列作为 File 列（FileKey=列名）",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "数据管理"
-                ],
-                "summary": "通过 TSV 导入 Assay/File",
-                "parameters": [
-                    {
-                        "description": "请求参数",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/types.ImportAssayTSVRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/types.ImportAssayTSVResult"
                         }
                     },
                     "400": {
@@ -10560,7 +9654,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前激活项目下的全部计划（只含标题 / 目标 / 节点数，不含节点树）",
+                "description": "返回当前激活项目下的计划（只含标题 / 目标 / 节点数，不含节点树）；传 session_id 时只返回该会话创建的计划",
                 "produces": [
                     "application/json"
                 ],
@@ -10568,6 +9662,15 @@
                     "项目"
                 ],
                 "summary": "查询项目计划列表",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "format": "int64",
+                        "description": "Agent 会话ID（只看该会话创建的计划）",
+                        "name": "session_id",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -13813,19 +12916,19 @@
                 "analysis_node_id": {
                     "type": "integer"
                 },
-                "assay_id": {
-                    "description": "AssayID owns the file (int64 PK of go_assay). 0 means the file is not\nowned by any assay.",
-                    "type": "string",
-                    "example": "0"
-                },
                 "created_at": {
                     "type": "string"
+                },
+                "dataset_id": {
+                    "description": "DatasetID is the dataset the file belongs to (int64 PK of go_dataset).\nThe relation is Dataset -\u003e File 1:N: a file lives in at most one dataset.\n0 means the file is not attached to any dataset (e.g. a DAG node output).",
+                    "type": "string",
+                    "example": "0"
                 },
                 "description": {
                     "type": "string"
                 },
                 "file_key": {
-                    "description": "FileKey is the file's key inside its owning assay, e.g. FASTQ_R1 or BAM.\nAnalysis form inputs use it to map the file onto the matching key of\ntheir resolver.accept_formats (see buildParseAnalysisResult).",
+                    "description": "FileKey is the file's key inside its dataset, e.g. FASTQ_R1 or BAM.\nAnalysis form inputs use it to map the file onto the matching key of\ntheir resolver.accept_formats (see buildParseAnalysisResult).",
                     "type": "string"
                 },
                 "file_name": {
@@ -14570,6 +13673,11 @@
                 "script_id": {
                     "type": "string",
                     "example": "0"
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的节点（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 }
             }
         },
@@ -14653,26 +13761,6 @@
                 }
             }
         },
-        "handler.assayByProjectPageRequest": {
-            "type": "object",
-            "properties": {
-                "keyword": {
-                    "description": "Keyword 是所有分页列表共用的模糊搜索关键字（空表示不过滤）。\n统一放在 Pagination 上，使各分页接口无需各自新增字段即可支持搜索；\n仓储层按各自实体的名称列实现 LIKE 过滤。",
-                    "type": "string"
-                },
-                "page": {
-                    "description": "Page",
-                    "type": "integer",
-                    "minimum": 1
-                },
-                "page_size": {
-                    "description": "Page size",
-                    "type": "integer",
-                    "maximum": 1000,
-                    "minimum": 1
-                }
-            }
-        },
         "handler.bindLiteratureRequest": {
             "type": "object",
             "required": [
@@ -14709,6 +13797,13 @@
                 },
                 "provider": {
                     "type": "string"
+                },
+                "refs": {
+                    "description": "Refs 是本轮消息里引用 chip 的展示元数据（资源名称）。只写入 user 消息的 data 供历史展示，\n模型 / 工具仍然只解析 Message 里的 `@\u003ckind\u003e:\u003cid\u003e` 文本。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.MessageRef"
+                    }
                 },
                 "working_dir": {
                     "type": "string"
@@ -15082,6 +14177,71 @@
                 }
             }
         },
+        "handler.datasetMatchFileItem": {
+            "type": "object",
+            "properties": {
+                "file_name": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.datasetMatchFilesRequest": {
+            "type": "object",
+            "required": [
+                "dataset_id"
+            ],
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "dataset_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "patterns": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
+        "handler.datasetMatchFilesResponse": {
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/definitions/handler.datasetMatchFileItem"
+                        }
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "handler.deleteLiteratureRequest": {
             "type": "object",
             "required": [
@@ -15311,6 +14471,11 @@
                 },
                 "server_status": {
                     "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "sort_by": {
                     "type": "string"
@@ -15568,6 +14733,10 @@
                     "type": "string",
                     "example": "0"
                 },
+                "session_id": {
+                    "type": "string",
+                    "example": "0"
+                },
                 "title": {
                     "type": "string"
                 },
@@ -15719,6 +14888,10 @@
                     "type": "string",
                     "example": "0"
                 },
+                "session_id": {
+                    "type": "string",
+                    "example": "0"
+                },
                 "title": {
                     "type": "string"
                 },
@@ -15744,6 +14917,11 @@
                     "type": "integer",
                     "maximum": 1000,
                     "minimum": 1
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的报告（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 }
             }
         },
@@ -15980,6 +15158,25 @@
                     "type": "integer",
                     "maximum": 1000,
                     "minimum": 1
+                }
+            }
+        },
+        "handler.sessionResourcesRequest": {
+            "type": "object",
+            "required": [
+                "id",
+                "resources"
+            ],
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "resources": {
+                    "description": "Resources 用指针区分「未传」与「传空数组」：未传是非法请求，空数组表示清空。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.SessionResourceType"
+                    }
                 }
             }
         },
@@ -16519,6 +15716,13 @@
                 "provider": {
                     "type": "string"
                 },
+                "resources": {
+                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan）。\n\n由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.SessionResourceType"
+                    }
+                },
                 "title": {
                     "type": "string"
                 },
@@ -16758,9 +15962,6 @@
         "types.AddFileToDatasetResponse": {
             "type": "object",
             "properties": {
-                "dataset_file": {
-                    "$ref": "#/definitions/types.DatasetFile"
-                },
                 "file": {
                     "$ref": "#/definitions/github_com_biox-dev_gobrave_internal_types.File"
                 }
@@ -16804,6 +16005,11 @@
                     }
                 },
                 "project_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "session_id": {
+                    "description": "SessionID 是创建该计划的 Agent 会话；手动创建时为 0。",
                     "type": "string",
                     "example": "0"
                 },
@@ -16908,7 +16114,7 @@
                     "type": "string"
                 },
                 "output_file_ids": {
-                    "description": "输出句柄 -\u003e go_file id，供下游 SelectAssay 输入还原为 {\"files\": \"\u003cid\u003e\"}",
+                    "description": "输出句柄 -\u003e go_file id，供下游文件选择输入还原为 {\"files\": \"\u003cid\u003e\"}",
                     "allOf": [
                         {
                             "$ref": "#/definitions/types.JSONMap"
@@ -16963,6 +16169,11 @@
                 "server_status": {
                     "type": "string"
                 },
+                "session_id": {
+                    "description": "SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。",
+                    "type": "string",
+                    "example": "0"
+                },
                 "started_at": {
                     "type": "string"
                 },
@@ -17012,6 +16223,11 @@
                 },
                 "server_status": {
                     "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "sort_by": {
                     "type": "string"
@@ -17105,95 +16321,6 @@
                     }
                 },
                 "request_id": {
-                    "type": "string"
-                }
-            }
-        },
-        "types.Assay": {
-            "type": "object",
-            "properties": {
-                "assay_type": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "library_id": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "string"
-                },
-                "platform": {
-                    "type": "string"
-                },
-                "role": {
-                    "description": "Role 是该 assay 的角色（列 go_assay.role），取值见 Role*（DEFAULT / TABLE /\nDATABASE）。input_type=assay 的表单输入用 resolver.accept_formats 与之匹配\n（与 go_file.role 口径一致）。",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/types.Role"
-                        }
-                    ]
-                },
-                "sample_name": {
-                    "description": "SampleName 是样本的业务编号兼展示名（列 go_assay.sample_name），例如\nS-001 / 脾脏-6。无需全局唯一，只在同一个 dataset 下唯一（经\ngo_dataset_assay 绑定判定）；同一个名字可以出现在不同 dataset。",
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                }
-            }
-        },
-        "types.AssayWithDatasetInfo": {
-            "type": "object",
-            "properties": {
-                "assay_type": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "dataset_id": {
-                    "type": "string"
-                },
-                "dataset_name": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "library_id": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "string"
-                },
-                "platform": {
-                    "type": "string"
-                },
-                "role": {
-                    "description": "Role 是该 assay 的角色（go_assay.role），取值见 Role*；\ninput_type=assay 的表单输入用 resolver.accept_formats 与之匹配，\nresolveFormAnalysisResult 据此把 assay 分组挂到 analysis_result[role]。",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/types.Role"
-                        }
-                    ]
-                },
-                "sample_name": {
-                    "type": "string"
-                },
-                "updated_at": {
                     "type": "string"
                 }
             }
@@ -17505,31 +16632,11 @@
                 }
             }
         },
-        "types.DatasetAssay": {
-            "type": "object",
-            "properties": {
-                "assay_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "dataset_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "id": {
-                    "type": "string",
-                    "example": "0"
-                }
-            }
-        },
         "types.DatasetDirFile": {
             "type": "object",
             "properties": {
                 "added": {
-                    "description": "Added reports whether a path is already bound to the dataset\n(go_file.path + go_dataset_file.dataset_id).",
+                    "description": "Added reports whether a file with the same path already belongs to the\ndataset (go_file.dataset_id + go_file.path).",
                     "type": "boolean"
                 },
                 "format": {
@@ -17568,26 +16675,6 @@
                 },
                 "path": {
                     "type": "string"
-                }
-            }
-        },
-        "types.DatasetFile": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "dataset_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "file_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "id": {
-                    "type": "string",
-                    "example": "0"
                 }
             }
         },
@@ -17650,42 +16737,6 @@
                 },
                 "updated_at": {
                     "type": "string"
-                }
-            }
-        },
-        "types.ImportAssayTSVRequest": {
-            "type": "object",
-            "required": [
-                "content",
-                "dataset_id"
-            ],
-            "properties": {
-                "content": {
-                    "type": "string"
-                },
-                "dataset_id": {
-                    "type": "string",
-                    "example": "0"
-                }
-            }
-        },
-        "types.ImportAssayTSVResult": {
-            "type": "object",
-            "properties": {
-                "assays_created": {
-                    "type": "integer"
-                },
-                "assays_updated": {
-                    "type": "integer"
-                },
-                "files_created": {
-                    "type": "integer"
-                },
-                "files_updated": {
-                    "type": "integer"
-                },
-                "rows": {
-                    "type": "integer"
                 }
             }
         },
@@ -17876,6 +16927,23 @@
                 },
                 "username": {
                     "description": "Username 是用户消息所属用户的显示名。它不是 agent_messages 表的列：会话详情\n接口会按 UserID 批量（IN 查询）从 users 表回填，用于前端在用户头像下展示。",
+                    "type": "string"
+                }
+            }
+        },
+        "types.MessageRef": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "资源 ID（与 Content 里 `@\u003ckind\u003e:\u003cid\u003e` 的 id 一致）",
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "引用类型：file / dataset / container / report / analysis_node / …",
+                    "type": "string"
+                },
+                "label": {
+                    "description": "chip 上显示的资源名称",
                     "type": "string"
                 }
             }
@@ -18139,6 +17207,11 @@
                     "example": "0"
                 },
                 "project_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "session_id": {
+                    "description": "SessionID 是创建该报告的 Agent 会话；手动创建时为 0。",
                     "type": "string",
                     "example": "0"
                 },
@@ -18560,6 +17633,11 @@
                 "script_type": {
                     "type": "string"
                 },
+                "session_id": {
+                    "description": "SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。",
+                    "type": "string",
+                    "example": "0"
+                },
                 "store_id": {
                     "type": "string",
                     "example": "0"
@@ -18624,6 +17702,11 @@
                 },
                 "script_type": {
                     "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的脚本（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "sort_by": {
                     "type": "string"
@@ -18707,6 +17790,11 @@
                 "script_type": {
                     "type": "string"
                 },
+                "session_id": {
+                    "description": "SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。",
+                    "type": "string",
+                    "example": "0"
+                },
                 "store_id": {
                     "type": "string",
                     "example": "0"
@@ -18723,6 +17811,87 @@
                     "type": "string"
                 }
             }
+        },
+        "types.Session": {
+            "type": "object",
+            "properties": {
+                "active_task_status": {
+                    "description": "ActiveTaskStatus 是 CurrentTaskID 指向任务的当前状态（running / waiting_permission /\nfailed / canceled 等），由会话列表接口批量回填（gorm:\"-\" 不落库）。\n\n不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时\n该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.TaskStatus"
+                        }
+                    ]
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "current_task_id": {
+                    "description": "CurrentTaskID 记录当前活跃轮次（running / waiting_permission）的任务 ID；\n轮次正常结束时置空。failed 但仍有检查点（可续跑）的任务会保留该指针，\n供前端刷新 / 切换会话时展示「Continue」并从 /agent/task/resume 恢复执行。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "parent_session_id": {
+                    "description": "ParentSessionID 指向父会话（如子任务会话 / 标题生成会话），0 表示顶层会话。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "project_id": {
+                    "description": "ProjectID 是会话所属项目（创建时取用户当前激活项目），会话列表按项目隔离。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "resources": {
+                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan）。\n\n由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/types.SessionResourceType"
+                    }
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "username": {
+                    "description": "Username 是会话所属用户的显示名。它不是 agent_sessions 表的列：会话列表接口\n会按 UserID 批量从 users 表回填，用于「项目内所有会话」视图展示发起人。",
+                    "type": "string"
+                }
+            }
+        },
+        "types.SessionResourceType": {
+            "type": "string",
+            "enum": [
+                "script",
+                "workflow",
+                "analysis_node",
+                "analysis",
+                "project_report",
+                "plan"
+            ],
+            "x-enum-varnames": [
+                "SessionResourceTypeScript",
+                "SessionResourceTypeWorkflow",
+                "SessionResourceTypeAnalysisNode",
+                "SessionResourceTypeAnalysis",
+                "SessionResourceTypeProjectReport",
+                "SessionResourceTypePlan"
+            ]
         },
         "types.SessionUser": {
             "type": "object",
@@ -19066,6 +18235,11 @@
                 "relation_type": {
                     "type": "string"
                 },
+                "session_id": {
+                    "description": "SessionID 是创建该工作流的 Agent 会话；手动创建时为 0。",
+                    "type": "string",
+                    "example": "0"
+                },
                 "store_id": {
                     "type": "string",
                     "example": "0"
@@ -19118,6 +18292,11 @@
                 },
                 "relation_type": {
                     "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID 只返回指定 Agent 会话创建的工作流（0 表示不过滤）。",
+                    "type": "string",
+                    "example": "0"
                 },
                 "sort_by": {
                     "type": "string"

@@ -155,24 +155,6 @@ func buildAnalysisDictFromDB(
 		}
 
 		inputType := strings.TrimSpace(anyToString(formItem["input_type"]))
-		if inputType == "assay" {
-			rawValue, exists := requestParam[key]
-			if !exists {
-				continue
-			}
-
-			resolved, err := resolveAssayInputValue(ctx, dataService, formItem, rawValue)
-			if err != nil {
-				return nil, fmt.Errorf("resolve assay db fields for %s failed: %w", key, err)
-			}
-			if itemName, ok := formItem["item_name"].(string); ok && itemName != "" {
-				result[key] = wrapResolvedItemsByItemName(itemName, resolved)
-			} else {
-				result[key] = resolved
-			}
-			continue
-		}
-
 		if inputType != "file" {
 			continue
 		}
@@ -431,7 +413,6 @@ func buildCompatAnalysisResultItem(file *types.File) map[string]interface{} {
 	return map[string]interface{}{
 		"id":                 id,
 		"analysis_result_id": id,
-		"assay_id":           "",
 		"file_name":          file.FileName,
 		"component_id":       "",
 		"file_type":          file.Format,
@@ -611,7 +592,6 @@ func buildCompatDatasetFileItem(file *types.FileWithDatasetInfo) map[string]inte
 		"id":                 id,
 		"analysis_result_id": id,
 		"file":               id,
-		"assay_id":           "",
 		"file_name":          file.FileName,
 		"component_id":       "",
 		"file_type":          file.Format,
@@ -774,15 +754,6 @@ func extractIDs(value interface{}) ([]string, bool) {
 			}
 			return ids, len(ids) == 1
 		}
-		// go-brave-ui/src/components/form-components/components/assay/group-select-assay-button.tsx
-		// <Form.Item label={label} name={[name, "files"]} rules={rules}>
-		if assay, ok := v["assay"]; ok {
-			ids := extractIDList(assay)
-			if len(ids) == 1 {
-				return ids, true
-			}
-			return ids, false
-		}
 		if val, ok := v["value"]; ok {
 			id := strings.TrimSpace(anyToString(val))
 			if id == "" {
@@ -817,10 +788,6 @@ func extractIDs(value interface{}) ([]string, bool) {
 				}
 				continue
 			}
-			if assay, ok := m["assay"]; ok {
-				ids = append(ids, extractIDList(assay)...)
-				continue
-			}
 			if val, ok := m["value"]; ok {
 				id := strings.TrimSpace(anyToString(val))
 				if id != "" {
@@ -851,7 +818,6 @@ func extractRequestExtrasByID(value interface{}) map[string]map[string]interface
 		}
 		extras := copyAnyMap(raw)
 		delete(extras, "file")
-		delete(extras, "assay")
 		delete(extras, "value")
 		result[id] = extras
 	}
@@ -877,10 +843,6 @@ func extractPrimaryID(raw map[string]interface{}) string {
 	if id != "" {
 		return id
 	}
-	id = strings.TrimSpace(anyToString(raw["assay"]))
-	if id != "" {
-		return id
-	}
 	id = strings.TrimSpace(anyToString(raw["value"]))
 	if id != "" {
 		return id
@@ -900,12 +862,6 @@ func extractOneIDAndExtras(value interface{}) (string, map[string]interface{}) {
 
 	id := strings.TrimSpace(anyToString(raw["file"]))
 	if id == "" {
-		ids := extractIDList(raw["assay"])
-		if len(ids) > 0 {
-			id = strings.TrimSpace(ids[0])
-		}
-	}
-	if id == "" {
 		id = strings.TrimSpace(anyToString(raw["value"]))
 	}
 	if id == "" {
@@ -914,7 +870,6 @@ func extractOneIDAndExtras(value interface{}) (string, map[string]interface{}) {
 
 	extras := copyAnyMap(raw)
 	delete(extras, "file")
-	delete(extras, "assay")
 	delete(extras, "value")
 	return id, extras
 }
@@ -978,189 +933,4 @@ func anyToString(v interface{}) string {
 		}
 		return fmt.Sprint(v)
 	}
-}
-
-// resolveAssayInputValue turns the selected assay ids of an `input_type=assay`
-// item into one row per assay: `{ID, sample_name, assay_type, platform, role}`
-// plus one entry per file_key of that assay's files, valued by the file's path
-// (falling back to its primary key id). Files are assay-private
-// (go_file.assay_id), so each assay is resolved on its own; an assay without
-// files contributes an empty map.
-//
-// The item's `resolver.accept_formats` (read via utils.AcceptFormats) is matched
-// against the assay's own role (`go_assay.role`, the same field
-// resolveFormAnalysisResult used to build the item's options), which
-// ListFileByAssayIDAndRole applies in SQL. An empty accept_formats adds no role
-// condition at all — every selected assay contributes its files — matching
-// ListAssayByProjectID's "empty roles means no condition" convention.
-func resolveAssayInputValue(
-	ctx context.Context,
-	dataService interfaces.DataService,
-	formItem map[string]interface{},
-	rawValue interface{},
-) (interface{}, error) {
-	assayIDs := extractAssayIDsFromValue(rawValue)
-	if len(assayIDs) == 0 {
-		return []interface{}{}, nil
-	}
-
-	selected := make(map[int64]struct{}, len(assayIDs))
-	for _, id := range assayIDs {
-		if idNum, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64); err == nil {
-			selected[idNum] = struct{}{}
-		}
-	}
-	if len(selected) == 0 {
-		return []interface{}{}, nil
-	}
-
-	// accept_formats 决定保留哪些 assay role；空表示不按 role 过滤。
-	acceptFormats := types.NormalizeRoles(utils.AcceptFormats(formItem))
-	assayRoleToPath := make(map[int64]map[string]string)
-
-	// Files are assay-private (go_file.assay_id), so every selected assay is
-	// resolved on its own; an assay without files contributes an empty map. The
-	// assay's role has to be in accept_formats, which the repository applies
-	// together with the assay id (go_assay.role IN roles).
-	for assayID := range selected {
-		files, err := dataService.ListFileByAssayIDAndRole(ctx, assayID, acceptFormats)
-		if err != nil {
-			return nil, err
-		}
-
-		roleToPath := make(map[string]string, len(files))
-		for _, file := range files {
-			if file == nil {
-				continue
-			}
-
-			role := strings.TrimSpace(file.FileKey)
-			if role == "" {
-				continue
-			}
-			if existing := strings.TrimSpace(roleToPath[role]); existing != "" {
-				continue
-			}
-
-			path := strings.TrimSpace(file.Path)
-			if path == "" {
-				path = strconv.FormatInt(file.ID, 10)
-			}
-			roleToPath[role] = path
-		}
-
-		assayRoleToPath[assayID] = roleToPath
-	}
-
-	result := make([]interface{}, 0, len(assayIDs))
-	// assayCache 以 assayID 为键缓存 Assay 记录，避免同一 assay 在最终输出
-	// 循环里重复查询，并据此补齐 sample_name / assay_type / platform / role。
-	assayCache := make(map[int64]*types.Assay)
-	for _, assayID := range assayIDs {
-		assayIDNum, err := strconv.ParseInt(strings.TrimSpace(assayID), 10, 64)
-		if err != nil {
-			continue
-		}
-
-		assay, err := resolveAssayByID(ctx, dataService, assayIDNum, assayCache)
-		if err != nil {
-			return nil, err
-		}
-
-		row := map[string]interface{}{
-			"file":        assayID,
-			"ID":          assayID,
-			"sample_name": "",
-			"assay_type":  "",
-			"platform":    "",
-			"role":        "",
-		}
-		if assay != nil {
-			row["sample_name"] = strings.TrimSpace(assay.SampleName)
-			row["assay_type"] = strings.TrimSpace(assay.AssayType)
-			row["platform"] = strings.TrimSpace(assay.Platform)
-			row["role"] = string(assay.Role)
-		}
-
-		// Every kept file of the assay is added under its own file_key.
-		roleMap := assayRoleToPath[assayIDNum]
-		roleKeys := make([]string, 0, len(roleMap))
-		for role := range roleMap {
-			roleKeys = append(roleKeys, role)
-		}
-		sort.Strings(roleKeys)
-		for _, role := range roleKeys {
-			row[role] = roleMap[role]
-		}
-
-		result = append(result, row)
-	}
-
-	return result, nil
-}
-
-// resolveAssayByID 加载 assay 自身记录，给 resolveAssayInputValue 的 assay 行
-// 补上 sample_name / assay_type / platform / role（对应 go_assay 的同名列）。
-// 记录缺失时返回 (nil, nil)，不影响其余字段；只有非 NotFound 的查询错误才向
-// 上返回。cache 以 assayID 为键，避免同一 assay 被重复查询。
-func resolveAssayByID(
-	ctx context.Context,
-	dataService interfaces.DataService,
-	assayID int64,
-	cache map[int64]*types.Assay,
-) (*types.Assay, error) {
-	if assay, ok := cache[assayID]; ok {
-		return assay, nil
-	}
-
-	assay, err := dataService.GetAssayByID(ctx, assayID)
-	if err != nil {
-		if stderrs.Is(err, gorm.ErrRecordNotFound) {
-			cache[assayID] = nil
-			return nil, nil
-		}
-		return nil, err
-	}
-	if assay == nil {
-		cache[assayID] = nil
-		return nil, nil
-	}
-
-	cache[assayID] = assay
-	return assay, nil
-}
-
-func extractAssayIDsFromValue(value interface{}) []string {
-	switch v := value.(type) {
-	case map[string]interface{}:
-		if assay, ok := v["files"]; ok {
-			return extractIDList(assay)
-		}
-		if assay, ok := v["file"]; ok {
-			return extractIDList(assay)
-		}
-		return nil
-	default:
-		return extractIDList(v)
-	}
-}
-
-// wrapResolvedItemsByItemName 把 assay 解析出的列表按 item_name 包装：每个元素
-// 变成 {item_name: row}，即 `[{sample: row1}, {sample: row2}, ...]`。这样下游
-// scatter(in each) 与按句柄取值时可以用 item_name 作为键拿到整行。
-//
-// 只有列表结果会被包装：SelectAssay 之类的单行结果（map）保持原样，避免把单行
-// 也变成 list 而破坏既有调用方。
-func wrapResolvedItemsByItemName(itemName string, resolved interface{}) interface{} {
-	rows, ok := resolved.([]interface{})
-	if !ok {
-		return resolved
-	}
-
-	wrapped := make([]interface{}, 0, len(rows))
-	for _, row := range rows {
-		sample_name := row.(map[string]interface{})["sample_name"]
-		wrapped = append(wrapped, map[string]interface{}{itemName: row, "node_name": sample_name})
-	}
-	return wrapped
 }

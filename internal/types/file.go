@@ -8,11 +8,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// Role 是文件 / assay 的角色，决定其在分析表单 analysis_result 里发布到哪个 key
+// Role 是文件的角色，决定其在分析表单 analysis_result 里发布到哪个 key
 // （前端按 dataMap[role] 取值）。它是枚举而不是自由文本：
 //
 //	go_file.role      文件角色
-//	go_assay.role     assay 角色
 //
 // 表单 item 的 resolver.accept_formats 按同一套取值与之匹配。
 type Role string
@@ -27,14 +26,11 @@ const (
 )
 
 // File is a physical file. A file belongs to at most one Dataset (Dataset -> File
-// is 1:N) and to at most one Assay (Assay -> File is 1:N), so both bindings live
-// directly on this row instead of join tables:
+// is 1:N), so the binding lives directly on this row instead of a join table:
 //
 //	Project -> Dataset -> File
-//	Project -> DatasetAssay -> Assay -> File
 //
-// Files that are not produced under an assay keep AssayID == 0; files that are
-// not attached to any dataset keep DatasetID == 0.
+// Files that are not attached to any dataset keep DatasetID == 0.
 type File struct {
 	ID int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
 
@@ -44,16 +40,12 @@ type File struct {
 
 	Format string `json:"format" gorm:"type:varchar(64)"`
 
-	// AssayID owns the file (int64 PK of go_assay). 0 means the file is not
-	// owned by any assay.
-	AssayID int64 `json:"assay_id,string" gorm:"type:bigint;index"`
-
 	// DatasetID is the dataset the file belongs to (int64 PK of go_dataset).
 	// The relation is Dataset -> File 1:N: a file lives in at most one dataset.
 	// 0 means the file is not attached to any dataset (e.g. a DAG node output).
 	DatasetID int64 `json:"dataset_id,string" gorm:"type:bigint;index"`
 
-	// FileKey is the file's key inside its owning assay, e.g. FASTQ_R1 or BAM.
+	// FileKey is the file's key inside its dataset, e.g. FASTQ_R1 or BAM.
 	// Analysis form inputs use it to map the file onto the matching key of
 	// their resolver.accept_formats (see buildParseAnalysisResult).
 	FileKey string `json:"file_key" gorm:"type:varchar(64)"`

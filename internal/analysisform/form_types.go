@@ -7,7 +7,7 @@ package analysisform
 // side to branch on a form item's component kind. Keeping them as constants
 // avoids typo-prone string literals being duplicated across packages.
 const (
-	// CollectedAssaySelect is the table picker over upstream results that projects
+	// FileSelect is the table picker over upstream results that projects
 	// one form field per collected column.
 	FileSelect = "FileSelect"
 

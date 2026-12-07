@@ -12,7 +12,7 @@ import (
 // request_param（形如 `{"handle": {"files": "<id>"}}`）依据脚本表单解析成结构化配方。
 //
 // 它复用静态分析保存时使用的 analysisform.BuildParseAnalysisResult，因此运行期节点与静态分析节点
-// 在 resolved_inputs 上得到的是同一套字段（assay 行、accept_formats 命中的文件路径等）。
+// 在 resolved_inputs 上得到的是同一套字段（文件行、accept_formats 命中的文件路径等）。
 type analysisRequestParser struct {
 	dataService     interfaces.DataService
 	workflowService interfaces.WorkflowService

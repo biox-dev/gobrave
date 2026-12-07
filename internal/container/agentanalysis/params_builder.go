@@ -219,7 +219,7 @@ func cloneParamsMap(in map[string]any) map[string]any {
 }
 
 // missingIOSchemaWarnings 汇总「io_schema 里声明为必填、但 request_param 未提供」的输入名。//
-// 只做提示不做拦截：部分输入依赖上游解析（如 SelectAssay 的 files 句柄），
+// 只做提示不做拦截：部分输入依赖上游解析（如文件选择输入的 files 句柄），
 // 也可能由分析级 params.json 兜底，因此缺失不一定是错误。
 func missingIOSchemaWarnings(formJSONWrap []any, requestParam map[string]any) []string {
 	missing := make([]string, 0)

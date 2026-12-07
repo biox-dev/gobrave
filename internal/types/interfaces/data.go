@@ -64,14 +64,6 @@ type DataService interface {
 	// PK). Every node file is returned, keyed by its own go_file.role (the role
 	// its output_patterns entry declared, defaulted on write).
 	ListFileByProjectIDViaAnalysisNode(ctx context.Context, projectID int64) ([]*types.FileWithDatasetInfo, error)
-	// ListFileByAssayID returns the files owned by one assay; an assay without
-	// files yields an empty slice (not an error).
-	ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error)
-	// ListFileByAssayIDAndRole returns the files owned by one assay, filtered on
-	// the owning assay's role (go_assay.role). An empty roles slice adds no role
-	// condition, so every file of the assay is returned (mirrors
-	// ListAssayByProjectID).
-	ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error)
 	// ListFileByAnalysisNodeID returns the files produced by one DAG analysis
 	// node, resolved through go_file.analysis_node_id -> analysis_nodes.id. A node
 	// without files yields an empty slice (not an error).
@@ -86,32 +78,6 @@ type DataService interface {
 	// (parentID 0 = dataset root) and registers it as a go_file row with
 	// IsDir = true bound to the dataset.
 	CreateDatasetDir(ctx context.Context, datasetID int64, projectID int64, parentID int64, name string) (*types.File, error)
-
-	CreateAssay(ctx context.Context, assay *types.Assay) error
-	GetAssayByID(ctx context.Context, id int64) (*types.Assay, error)
-	UpdateAssay(ctx context.Context, assay *types.Assay) error
-	DeleteAssay(ctx context.Context, id int64) error
-	ListAssay(ctx context.Context) ([]*types.Assay, error)
-	PageAssayByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) (*types.PageResult, error)
-	// ListAssayByProjectID returns the project's assays, resolved through the
-	// project's datasets (go_project_dataset -> go_dataset_assay -> go_assay).
-	// When roles is non-empty the assays are filtered on go_assay.role; an empty
-	// roles slice adds no role condition and returns every assay.
-	ListAssayByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.AssayWithDatasetInfo, error)
-
-	CreateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error
-	GetDatasetAssayByID(ctx context.Context, id int64) (*types.DatasetAssay, error)
-	// GetDatasetAssayByAssayID returns the single dataset binding of one assay,
-	// or gorm.ErrRecordNotFound when the assay is not bound to any dataset yet.
-	GetDatasetAssayByAssayID(ctx context.Context, assayID int64) (*types.DatasetAssay, error)
-	UpdateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error
-	DeleteDatasetAssay(ctx context.Context, id int64) error
-	ListDatasetAssay(ctx context.Context) ([]*types.DatasetAssay, error)
-
-	// ImportAssayTSV bulk-imports the Assay -> File tree from a TSV text scoped
-	// to one dataset, upserting each level by its natural key
-	// (dataset+sample_name+assay_role, assay+file_key).
-	ImportAssayTSV(ctx context.Context, req *types.ImportAssayTSVRequest) (*types.ImportAssayTSVResult, error)
 }
 
 type DataRepository interface {
@@ -137,15 +103,10 @@ type DataRepository interface {
 
 	CreateFile(ctx context.Context, file *types.File) error
 	GetFileByID(ctx context.Context, id int64) (*types.File, error)
-	// GetFileByPathAndAssayID resolves a path to its file row for one assay
-	// (assayID 0 = files that are not owned by any assay). Paths are unique per
-	// assay, not globally.
-	GetFileByPathAndAssayID(ctx context.Context, path string, assayID int64) (*types.File, error)
-	// GetFileByPathAndAssayIDAndDatasetID resolves a path within one dataset
-	// scope (datasetID 0 = files not attached to any dataset). It keeps
-	// dataset imports and adds scoped to the target dataset so a re-run does not
-	// match a row owned by another dataset.
-	GetFileByPathAndAssayIDAndDatasetID(ctx context.Context, path string, assayID int64, datasetID int64) (*types.File, error)
+	// GetFileByPathAndDatasetID resolves a path within one dataset scope
+	// (datasetID 0 = files not attached to any dataset). The dataset relation is
+	// Dataset -> File 1:N, so rows owned by other datasets must not be matched.
+	GetFileByPathAndDatasetID(ctx context.Context, path string, datasetID int64) (*types.File, error)
 	UpdateFile(ctx context.Context, file *types.File) error
 	DeleteFile(ctx context.Context, id int64) error
 	ListFile(ctx context.Context) ([]*types.File, error)
@@ -163,34 +124,12 @@ type DataRepository interface {
 	// row. The dataset relation is Dataset -> File 1:N, so a file lives in at
 	// most one dataset.
 	SetFileDataset(ctx context.Context, id int64, datasetID int64) error
-	ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error)
-	ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error)
 	ListFileByAnalysisNodeID(ctx context.Context, analysisNodeID int64) ([]*types.File, error)
 
 	// ExistsFileByPathInDataset reports whether a file with the given physical
 	// path already belongs to the dataset (go_file.dataset_id + go_file.path).
 	ExistsFileByPathInDataset(ctx context.Context, datasetID int64, path string) (bool, error)
 	WithTransaction(ctx context.Context, fn func(DataRepository) error) error
-
-	CreateAssay(ctx context.Context, assay *types.Assay) error
-	GetAssayByID(ctx context.Context, id int64) (*types.Assay, error)
-	UpdateAssay(ctx context.Context, assay *types.Assay) error
-	DeleteAssay(ctx context.Context, id int64) error
-	ListAssay(ctx context.Context) ([]*types.Assay, error)
-	PageAssayByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) ([]*types.AssayWithDatasetInfo, int64, error)
-	ListAssayByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.AssayWithDatasetInfo, error)
-
-	CreateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error
-	GetDatasetAssayByID(ctx context.Context, id int64) (*types.DatasetAssay, error)
-	GetDatasetAssayByAssayID(ctx context.Context, assayID int64) (*types.DatasetAssay, error)
-	UpdateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error
-	DeleteDatasetAssay(ctx context.Context, id int64) error
-	ListDatasetAssay(ctx context.Context) ([]*types.DatasetAssay, error)
-
-	// Import lookups: resolve each hierarchy level by its natural key so the TSV
-	// importer can decide between insert and update.
-	GetAssayByNameAndDatasetID(ctx context.Context, datasetID int64, sampleName string, role types.Role) (*types.Assay, error)
-	GetFileByAssayIDAndFileKey(ctx context.Context, assayID int64, fileKey string) (*types.File, error)
 
 	// GetFileByAnalysisNodeIDAndFileKey resolves a file produced by a DAG node by
 	// the node it belongs to and its file key, so the completion path can upsert
@@ -199,17 +138,11 @@ type DataRepository interface {
 
 	// SampleName is only unique inside a dataset (per role), so the uniqueness
 	// check below is dataset-scoped instead of global.
-	//
-	// ExistsAssayNameInDataset reports whether another assay with the same
-	// sample_name + role (excluding excludeAssayID) is bound to datasetID.
-	ExistsAssayNameInDataset(ctx context.Context, datasetID int64, sampleName string, role types.Role, excludeAssayID int64) (bool, error)
 
 	ExistsProjectByID(ctx context.Context, id int64) (bool, error)
 	ExistsDatasetByID(ctx context.Context, id int64) (bool, error)
 	ExistsFileByID(ctx context.Context, id int64) (bool, error)
-	ExistsAssayByID(ctx context.Context, id int64) (bool, error)
 
 	DeleteDatasetWithRelations(ctx context.Context, id int64) error
 	DeleteFileWithRelations(ctx context.Context, id int64) error
-	DeleteAssayWithRelations(ctx context.Context, id int64) error
 }

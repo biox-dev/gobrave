@@ -346,10 +346,9 @@ func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string,
 		size = info.Size()
 	}
 
-	// Files registered outside of any assay share the assayID 0 scope. The lookup
-	// is scoped to this dataset so a re-import is idempotent and never matches a
-	// row owned by another dataset.
-	file, err := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, datasetID)
+	// The lookup is scoped to this dataset so a re-import is idempotent and never
+	// matches a row owned by another dataset.
+	file, err := s.dataRepo.GetFileByPathAndDatasetID(ctx, resolvedPath, datasetID)
 	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 		return 0, false, err
 	}
@@ -358,7 +357,7 @@ func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string,
 	if file == nil {
 		// Claim an unbound row with the same path when one exists (rows created
 		// before the dataset relation moved onto go_file.dataset_id).
-		unbound, lookupErr := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, 0)
+		unbound, lookupErr := s.dataRepo.GetFileByPathAndDatasetID(ctx, resolvedPath, 0)
 		switch {
 		case lookupErr == nil:
 			if err := s.dataRepo.SetFileDataset(ctx, unbound.ID, datasetID); err != nil {
@@ -634,36 +633,17 @@ func (s *dataService) ListProjectDataset(ctx context.Context) ([]*types.ProjectD
 	return s.dataRepo.ListProjectDataset(ctx)
 }
 
-// ensureFileAssayExists verifies the owning assay of a file. assayID 0 means the
-// file is not owned by any assay (dataset-only attachment) and is always valid.
-func (s *dataService) ensureFileAssayExists(ctx context.Context, assayID int64) error {
-	if assayID == 0 {
-		return nil
-	}
-	exists, err := s.dataRepo.ExistsAssayByID(ctx, assayID)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
-}
-
 func (s *dataService) CreateFile(ctx context.Context, file *types.File) error {
-	if err := s.ensureFileAssayExists(ctx, file.AssayID); err != nil {
-		return err
-	}
 	if strings.TrimSpace(file.Path) == "" {
 		return apperrors.NewValidationError("path is required")
 	}
 
-	// A path may only be registered once per assay scope. Two rows for the same
-	// (path, assay_id) would make the assay own the same file twice and the
+	// A path may only be registered once per dataset scope. Two rows for the same
+	// (path, dataset_id) would make the dataset own the same file twice and the
 	// analysis input resolver would pick one of them at random.
-	_, err := s.dataRepo.GetFileByPathAndAssayID(ctx, file.Path, file.AssayID)
+	_, err := s.dataRepo.GetFileByPathAndDatasetID(ctx, file.Path, file.DatasetID)
 	if err == nil {
-		return apperrors.NewConflictError("file already registered for this assay: " + file.Path)
+		return apperrors.NewConflictError("file already registered for this dataset: " + file.Path)
 	}
 	if !stderrs.Is(err, gorm.ErrRecordNotFound) {
 		return err
@@ -679,9 +659,6 @@ func (s *dataService) GetFileByID(ctx context.Context, id int64) (*types.File, e
 func (s *dataService) UpdateFile(ctx context.Context, file *types.File) error {
 	_, err := s.dataRepo.GetFileByID(ctx, file.ID)
 	if err != nil {
-		return err
-	}
-	if err := s.ensureFileAssayExists(ctx, file.AssayID); err != nil {
 		return err
 	}
 	return s.dataRepo.UpdateFile(ctx, file)
@@ -705,14 +682,6 @@ func (s *dataService) ListFileByProjectID(ctx context.Context, projectID int64, 
 
 func (s *dataService) ListFileByProjectIDViaAnalysisNode(ctx context.Context, projectID int64) ([]*types.FileWithDatasetInfo, error) {
 	return s.dataRepo.ListFileByProjectIDViaAnalysisNode(ctx, projectID)
-}
-
-func (s *dataService) ListFileByAssayID(ctx context.Context, assayID int64) ([]*types.File, error) {
-	return s.dataRepo.ListFileByAssayID(ctx, assayID)
-}
-
-func (s *dataService) ListFileByAssayIDAndRole(ctx context.Context, assayID int64, roles []types.Role) ([]*types.File, error) {
-	return s.dataRepo.ListFileByAssayIDAndRole(ctx, assayID, roles)
 }
 
 func (s *dataService) ListFileByAnalysisNodeID(ctx context.Context, analysisNodeID int64) ([]*types.File, error) {
@@ -836,17 +805,15 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 		role = types.RoleDefault
 	}
 
-	// Files are assay-private: a path registered outside of any assay (assayID 0)
-	// is a distinct row from an assay-owned one, so the lookup is assay-scoped.
-	// It is also dataset-scoped: a file lives in at most one dataset
+	// It is dataset-scoped: a file lives in at most one dataset
 	// (go_file.dataset_id), so a row owned by another dataset is never reused.
-	file, err := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, req.DatasetID)
+	file, err := s.dataRepo.GetFileByPathAndDatasetID(ctx, resolvedPath, req.DatasetID)
 	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 	if file == nil {
 		// Claim an unbound row with the same path when one exists.
-		unbound, lookupErr := s.dataRepo.GetFileByPathAndAssayIDAndDatasetID(ctx, resolvedPath, 0, 0)
+		unbound, lookupErr := s.dataRepo.GetFileByPathAndDatasetID(ctx, resolvedPath, 0)
 		switch {
 		case lookupErr == nil:
 			file = unbound
@@ -1059,7 +1026,7 @@ func (s *dataService) CreateDatasetDir(ctx context.Context, datasetID int64, pro
 		IsDir:     true,
 	}
 	err = s.dataRepo.WithTransaction(ctx, func(tx interfaces.DataRepository) error {
-		existing, err := tx.GetFileByPathAndAssayIDAndDatasetID(ctx, destPath, 0, datasetID)
+		existing, err := tx.GetFileByPathAndDatasetID(ctx, destPath, datasetID)
 		if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -1067,7 +1034,7 @@ func (s *dataService) CreateDatasetDir(ctx context.Context, datasetID int64, pro
 			return apperrors.NewConflictError("folder already exists")
 		}
 
-		unbound, err := tx.GetFileByPathAndAssayIDAndDatasetID(ctx, destPath, 0, 0)
+		unbound, err := tx.GetFileByPathAndDatasetID(ctx, destPath, 0)
 		if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -1095,403 +1062,6 @@ func (s *dataService) CreateDatasetDir(ctx context.Context, datasetID int64, pro
 	}
 
 	return file, nil
-}
-
-func (s *dataService) CreateAssay(ctx context.Context, assay *types.Assay) error {
-	assay.SampleName = strings.TrimSpace(assay.SampleName)
-	if assay.SampleName == "" {
-		return apperrors.NewValidationError("sample_name is required")
-	}
-
-	return s.dataRepo.CreateAssay(ctx, assay)
-}
-
-func (s *dataService) GetAssayByID(ctx context.Context, id int64) (*types.Assay, error) {
-	return s.dataRepo.GetAssayByID(ctx, id)
-}
-
-func (s *dataService) UpdateAssay(ctx context.Context, assay *types.Assay) error {
-	if _, err := s.dataRepo.GetAssayByID(ctx, assay.ID); err != nil {
-		return err
-	}
-
-	assay.SampleName = strings.TrimSpace(assay.SampleName)
-	if assay.SampleName == "" {
-		return apperrors.NewValidationError("sample_name is required")
-	}
-
-	return s.dataRepo.UpdateAssay(ctx, assay)
-}
-
-func (s *dataService) DeleteAssay(ctx context.Context, id int64) error {
-	_, err := s.dataRepo.GetAssayByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.dataRepo.DeleteAssayWithRelations(ctx, id)
-}
-
-func (s *dataService) ListAssay(ctx context.Context) ([]*types.Assay, error) {
-	return s.dataRepo.ListAssay(ctx)
-}
-
-func (s *dataService) PageAssayByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64) (*types.PageResult, error) {
-	if pagination == nil {
-		pagination = &types.Pagination{}
-	}
-
-	items, total, err := s.dataRepo.PageAssayByProjectID(ctx, pagination, projectID)
-	if err != nil {
-		return nil, err
-	}
-
-	return types.NewPageResult(total, pagination, items), nil
-}
-
-func (s *dataService) ListAssayByProjectID(ctx context.Context, projectID int64, roles []types.Role) ([]*types.AssayWithDatasetInfo, error) {
-	return s.dataRepo.ListAssayByProjectID(ctx, projectID, roles)
-}
-
-func (s *dataService) CreateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error {
-	datasetExists, err := s.dataRepo.ExistsDatasetByID(ctx, datasetAssay.DatasetID)
-	if err != nil {
-		return err
-	}
-	if !datasetExists {
-		return gorm.ErrRecordNotFound
-	}
-
-	assay, err := s.dataRepo.GetAssayByID(ctx, datasetAssay.AssayID)
-	if err != nil {
-		return err
-	}
-
-	// sample_name (+ role) is only unique inside a dataset, so binding is where a
-	// duplicate within the same dataset is rejected (the DB index is not unique).
-	if err := s.ensureAssayNameUniqueInDataset(ctx, datasetAssay.DatasetID, assay.SampleName, assay.Role, 0); err != nil {
-		return err
-	}
-
-	return s.dataRepo.CreateDatasetAssay(ctx, datasetAssay)
-}
-
-// ensureAssayNameUniqueInDataset enforces that sample_name + role is unique
-// inside one dataset (excluding excludeAssayID). The same name may exist in
-// other datasets.
-func (s *dataService) ensureAssayNameUniqueInDataset(ctx context.Context, datasetID int64, sampleName string, role types.Role, excludeAssayID int64) error {
-	exists, err := s.dataRepo.ExistsAssayNameInDataset(ctx, datasetID, sampleName, role, excludeAssayID)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return apperrors.NewConflictError("sample_name already exists in this dataset: " + sampleName)
-	}
-	return nil
-}
-
-func (s *dataService) GetDatasetAssayByID(ctx context.Context, id int64) (*types.DatasetAssay, error) {
-	return s.dataRepo.GetDatasetAssayByID(ctx, id)
-}
-
-func (s *dataService) GetDatasetAssayByAssayID(ctx context.Context, assayID int64) (*types.DatasetAssay, error) {
-	return s.dataRepo.GetDatasetAssayByAssayID(ctx, assayID)
-}
-
-func (s *dataService) UpdateDatasetAssay(ctx context.Context, datasetAssay *types.DatasetAssay) error {
-	_, err := s.dataRepo.GetDatasetAssayByID(ctx, datasetAssay.ID)
-	if err != nil {
-		return err
-	}
-
-	datasetExists, err := s.dataRepo.ExistsDatasetByID(ctx, datasetAssay.DatasetID)
-	if err != nil {
-		return err
-	}
-	if !datasetExists {
-		return gorm.ErrRecordNotFound
-	}
-
-	assay, err := s.dataRepo.GetAssayByID(ctx, datasetAssay.AssayID)
-	if err != nil {
-		return err
-	}
-
-	if err := s.ensureAssayNameUniqueInDataset(ctx, datasetAssay.DatasetID, assay.SampleName, assay.Role, assay.ID); err != nil {
-		return err
-	}
-
-	return s.dataRepo.UpdateDatasetAssay(ctx, datasetAssay)
-}
-
-func (s *dataService) DeleteDatasetAssay(ctx context.Context, id int64) error {
-	_, err := s.dataRepo.GetDatasetAssayByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.dataRepo.DeleteDatasetAssay(ctx, id)
-}
-
-func (s *dataService) ListDatasetAssay(ctx context.Context) ([]*types.DatasetAssay, error) {
-	return s.dataRepo.ListDatasetAssay(ctx)
-}
-
-// importAssayColumns maps a TSV column name to the Assay field it fills. Note
-// that sample_name + assay_role is the assay's natural key inside a dataset.
-// assay_desc is optional; omitting the column leaves Assay.Description as-is.
-var importAssayColumns = map[string]func(*types.Assay, string){
-	"sample_name": func(a *types.Assay, v string) { a.SampleName = v },
-	"assay_type":  func(a *types.Assay, v string) { a.AssayType = v },
-	"assay_role":  func(a *types.Assay, v string) { a.Role = types.NormalizeRole(v) },
-	"platform":    func(a *types.Assay, v string) { a.Platform = v },
-	"library_id":  func(a *types.Assay, v string) { a.LibraryID = v },
-	"metadata":    func(a *types.Assay, v string) { a.Metadata = v },
-	"assay_desc":  func(a *types.Assay, v string) { a.Description = v },
-}
-
-// importIgnoredColumns lists TSV columns that used to configure the removed
-// Sample entity. They are neither Assay fields nor files, so they are skipped
-// instead of silently becoming file columns.
-var importIgnoredColumns = map[string]struct{}{
-	"sample_desc": {},
-	"tissue":      {},
-	"cell_type":   {},
-}
-
-// ImportAssayTSV imports a TSV table into one dataset, upserting the whole
-// Assay -> File tree per row:
-//
-//	dataset + sample_name + assay_role -> Assay (create+bind, or update)
-//	assay_id + <file column>           -> File  (create, or update; FileKey = column)
-//
-// The header names the columns; columns not mapped to an Assay field are File
-// columns, so new file keys need no code change. The run is transactional: any
-// invalid row rolls the whole import back.
-func (s *dataService) ImportAssayTSV(ctx context.Context, req *types.ImportAssayTSVRequest) (*types.ImportAssayTSVResult, error) {
-	if req == nil {
-		return nil, apperrors.NewValidationError("request is required")
-	}
-	if req.DatasetID == 0 {
-		return nil, apperrors.NewValidationError("dataset_id is required")
-	}
-	if strings.TrimSpace(req.Content) == "" {
-		return nil, apperrors.NewValidationError("content is required")
-	}
-
-	importDataset, err := s.dataRepo.GetDatasetByID(ctx, req.DatasetID)
-	if err != nil {
-		return nil, err
-	}
-
-	header, rows := parseTSV(req.Content)
-	if len(header) == 0 {
-		return nil, apperrors.NewValidationError("tsv header is empty")
-	}
-
-	colIndex := make(map[string]int, len(header))
-	for i, name := range header {
-		if name = strings.TrimSpace(name); name != "" {
-			colIndex[name] = i
-		}
-	}
-	for _, required := range []string{"sample_name"} {
-		if _, ok := colIndex[required]; !ok {
-			return nil, apperrors.NewValidationError("tsv is missing required column: " + required)
-		}
-	}
-
-	// Every column that is not an Assay field is a File column
-	// whose key is the column name (kept in header order for stable results).
-	fileColumns := make([]string, 0, len(header))
-	for _, name := range header {
-		name = strings.TrimSpace(name)
-		if name == "" || isImportEntityColumn(name) {
-			continue
-		}
-		fileColumns = append(fileColumns, name)
-	}
-
-	// Organize the dataset workspace so imported files have a home even though
-	// the TSV paths themselves are referenced in place (not copied).
-	if req.ProjectID != 0 && strings.TrimSpace(s.baseDir) != "" && importDataset != nil {
-		if absBaseDir, err := utils.ResolveExternalPath(s.baseDir); err == nil && absBaseDir != "" {
-			if err := os.MkdirAll(importDataset.WorkspaceDir(absBaseDir, req.ProjectID), 0755); err != nil {
-				return nil, fmt.Errorf("failed to create dataset directory: %w", err)
-			}
-		}
-	}
-
-	result := &types.ImportAssayTSVResult{}
-	err = s.dataRepo.WithTransaction(ctx, func(tx interfaces.DataRepository) error {
-		for i, fields := range rows {
-			row := importRowMap(colIndex, fields)
-			sampleName := strings.TrimSpace(row["sample_name"])
-			if sampleName == "" {
-				return apperrors.NewValidationError(
-					fmt.Sprintf("tsv row %d: sample_name is required", i+2))
-			}
-
-			assay, err := upsertImportAssay(ctx, tx, req.DatasetID, sampleName, row["assay_role"], row, result)
-			if err != nil {
-				return err
-			}
-			for _, fileKey := range fileColumns {
-				if err := upsertImportFile(ctx, tx, assay.ID, fileKey, strings.TrimSpace(row[fileKey]), result); err != nil {
-					return err
-				}
-			}
-			result.Rows++
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-// isImportEntityColumn reports whether a TSV column is consumed by the Assay
-// setter map (and is therefore not a File column). Legacy Sample columns are
-// treated the same way so they never turn into files.
-func isImportEntityColumn(name string) bool {
-	if _, ok := importAssayColumns[name]; ok {
-		return true
-	}
-	if _, ok := importIgnoredColumns[name]; ok {
-		return true
-	}
-	return false
-}
-
-// parseTSV splits TSV text into its header and data rows. CRLF is normalised to
-// LF and blank lines are ignored; the separator stays a tab so values containing
-// spaces survive.
-func parseTSV(content string) (header []string, rows [][]string) {
-	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		if header == nil {
-			header = fields
-			continue
-		}
-		rows = append(rows, fields)
-	}
-	return header, rows
-}
-
-// importRowMap projects one data row onto the header column names, padding
-// missing trailing cells with empty strings.
-func importRowMap(colIndex map[string]int, fields []string) map[string]string {
-	row := make(map[string]string, len(colIndex))
-	for name, idx := range colIndex {
-		if idx < len(fields) {
-			row[name] = fields[idx]
-		} else {
-			row[name] = ""
-		}
-	}
-	return row
-}
-
-// applyImportColumns applies every column present in row onto the entity via the
-// setter map, so importing another field is just adding it to that map.
-func applyImportColumns[T any](entity *T, row map[string]string, setters map[string]func(*T, string)) {
-	for column, set := range setters {
-		if value, ok := row[column]; ok {
-			set(entity, strings.TrimSpace(value))
-		}
-	}
-}
-
-// upsertImportAssay resolves an assay by dataset + sample_name + role, creating
-// it (plus its go_dataset_assay binding) when missing and updating it otherwise.
-func upsertImportAssay(ctx context.Context, repo interfaces.DataRepository, datasetID int64, sampleName string, rawRole string, row map[string]string, result *types.ImportAssayTSVResult) (*types.Assay, error) {
-	role := types.NormalizeRole(rawRole)
-	if role == "" {
-		role = types.RoleDefault
-	}
-	assay, err := repo.GetAssayByNameAndDatasetID(ctx, datasetID, sampleName, role)
-	switch {
-	case err == nil:
-		applyImportColumns(assay, row, importAssayColumns)
-		assay.SampleName = sampleName
-		assay.Role = role
-		if err := repo.UpdateAssay(ctx, assay); err != nil {
-			return nil, err
-		}
-		result.AssaysUpdated++
-		return assay, nil
-	case stderrs.Is(err, gorm.ErrRecordNotFound):
-		// sample_name + role is unique inside a dataset, so another assay in the
-		// same dataset cannot already hold it.
-		exists, err := repo.ExistsAssayNameInDataset(ctx, datasetID, sampleName, role, 0)
-		if err != nil {
-			return nil, err
-		}
-		if exists {
-			return nil, apperrors.NewConflictError(
-				fmt.Sprintf("sample_name already exists in dataset %d: %s", datasetID, sampleName))
-		}
-
-		assay = &types.Assay{}
-		applyImportColumns(assay, row, importAssayColumns)
-		assay.SampleName = sampleName
-		assay.Role = role
-		if err := repo.CreateAssay(ctx, assay); err != nil {
-			return nil, err
-		}
-		if err := repo.CreateDatasetAssay(ctx, &types.DatasetAssay{
-			DatasetID: datasetID,
-			AssayID:   assay.ID,
-		}); err != nil {
-			return nil, err
-		}
-		result.AssaysCreated++
-		return assay, nil
-	default:
-		return nil, err
-	}
-}
-
-// upsertImportFile resolves a file by assay + fileKey (the TSV column name),
-// creating it when missing and re-pointing it when the path changed. The stored
-// path is the value from the TSV (referenced in place, not copied); file_name and
-// format are derived from it so the file table stays self-describing.
-func upsertImportFile(ctx context.Context, repo interfaces.DataRepository, assayID int64, fileKey, path string, result *types.ImportAssayTSVResult) error {
-	if path == "" {
-		return nil
-	}
-
-	file, err := repo.GetFileByAssayIDAndFileKey(ctx, assayID, fileKey)
-	switch {
-	case err == nil:
-		file.Path = path
-		file.FileName = filepath.Base(path)
-		file.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-		if err := repo.UpdateFile(ctx, file); err != nil {
-			return err
-		}
-		result.FilesUpdated++
-		return nil
-	case stderrs.Is(err, gorm.ErrRecordNotFound):
-		file = &types.File{
-			FileName: filepath.Base(path),
-			Path:     path,
-			Format:   strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
-			AssayID:  assayID,
-			FileKey:  fileKey,
-			Storage:  "LOCAL",
-		}
-		if err := repo.CreateFile(ctx, file); err != nil {
-			return err
-		}
-		result.FilesCreated++
-		return nil
-	default:
-		return err
-	}
 }
 
 // copyFile copies src to dst, preserving permissions but not timestamps.

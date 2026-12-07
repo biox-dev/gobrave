@@ -3,12 +3,11 @@ package utils
 import "strings"
 
 // AcceptFormats 读取 form item 的 `resolver.accept_formats`，也就是这个输入接受哪些
-// 角色（`input_type=assay` 匹配 `go_assay.role`，`input_type=file` 匹配
-// `go_file.role`）。返回去空白、去重后的角色列表并保持声明顺序；
+// 角色（匹配 `go_file.role`）。返回去空白、去重后的角色列表并保持声明顺序；
 // form item / resolver / accept_formats 缺失或类型不对时返回 nil。
 //
 // 约定：返回空切片（nil）表示“没有声明角色”，调用方据此决定是“不过滤”还是“没有候选”，
-// 例如 ListAssayByProjectID 收到空 roles 时不加 role 条件。
+// 例如 ListFileByProjectID 收到空 roles 时不加 role 条件。
 func AcceptFormats(formItem map[string]interface{}) []string {
 	if formItem == nil {
 		return nil

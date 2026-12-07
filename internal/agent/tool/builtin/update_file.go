@@ -55,7 +55,7 @@ func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 			"file_name":   tool.StringProperty("新的展示文件名。留空表示不修改。"),
 			"path":        tool.StringProperty("新的物理路径。留空表示不修改（仅改数据库记录，不移动物理文件）。"),
 			"format":      tool.StringProperty("新的文件格式（如 bam / vcf / csv）。留空表示不修改。"),
-			"file_key":    tool.StringProperty("新的 file_key（文件在其 assay 内的键，如 FASTQ_R1 / BAM）。留空表示不修改。"),
+			"file_key":    tool.StringProperty("新的 file_key（文件在数据集内的键，如 FASTQ_R1 / BAM）。留空表示不修改。"),
 			"role":        tool.StringProperty("新的角色（go_file.role），可选值 DEFAULT / TABLE / DATABASE。留空表示不修改。"),
 			"storage":     tool.StringProperty("新的存储类型（如 LOCAL）。留空表示不修改。"),
 			"description": tool.StringProperty("新的文件描述。留空表示不修改。"),
