@@ -25,6 +25,10 @@ type WorkflowService interface {
 	GetWorkflowVisByWorkflow(ctx context.Context, workflow *types.Workflow) (map[string]any, error)
 	// GetWorkflowVisByWorkflowID 按工作流主键（int64）返回可视化 DAG。
 	GetWorkflowVisByWorkflowID(ctx context.Context, workflowID int64) (map[string]any, error)
+	// GetWorkflowVisForEditor 返回面向画布编辑器的可视化 DAG：在原始 dag_definition 基础上
+	// 补充仅用于展示的工作流输入节点与输入边，并为缺失 id 的 edge 派生 id。
+	// 该结果不得写回 dag_definition；运行时编译仍使用 GetWorkflowVisByWorkflow(ID)。
+	GetWorkflowVisForEditor(ctx context.Context, workflow *types.Workflow) (map[string]any, error)
 	PageWorkflow(ctx context.Context, pagination *types.Pagination, query *types.WorkflowPageQuery) ([]*types.Workflow, int64, error)
 	ExistsWorkflowInProjectByWorkflowID(ctx context.Context, projectID int64, workflowID string) (*types.Workflow, error)
 	PageScript(ctx context.Context, pagination *types.Pagination, query *types.ScriptPageQuery) ([]*types.Script, int64, error)

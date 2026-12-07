@@ -806,8 +806,17 @@ func (h *WorkflowHandler) GetWorkflowVis(c *gin.Context) {
 	}
 
 	findWorkflow, err := h.workflowService.GetWorkflowByID(c.Request.Context(), workflowID)
+	if err != nil {
+		if stderrs.Is(err, gorm.ErrRecordNotFound) {
+			c.Error(errors.NewNotFoundError("workflow not found"))
+			return
+		}
+		c.Error(errors.NewInternalServerError("failed to get workflow").WithDetails(err.Error()))
+		return
+	}
 
-	dagDefinition, err := h.workflowService.GetWorkflowVisByWorkflow(c.Request.Context(), findWorkflow)
+	// 面向画布的视图：额外补充工作流输入节点与输入边（仅展示，不落盘）。
+	dagDefinition, err := h.workflowService.GetWorkflowVisForEditor(c.Request.Context(), findWorkflow)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("workflow not found"))

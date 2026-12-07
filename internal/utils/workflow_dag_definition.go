@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -37,7 +38,16 @@ func ReadWorkflowDagDefinition(baseDir string, projectID int64, workflowID strin
 	return readDagDefinition(WorkflowDagDefinitionPath(baseDir, projectID, workflowID))
 }
 
+// WorkflowInputNodePrefix 是可视化视图注入的工作流输入节点保留 id 前缀。
+// 这类节点/边只用于画布展示，不属于 dag_definition 的持久化结构。
+const WorkflowInputNodePrefix = "__workflow_input__"
+
 // writeDagDefinitionFile 将 dag_definition 内容格式化（两空格缩进）后写入指定路径。
+//
+// 落盘前先做 normalizeDagDefinition 清理：
+//   - 剔除 edge.id（可从 source/sourceHandle/target/targetHandle 派生，不必持久化）；
+//   - 剔除带 virtual:true 标记或 id 命中文档输入节点保留前缀的虚拟节点/边
+//     （这些由可视化接口按需生成，写回会污染定义）。
 //
 // 格式化走 utils.FormatJSONIndent：只重排空白，保留原始键顺序与数字字面量，
 // 这样前端压缩过的 JSON 落盘后是可读、易 diff 的格式（git 提交时 diff 才稳定）。
@@ -47,11 +57,108 @@ func writeDagDefinitionFile(path, content string) error {
 	if strings.TrimSpace(content) == "" {
 		return nil
 	}
-	formatted, err := FormatJSONIndent([]byte(content))
+	normalized := normalizeDagDefinition([]byte(content))
+	formatted, err := FormatJSONIndent(normalized)
 	if err != nil {
 		return fmt.Errorf("invalid dag_definition json: %w", err)
 	}
 	return WriteFileEnsureDir(path, formatted)
+}
+
+// normalizeDagDefinition 清理 dag_definition 中不应持久化的字段。
+// 内容不是合法 JSON（或无需清理）时原样返回，交给 FormatJSONIndent 做校验/格式化。
+func normalizeDagDefinition(raw []byte) []byte {
+	var dag map[string]any
+	if err := json.Unmarshal(raw, &dag); err != nil {
+		return raw
+	}
+
+	changed := false
+
+	if nodes, ok := dag["nodes"].([]any); ok {
+		kept := make([]any, 0, len(nodes))
+		nodeChanged := false
+		for _, nodeAny := range nodes {
+			node, ok := nodeAny.(map[string]any)
+			if !ok {
+				kept = append(kept, nodeAny)
+				continue
+			}
+			if dagFlagTrue(node["virtual"]) || strings.HasPrefix(dagNodeID(node), WorkflowInputNodePrefix) {
+				nodeChanged = true
+				continue
+			}
+			kept = append(kept, nodeAny)
+		}
+		if nodeChanged {
+			dag["nodes"] = kept
+			changed = true
+		}
+	}
+
+	if edges, ok := dag["edges"].([]any); ok {
+		kept := make([]any, 0, len(edges))
+		edgeChanged := false
+		for _, edgeAny := range edges {
+			edge, ok := edgeAny.(map[string]any)
+			if !ok {
+				kept = append(kept, edgeAny)
+				continue
+			}
+			source := strings.TrimSpace(fmt.Sprintf("%v", edge["source"]))
+			target := strings.TrimSpace(fmt.Sprintf("%v", edge["target"]))
+			if dagFlagTrue(edge["virtual"]) ||
+				strings.HasPrefix(source, WorkflowInputNodePrefix) ||
+				strings.HasPrefix(target, WorkflowInputNodePrefix) {
+				edgeChanged = true
+				continue
+			}
+			if _, exists := edge["id"]; exists {
+				delete(edge, "id")
+				edgeChanged = true
+			}
+			kept = append(kept, edgeAny)
+		}
+		if edgeChanged {
+			dag["edges"] = kept
+			changed = true
+		}
+	}
+
+	if !changed {
+		return raw
+	}
+
+	// 用 Encoder 关闭 HTML 转义，避免把节点名里的 <、>、& 改写成 \u003c 之类，
+	// 保持与原始定义一致的文本内容（后续 FormatJSONIndent 只负责缩进）。
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(dag); err != nil {
+		return raw
+	}
+	return bytes.TrimSpace(buf.Bytes())
+}
+
+func dagNodeID(node map[string]any) string {
+	for _, key := range []string{"id", "node_id"} {
+		value := strings.TrimSpace(fmt.Sprintf("%v", node[key]))
+		if value != "" && value != "<nil>" {
+			return value
+		}
+	}
+	return ""
+}
+
+func dagFlagTrue(v any) bool {
+	switch value := v.(type) {
+	case bool:
+		return value
+	case string:
+		return strings.EqualFold(strings.TrimSpace(value), "true")
+	default:
+		return false
+	}
 }
 
 // readDagDefinitionFile 读取指定路径下 dag_definition.json 的原始内容。
