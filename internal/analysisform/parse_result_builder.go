@@ -51,11 +51,29 @@ func BuildParseAnalysisResult(
 	groupsName := make(map[string]interface{})
 	reGroupsName := make(map[string]interface{})
 	colors := make(map[string]interface{})
+	// groupKeys 是脚本实际遍历的 inputs：普通表单项就是自身的 name，
+	// 而 DatasetSelect 是「一个表单项展开成多列」（name=reads，columns=["reads1","reads2"]），
+	// 因此要按列展开，groups / groups_name / colors 才与脚本读取的键一致。
+	groupKeys := make([]string, 0, len(queryNames))
 	for _, key := range queryNames {
 		value, exists := requestParam[key]
+		formItem := queryNameDict[key]
+		if anyToString(formItem["type"]) == DatasetSelect {
+			if !exists {
+				continue
+			}
+			for _, column := range datasetSelectColumns(formItem, value) {
+				groupKeys = append(groupKeys, column)
+				groupsName[column] = "-"
+				reGroupsName[column] = "-"
+				colors[column] = "-"
+			}
+			continue
+		}
 		if !exists {
 			continue
 		}
+		groupKeys = append(groupKeys, key)
 		groupsName[key] = getGroupName(value)
 		reGroupsName[key] = getReGroupName(value)
 		colors[key] = getColor(value)
@@ -99,7 +117,7 @@ func BuildParseAnalysisResult(
 	result["colors"] = colors
 	result["groups_name"] = groupsName
 	result["re_groups_name"] = reGroupsName
-	result["groups"] = queryNames
+	result["groups"] = groupKeys
 	result["pipeline_dir"] = strings.TrimSpace(os.Getenv("PIPELINE_DIR"))
 
 	return result, nil
@@ -116,6 +134,26 @@ func buildAnalysisDictFromDB(
 
 	for _, key := range queryNames {
 		formItem := queryNameDict[key]
+
+		// DatasetSelect：一个表单项（name=reads）用通配模式从所选数据集里挑出
+		// 成对文件（reads1 / reads2 ...），按样本展开成数组，每行一个样本。
+		// 它不依赖 input_type=file，因此在类型判断前先处理。
+		if anyToString(formItem["type"]) == DatasetSelect {
+			rawValue, exists := requestParam[key]
+			if !exists {
+				continue
+			}
+			resolved, err := resolveDatasetSelectValue(ctx, dataService, formItem, rawValue)
+			if err != nil {
+				return nil, fmt.Errorf("resolve dataset select %s failed: %w", key, err)
+			}
+			if resolved == nil {
+				continue
+			}
+			result[key] = resolved
+			continue
+		}
+
 		inputType := strings.TrimSpace(anyToString(formItem["input_type"]))
 		if inputType == "assay" {
 			rawValue, exists := requestParam[key]
@@ -476,6 +514,188 @@ func buildCompatAnalysisResultItem(file *types.File) map[string]interface{} {
 	}
 }
 
+// datasetSelectColumns 返回 DatasetSelect 需要解析的列（reads1 / reads2 ...）。
+// 优先使用 io_schema 声明的 columns（顺序即 form 渲染顺序）；未声明时退回
+// request_param 里的模式键，保证旧数据也能解析。
+func datasetSelectColumns(formItem map[string]interface{}, rawValue interface{}) []string {
+	columns := make([]string, 0, 8)
+	seen := make(map[string]struct{})
+	for _, column := range toInterfaceSlice(formItem["columns"]) {
+		name := strings.TrimSpace(anyToString(column))
+		if name == "" {
+			continue
+		}
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		seen[name] = struct{}{}
+		columns = append(columns, name)
+	}
+	if len(columns) > 0 {
+		return columns
+	}
+
+	raw, ok := rawValue.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	keys := make([]string, 0, len(raw))
+	for key, value := range raw {
+		switch key {
+		case "dataset", "dataset_id", "dataset_name":
+			continue
+		}
+		if len(datasetColumnPatterns(value)) == 0 {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// datasetColumnPatterns 归一化一个列的通配模式：支持单个字符串或字符串数组。
+func datasetColumnPatterns(value interface{}) []string {
+	switch v := value.(type) {
+	case string:
+		if pattern := strings.TrimSpace(v); pattern != "" {
+			return []string{pattern}
+		}
+	case []string:
+		patterns := make([]string, 0, len(v))
+		for _, item := range v {
+			if pattern := strings.TrimSpace(item); pattern != "" {
+				patterns = append(patterns, pattern)
+			}
+		}
+		return patterns
+	case []interface{}:
+		patterns := make([]string, 0, len(v))
+		for _, item := range v {
+			if pattern := strings.TrimSpace(anyToString(item)); pattern != "" {
+				patterns = append(patterns, pattern)
+			}
+		}
+		return patterns
+	}
+	return nil
+}
+
+// resolveDatasetSelectValue 把 DatasetSelect 的值
+// （{"dataset": "<id>", "reads1": "*_R1.fq.gz", "reads2": "*_R2.fq.gz"}）
+// 解析成「每个样本一条」的数组：
+//
+//	reads: [{"reads1": {...}, "reads2": {...}}, ...]
+//
+// 每个模式捕获到的通配文本作为样本键，把同一键在各列命中的文件配成一行。
+func resolveDatasetSelectValue(
+	ctx context.Context,
+	dataService interfaces.DataService,
+	formItem map[string]interface{},
+	rawValue interface{},
+) (interface{}, error) {
+	request, ok := rawValue.(map[string]interface{})
+	if !ok {
+		return nil, nil
+	}
+
+	datasetID := int64(0)
+	for _, key := range []string{"dataset", "dataset_id"} {
+		raw := strings.TrimSpace(anyToString(request[key]))
+		if raw == "" {
+			continue
+		}
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			continue
+		}
+		datasetID = parsed
+		break
+	}
+	if datasetID <= 0 {
+		return nil, nil
+	}
+
+	columns := datasetSelectColumns(formItem, rawValue)
+	if len(columns) == 0 {
+		return nil, nil
+	}
+
+	patterns := make(map[string][]string, len(columns))
+	for _, column := range columns {
+		patterns[column] = datasetColumnPatterns(request[column])
+	}
+
+	files, err := dataService.ListDatasetFiles(ctx, datasetID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]string, 0, len(files))
+	byName := make(map[string]*types.FileWithDatasetInfo, len(files))
+	for _, file := range files {
+		if file == nil || file.IsDir {
+			continue
+		}
+		name := utils.FileMatchName(file.Path, file.FileName)
+		if name == "" {
+			continue
+		}
+		if _, exists := byName[name]; exists {
+			continue
+		}
+		byName[name] = file
+		names = append(names, name)
+	}
+
+	matched := utils.MatchDatasetPatterns(columns, patterns, names)
+	rows := make([]interface{}, 0, len(matched))
+	for _, row := range matched {
+		entry := make(map[string]interface{}, len(row))
+		for _, column := range columns {
+			name, ok := row[column]
+			if !ok {
+				continue
+			}
+			entry[column] = buildCompatDatasetFileItem(byName[name])
+		}
+		if len(entry) == 0 {
+			continue
+		}
+		rows = append(rows, entry)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return rows, nil
+}
+
+// buildCompatDatasetFileItem 把数据集文件转换成与 FileSelect 相同的记录形态，
+// 让脚本仍按 params.reads[i].reads1.path 访问。
+func buildCompatDatasetFileItem(file *types.FileWithDatasetInfo) map[string]interface{} {
+	if file == nil {
+		return map[string]interface{}{}
+	}
+	id := strconv.FormatInt(file.ID, 10)
+	return map[string]interface{}{
+		"id":                 id,
+		"analysis_result_id": id,
+		"file":               id,
+		"assay_id":           "",
+		"file_name":          file.FileName,
+		"component_id":       "",
+		"file_type":          file.Format,
+		"path":               file.Path,
+		"format":             file.Format,
+		"size":               file.Size,
+		"md5":                file.MD5,
+		"storage":            file.Storage,
+		"description":        file.Description,
+		"form_type":          FileSelect,
+		"groups":             []interface{}{},
+	}
+}
+
 // buildCollectedAnalysisResult 把 `CollectedGroupSelectAssayButton` 的一列名包成结果行。
 // assay 名称不再回查数据库（loadAssaysByName 已删除），所以这里只输出列名本身。
 func buildCollectedAnalysisResult(column interface{}, analysisResult map[string]interface{}) map[string]interface{} {
@@ -503,12 +723,13 @@ func getQueryDBField(formJSONWrap []interface{}) map[string]map[string]interface
 		if name == "" {
 			continue
 		}
-		dbRaw, exists := item["db"]
-		if !exists {
-			continue
+		dbFlag := false
+		if dbRaw, exists := item["db"]; exists {
+			dbFlag, _ = dbRaw.(bool)
 		}
-		dbFlag, ok := dbRaw.(bool)
-		if !ok || !dbFlag {
+		// DatasetSelect 一定来自数据库（所选数据集的文件），因此即使 io_schema
+		// 没有显式 db:true 也按 DB 输入处理。
+		if !dbFlag && anyToString(item["type"]) != DatasetSelect {
 			continue
 		}
 		result[name] = item

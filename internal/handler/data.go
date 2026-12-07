@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
+	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
@@ -95,6 +97,32 @@ type datasetIDQuery struct {
 type datasetFilesQuery struct {
 	DatasetID int64  `form:"dataset_id" binding:"required"`
 	ParentID  string `form:"parent_id"`
+}
+
+// datasetMatchFilesRequest is the preview payload of a DatasetSelect form item:
+// the dataset id plus one wildcard pattern per column (e.g. reads1 / reads2).
+// Patterns accept either a single string or an array of candidate strings.
+type datasetMatchFilesRequest struct {
+	DatasetID int64          `json:"dataset_id,string" binding:"required"`
+	Columns   []string       `json:"columns"`
+	Patterns  map[string]any `json:"patterns"`
+}
+
+// datasetMatchFileItem is the minimal file descriptor returned by the preview.
+type datasetMatchFileItem struct {
+	ID       string `json:"id"`
+	FileName string `json:"file_name"`
+	Path     string `json:"path"`
+	Format   string `json:"format"`
+	Size     int64  `json:"size"`
+}
+
+// datasetMatchFilesResponse groups the matched dataset files into one row per
+// sample, keyed by the column names that were supplied.
+type datasetMatchFilesResponse struct {
+	Columns []string                          `json:"columns"`
+	Rows    []map[string]datasetMatchFileItem `json:"rows"`
+	Total   int                               `json:"total"`
 }
 
 // importDatasetDirFilesRequest recursively imports every physical file and
@@ -500,6 +528,151 @@ func (h *DataHandler) ListDatasetFiles(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, items)
+}
+
+// MatchDatasetFiles godoc
+// @Summary      预览数据集文件匹配
+// @Description  按每个列的通配模式（如 reads1=*_R1.fq.gz、reads2=*_R2.fq.gz）在数据集内匹配文件，按样本分组返回，供 DatasetSelect 表单预览
+// @Tags         数据管理
+// @Accept       json
+// @Produce      json
+// @Param        request  body      datasetMatchFilesRequest  true  "数据集 ID + 列通配模式"
+// @Success      200      {object}  datasetMatchFilesResponse
+// @Failure      400      {object}  errors.AppError
+// @Failure      401      {object}  errors.AppError
+// @Failure      500      {object}  errors.AppError
+// @Security     Bearer
+// @Router       /data/dataset/match-files [post]
+func (h *DataHandler) MatchDatasetFiles(c *gin.Context) {
+	if _, ok := getCurrentUserID(c); !ok {
+		return
+	}
+
+	var req datasetMatchFilesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
+		return
+	}
+
+	files, err := h.dataService.ListDatasetFiles(c.Request.Context(), req.DatasetID, nil)
+	if err != nil {
+		handleDataError(c, err, "failed to list dataset files")
+		return
+	}
+
+	names := make([]string, 0, len(files))
+	byName := make(map[string]*types.FileWithDatasetInfo, len(files))
+	for _, file := range files {
+		if file == nil || file.IsDir {
+			continue
+		}
+		name := utils.FileMatchName(file.Path, file.FileName)
+		if name == "" {
+			continue
+		}
+		if _, exists := byName[name]; exists {
+			continue
+		}
+		byName[name] = file
+		names = append(names, name)
+	}
+
+	columns, patterns := normalizeDatasetMatchPatterns(req.Columns, req.Patterns)
+	matched := utils.MatchDatasetPatterns(columns, patterns, names)
+
+	rows := make([]map[string]datasetMatchFileItem, 0, len(matched))
+	for _, row := range matched {
+		entry := make(map[string]datasetMatchFileItem, len(row))
+		for _, column := range columns {
+			name, ok := row[column]
+			if !ok {
+				continue
+			}
+			file := byName[name]
+			if file == nil {
+				continue
+			}
+			entry[column] = datasetMatchFileItem{
+				ID:       strconv.FormatInt(file.ID, 10),
+				FileName: file.FileName,
+				Path:     file.Path,
+				Format:   file.Format,
+				Size:     file.Size,
+			}
+		}
+		if len(entry) > 0 {
+			rows = append(rows, entry)
+		}
+	}
+
+	c.JSON(http.StatusOK, datasetMatchFilesResponse{
+		Columns: columns,
+		Rows:    rows,
+		Total:   len(rows),
+	})
+}
+
+// normalizeDatasetMatchPatterns keeps the caller's column order (only columns
+// that actually carry a pattern), falling back to the sorted pattern keys.
+func normalizeDatasetMatchPatterns(rawColumns []string, rawPatterns map[string]any) ([]string, map[string][]string) {
+	columns := make([]string, 0, len(rawPatterns))
+	seen := make(map[string]struct{}, len(rawPatterns))
+	for _, column := range rawColumns {
+		column = strings.TrimSpace(column)
+		if column == "" {
+			continue
+		}
+		if _, ok := rawPatterns[column]; !ok {
+			continue
+		}
+		if _, exists := seen[column]; exists {
+			continue
+		}
+		seen[column] = struct{}{}
+		columns = append(columns, column)
+	}
+	if len(columns) == 0 {
+		for column := range rawPatterns {
+			columns = append(columns, column)
+		}
+		sort.Strings(columns)
+	}
+
+	patterns := make(map[string][]string, len(columns))
+	for _, column := range columns {
+		patterns[column] = datasetMatchPatternList(rawPatterns[column])
+	}
+	return columns, patterns
+}
+
+func datasetMatchPatternList(value any) []string {
+	switch v := value.(type) {
+	case string:
+		if pattern := strings.TrimSpace(v); pattern != "" {
+			return []string{pattern}
+		}
+	case []string:
+		patterns := make([]string, 0, len(v))
+		for _, item := range v {
+			if pattern := strings.TrimSpace(item); pattern != "" {
+				patterns = append(patterns, pattern)
+			}
+		}
+		return patterns
+	case []any:
+		patterns := make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				continue
+			}
+			if pattern := strings.TrimSpace(s); pattern != "" {
+				patterns = append(patterns, pattern)
+			}
+		}
+		return patterns
+	}
+	return nil
 }
 
 // GetDataset godoc

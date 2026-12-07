@@ -3,6 +3,8 @@ package analysisform
 import (
 	"reflect"
 	"testing"
+
+	"github.com/biox-dev/gobrave/internal/types"
 )
 
 // FileSelect 支持单个对象 / 多选 id 列表 / 对象数组三种值形态，这里只覆盖把它们
@@ -105,5 +107,57 @@ func TestExtractIDsFileList(t *testing.T) {
 	ids, single = extractIDs([]interface{}{"1", "2"})
 	if single || !reflect.DeepEqual(ids, []string{"1", "2"}) {
 		t.Fatalf("extractIDs(id array) = %#v, single=%v", ids, single)
+	}
+}
+
+func TestDatasetSelectColumns(t *testing.T) {
+	formItem := map[string]interface{}{"columns": []interface{}{"reads1", "reads2"}}
+	got := datasetSelectColumns(formItem, map[string]interface{}{"dataset": "1"})
+	if !reflect.DeepEqual(got, []string{"reads1", "reads2"}) {
+		t.Fatalf("datasetSelectColumns(declared) = %#v", got)
+	}
+
+	// No declared columns: fall back to the pattern keys, skipping the dataset id.
+	got = datasetSelectColumns(map[string]interface{}{}, map[string]interface{}{
+		"dataset": "1",
+		"reads2":  "*_R2.fq.gz",
+		"reads1":  "*_R1.fq.gz",
+	})
+	if !reflect.DeepEqual(got, []string{"reads1", "reads2"}) {
+		t.Fatalf("datasetSelectColumns(fallback) = %#v", got)
+	}
+}
+
+func TestDatasetColumnPatterns(t *testing.T) {
+	if got := datasetColumnPatterns("  *_R1.fq.gz  "); !reflect.DeepEqual(got, []string{"*_R1.fq.gz"}) {
+		t.Fatalf("datasetColumnPatterns(string) = %#v", got)
+	}
+	if got := datasetColumnPatterns([]interface{}{"a", " b ", ""}); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatalf("datasetColumnPatterns(array) = %#v", got)
+	}
+	if got := datasetColumnPatterns(nil); got != nil {
+		t.Fatalf("datasetColumnPatterns(nil) = %#v", got)
+	}
+}
+
+func TestBuildCompatDatasetFileItem(t *testing.T) {
+	item := buildCompatDatasetFileItem(&types.FileWithDatasetInfo{
+		ID:       42,
+		FileName: "CF1_R1.fq.gz",
+		Path:     "/data/CF1_R1.fq.gz",
+		Format:   "gz",
+	})
+
+	if item["id"] != "42" || item["analysis_result_id"] != "42" || item["file"] != "42" {
+		t.Fatalf("id fields = %#v", item)
+	}
+	if item["form_type"] != FileSelect {
+		t.Fatalf("form_type = %#v, want %q", item["form_type"], FileSelect)
+	}
+	if item["path"] != "/data/CF1_R1.fq.gz" {
+		t.Fatalf("path = %#v", item["path"])
+	}
+	if groups, ok := item["groups"].([]interface{}); !ok || len(groups) != 0 {
+		t.Fatalf("groups = %#v, want empty slice", item["groups"])
 	}
 }

@@ -199,6 +199,7 @@ func RegisterDataRoutes(r *gin.RouterGroup, handler *handler.DataHandler) {
 	r.POST("/data/dataset/dir/create", handler.CreateDatasetDir)
 	r.GET("/data/dataset/dir-files", handler.ListDatasetDirFiles)
 	r.GET("/data/dataset/files", handler.ListDatasetFiles)
+	r.POST("/data/dataset/match-files", handler.MatchDatasetFiles)
 	r.POST("/data/dataset/import-dir-files", handler.ImportDatasetDirFiles)
 	r.POST("/data/import/assay-tsv", handler.ImportAssayTSV)
 
