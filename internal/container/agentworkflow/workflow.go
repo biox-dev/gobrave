@@ -24,7 +24,7 @@ import (
 // runtimecontext.WorkflowUpdater（update_workflow）。
 //
 // 工作流目录（<base_dir>/data/<project>/pipeline/workflow/<relation_id>/）内的
-// dag_definition.json / io_schema.json / README.md 是唯一数据源，库中只保存元数据；
+// dag_definition.json / README.md 是唯一数据源，库中只保存元数据；
 // 因此创建与更新都必须同时落库 + 落盘，二者不可拆开。
 //
 // 与创建脚本一致：写完目录后不做 git 提交（发布 / 提交版本仍由用户触发），
@@ -71,10 +71,6 @@ func (m *workflowManager) CreateWorkflow(ctx context.Context, in runtimecontext.
 	if err := validateJSONObject("dag_definition", dagDefinition); err != nil {
 		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: %w", err)
 	}
-	ioSchema := strings.TrimSpace(in.IOSchema)
-	if err := validateJSONObject("io_schema", ioSchema); err != nil {
-		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: %w", err)
-	}
 
 	baseDir := m.storageBaseDir()
 	if baseDir == "" {
@@ -109,12 +105,12 @@ func (m *workflowManager) CreateWorkflow(ctx context.Context, in runtimecontext.
 		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: failed to create workflow: %w", err)
 	}
 
-	// 2) 初始化工作流目录：dag_definition.json / io_schema.json / README.md。
+	// 2) 初始化工作流目录：dag_definition.json / README.md。
 	if err := os.MkdirAll(workflow.Dir(baseDir), 0o755); err != nil {
 		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: failed to prepare workflow dir: %w", err)
 	}
 	warnings := make([]string, 0, 1)
-	if err := m.writeWorkflowFiles(ctx, workflow, baseDir, dagDefinition, ioSchema, strings.TrimSpace(in.Readme)); err != nil {
+	if err := m.writeWorkflowFiles(ctx, workflow, baseDir, dagDefinition, strings.TrimSpace(in.Readme)); err != nil {
 		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: %w", err)
 	}
 	if warn := m.regenerateWorkflowJSON(ctx, workflow, baseDir); warn != "" {
@@ -128,7 +124,7 @@ func (m *workflowManager) CreateWorkflow(ctx context.Context, in runtimecontext.
 	return result, nil
 }
 
-// UpdateWorkflow 更新工作流的元数据与 DAG 定义 / io_schema。
+// UpdateWorkflow 更新工作流的元数据与 DAG 定义。
 //
 // 读改写语义：以库中完整记录为基准，只覆盖本次给出的字段再整体回写
 // （workflowRepository.UpdateWorkflow 是整体替换）。
@@ -139,11 +135,11 @@ func (m *workflowManager) UpdateWorkflow(ctx context.Context, in runtimecontext.
 	if m.workflowSvc == nil {
 		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: required services are not configured")
 	}
-	if in.Name == nil && in.Description == nil && in.Category == nil && in.DagDefinition == nil && in.IOSchema == nil && in.File == "" && in.Content == nil && strings.TrimSpace(in.OldString) == "" {
-		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: at least one of name / description / category / dag_definition / io_schema / file edit is required")
+	if in.Name == nil && in.Description == nil && in.Category == nil && in.DagDefinition == nil && in.File == "" && in.Content == nil && strings.TrimSpace(in.OldString) == "" {
+		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: at least one of name / description / category / dag_definition / file edit is required")
 	}
-	if in.File != "" && (in.DagDefinition != nil || in.IOSchema != nil) {
-		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: file edit cannot be combined with dag_definition / io_schema; choose one style")
+	if in.File != "" && (in.DagDefinition != nil) {
+		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: file edit cannot be combined with dag_definition; choose one style")
 	}
 	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: name must not be empty")
@@ -152,13 +148,6 @@ func (m *workflowManager) UpdateWorkflow(ctx context.Context, in runtimecontext.
 	if in.DagDefinition != nil {
 		dagDefinition = strings.TrimSpace(*in.DagDefinition)
 		if err := validateJSONObject("dag_definition", dagDefinition); err != nil {
-			return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: %w", err)
-		}
-	}
-	ioSchema := ""
-	if in.IOSchema != nil {
-		ioSchema = strings.TrimSpace(*in.IOSchema)
-		if err := validateJSONObject("io_schema", ioSchema); err != nil {
 			return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: %w", err)
 		}
 	}
@@ -193,9 +182,6 @@ func (m *workflowManager) UpdateWorkflow(ctx context.Context, in runtimecontext.
 	if dagDefinition != "" {
 		changed = append(changed, "dag_definition")
 	}
-	if ioSchema != "" {
-		changed = append(changed, "io_schema")
-	}
 
 	if err := m.workflowSvc.UpdateWorkflow(ctx, workflow); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -209,7 +195,7 @@ func (m *workflowManager) UpdateWorkflow(ctx context.Context, in runtimecontext.
 		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: storage.base_dir is empty")
 	}
 
-	// 文件编辑（dag_definition / io_schema / readme）：字段覆盖或唯一文本替换。
+	// 文件编辑（dag_definition / readme）：字段覆盖或唯一文本替换。
 	readme := ""
 	if in.File != "" {
 		edit := runtimecontext.ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
@@ -228,21 +214,15 @@ func (m *workflowManager) UpdateWorkflow(ctx context.Context, in runtimecontext.
 			}
 			dagDefinition = after
 			changed = append(changed, "dag_definition")
-		case runtimecontext.ResourceFileIOSchema:
-			if err := validateJSONObject("io_schema", after); err != nil {
-				return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: %w", err)
-			}
-			ioSchema = after
-			changed = append(changed, "io_schema")
 		case runtimecontext.ResourceFileReadme:
 			readme = after
 			changed = append(changed, "readme")
 		default:
-			return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: unsupported file %q (expected dag_definition / io_schema / readme)", edit.File)
+			return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: unsupported file %q (expected dag_definition / readme)", edit.File)
 		}
 	}
 
-	if err := m.writeWorkflowFiles(ctx, workflow, baseDir, dagDefinition, ioSchema, readme); err != nil {
+	if err := m.writeWorkflowFiles(ctx, workflow, baseDir, dagDefinition, readme); err != nil {
 		return runtimecontext.WorkflowUpdateResult{}, fmt.Errorf("update_workflow: %w", err)
 	}
 	warnings := make([]string, 0, 1)
@@ -284,29 +264,21 @@ func (m *workflowManager) readWorkflowFile(baseDir string, workflow *types.Workf
 	case runtimecontext.ResourceFileDagDefinition:
 		data, err := utils.ReadWorkflowDagDefinitionFile(baseDir, workflow.ProjectID, workflow.WorkflowID)
 		return string(data), err
-	case runtimecontext.ResourceFileIOSchema:
-		data, err := utils.ReadWorkflowIOSchemaFile(baseDir, workflow.ProjectID, workflow.WorkflowID)
-		return string(data), err
 	case runtimecontext.ResourceFileReadme:
 		data, err := utils.ReadWorkflowReadme(baseDir, workflow.ProjectID, workflow.WorkflowID)
 		return string(data), err
 	default:
-		return "", fmt.Errorf("unsupported file %q (expected dag_definition / io_schema / readme)", file)
+		return "", fmt.Errorf("unsupported file %q (expected dag_definition / readme)", file)
 	}
 }
 
-// writeWorkflowFiles 把 dag_definition / io_schema / README 写入工作流目录。
+// writeWorkflowFiles 把 dag_definition / README 写入工作流目录。
 //
 // 空内容一律不落盘（utils 层已按此语义处理），因此局部更新不会用空值覆盖历史文件。
-func (m *workflowManager) writeWorkflowFiles(ctx context.Context, workflow *types.Workflow, baseDir, dagDefinition, ioSchema, readme string) error {
+func (m *workflowManager) writeWorkflowFiles(ctx context.Context, workflow *types.Workflow, baseDir, dagDefinition, readme string) error {
 	if dagDefinition != "" {
 		if err := utils.WriteWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID, dagDefinition); err != nil {
 			return fmt.Errorf("failed to write dag_definition.json: %w", err)
-		}
-	}
-	if ioSchema != "" {
-		if err := utils.WriteWorkflowIOSchema(baseDir, workflow.ProjectID, workflow.WorkflowID, ioSchema); err != nil {
-			return fmt.Errorf("failed to write io_schema.json: %w", err)
 		}
 	}
 	if readme != "" {
@@ -352,7 +324,6 @@ func (m *workflowManager) brief(baseDir string, workflow *types.Workflow) runtim
 		ProjectID:         workflow.ProjectID,
 		WorkflowDir:       workflow.Dir(baseDir),
 		DagDefinitionPath: workflow.DagDefinitionFile(baseDir),
-		IOSchemaPath:      workflow.IOSchemaFile(baseDir),
 		ReadmeFile:        workflow.ReadmeFile(baseDir),
 	}
 	if dagDefinition, err := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); err == nil {

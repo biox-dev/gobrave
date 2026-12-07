@@ -21,7 +21,7 @@ import (
 //
 // 取值按资源域复用，但含义明确：
 //   - 脚本：script_file（主文件）/ io_schema / readme；
-//   - 工作流：dag_definition / io_schema / readme；
+//   - 工作流：dag_definition（含工作流级 inputs）/ readme；
 //   - 分析节点：script_file（main.sh / main.R / main.py）/ params（params.json）/ output（已登记的产物文件正文）；
 //     command（run.sh）是 Prepare 由脚本派生的只读文件。
 //   - 分析运行：params（params.json）。
@@ -30,7 +30,7 @@ type ResourceFile string
 const (
 	// ResourceFileScript 是脚本主文件（main.R / main.py / main.sh ...）。
 	ResourceFileScript ResourceFile = "script_file"
-	// ResourceFileIOSchema 是 io_schema.json（脚本 / 工作流级输入输出契约）。
+	// ResourceFileIOSchema 是脚本目录下的 io_schema.json（输入输出契约）。
 	ResourceFileIOSchema ResourceFile = "io_schema"
 	// ResourceFileReadme 是 README.md（脚本 / 工作流说明文档）。
 	ResourceFileReadme ResourceFile = "readme"

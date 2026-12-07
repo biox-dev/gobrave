@@ -85,7 +85,6 @@ type createWorkflowRequest struct {
 	Prompt             string `json:"prompt"`
 	DagDefinition      string `json:"dag_definition"`
 	WorkflowID         string `json:"workflow_id"`
-	IOSchema           string `json:"io_schema"`
 	RelationType       string `json:"relation_type"`
 	InstallKey         string `json:"install_key"`
 	ModuleID           string `json:"component_id"`
@@ -381,10 +380,6 @@ func (h *WorkflowHandler) SaveWorkflow(c *gin.Context) {
 		c.Error(errors.NewValidationError("output_component_ids is not valid JSON format"))
 		return
 	}
-	if req.IOSchema != "" && !json.Valid([]byte(req.IOSchema)) {
-		c.Error(errors.NewValidationError("io_schema is not valid JSON format"))
-		return
-	}
 
 	// item 是最终落库的 workflow：
 	// 新建时直接使用请求字段（tags/input_component_ids/output_component_ids 缺省为 []）；
@@ -474,16 +469,8 @@ func (h *WorkflowHandler) SaveWorkflow(c *gin.Context) {
 		}
 	}
 
-	// io_schema 落盘到工作流目录（GetWorkflowFileDir）的 io_schema.json；该文件是工作流级
-	// inputs 的唯一数据源，读取侧统一通过 utils.ReadWorkflowIOSchema 从该文件获取。
-	// 内容为空时不落盘（保留磁盘上已有文件），与 SaveScript 的 io_schema 口径一致。
-	if err := utils.WriteWorkflowIOSchema(h.cfg.Storage.BaseDir, project.ID, item.WorkflowID, req.IOSchema); err != nil {
-		c.Error(errors.NewInternalServerError("failed to write workflow io_schema file").WithDetails(err.Error()))
-		return
-	}
-
 	// dag_definition 落盘到工作流目录（GetWorkflowFileDir）的 dag_definition.json；该文件是
-	// 工作流 DAG 定义的唯一数据源，读取侧统一通过 utils.ReadWorkflowDagDefinition* 获取。
+	// 工作流 DAG 定义与工作流级 inputs 的唯一数据源，读取侧统一通过 utils.ReadWorkflowDagDefinition* 获取。
 	// 内容为空时不落盘（保留磁盘上已有文件），因此更新时未提交 dag_definition 不会覆盖历史定义。
 	// 必须在 WriteWorkflowFiles 之前写入 —— workflow.json 的生成需要读取该文件。
 	if err := utils.WriteWorkflowDagDefinition(h.cfg.Storage.BaseDir, project.ID, item.WorkflowID, req.DagDefinition); err != nil {
@@ -1191,9 +1178,6 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 
 	workflowPath := utils.GetWorkflowFileDir(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
 
-	// io_schema 从工作流目录的 io_schema.json 实时读取（不再落库）。
-	ioSchema, _ := utils.ReadWorkflowIOSchemaFile(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
-
 	// dag_definition 从工作流目录的 dag_definition.json 实时读取（不再落库）。
 	dagDefinition, _ := utils.ReadWorkflowDagDefinitionFile(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
 
@@ -1208,7 +1192,6 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 		// StoreVersion: storeVersion,
 		WorkflowPath:  workflowPath,
 		DagDefinition: string(dagDefinition),
-		IOSchema:      string(ioSchema),
 		GitState:      &gitState,
 		// StoreURL:     StoreURL,
 		// StoreMessage: StoreMessage,

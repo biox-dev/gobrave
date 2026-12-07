@@ -15,16 +15,15 @@ const UpdateWorkflowToolName = "update_workflow"
 // UpdateWorkflowInput 是 update_workflow 工具的入参。
 //
 // WorkflowID 为必填；其余字段均可选，nil / 空串表示不修改。
-// DagDefinition / IOSchema 是整体替换语义（不是 patch）：给出时按新内容覆盖文件。
+// DagDefinition 是整体替换语义（不是 patch）：给出时按新内容覆盖文件。
 type UpdateWorkflowInput struct {
 	WorkflowID    string    `json:"workflow_id"`
 	Name          *string   `json:"name"`
 	Description   *string   `json:"description"`
 	Category      *string   `json:"category"`
 	DagDefinition *JSONText `json:"dag_definition"`
-	IOSchema      *JSONText `json:"io_schema"`
 	// File + Content / OldString → NewString 可以直接编辑工作流目录内的
-	// dag_definition / io_schema / readme，无需再用 write / edit / bash。
+	// dag_definition / readme，无需再用 write / edit / bash。
 	File      string  `json:"file"`
 	Content   *string `json:"content"`
 	OldString string  `json:"old_string"`
@@ -42,24 +41,23 @@ type UpdateWorkflowOutput struct {
 // 行为：
 //   - workflow_id 必填，工作流必须属于当前激活项目；
 //   - 只覆盖本次给出的字段，未给出的字段保持原值（读改写）；
-//   - dag_definition / io_schema 给出时整体替换磁盘文件，并重新生成 workflow.json；
+//   - dag_definition 给出时整体替换磁盘文件，并重新生成 workflow.json；
 //   - 空串视为不修改，避免模型用空值误清空 DAG / schema（要删节点请显式提交新的完整 DAG）。
 //
 // 该工具会写库并重写工作流目录内文件，因此声明 write 授权。
 func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimecontext.WorkflowBrowser) tool.Tool {
 	return tool.NewFunc(
 		UpdateWorkflowToolName,
-		`更新已有工作流的元数据与 DAG 定义 / io_schema。workflow_id 必填；name / description / category / dag_definition / io_schema 至少给出一个，未给出的字段保持原值。
+		`更新已有工作流的元数据与 DAG 定义。workflow_id 必填；name / description / category / dag_definition 至少给出一个，未给出的字段保持原值。
 
 字段语义：
 - name：工作流名称（空串视为不修改）。
 - description / category：描述与分类（空串视为不修改）。
-- dag_definition：DAG 定义，整体替换（不是增量 patch）。既可直接写 JSON 对象（推荐），也可写 JSON 字符串；结构为 {"nodes": [...], "edges": [...]}，nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle。先调用 get_workflow 拿到现有 DAG，在其基础上改完再整体提交，避免丢节点。
-- io_schema：工作流级输入输出契约，整体替换；结构为 {"inputs": [...], "outputs": [...]}，inputs 的 name 就是分析运行 request_param 的键。
+- dag_definition：DAG 定义，整体替换（不是增量 patch）。既可直接写 JSON 对象（推荐），也可写 JSON 字符串；结构为 {"nodes": [...], "edges": [...], "inputs": [...]}，nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle，inputs[] 是工作流级表单项（运行分析时 request_param 的键）。先调用 get_workflow 拿到现有 DAG，在其基础上改完再整体提交，避免丢节点。
 
-空串表示不修改对应文件（不会清空已有 DAG / schema）。
+空串表示不修改对应文件（不会清空已有 DAG）。
 
-返回：更新后的工作流摘要、dag_definition_path / io_schema_path 等工作流目录路径、changed（本次实际修改的字段）与 warning（workflow.json 重新生成失败时的提示）。`,
+返回：更新后的工作流摘要、dag_definition_path 等工作流目录路径、changed（本次实际修改的字段）与 warning（workflow.json 重新生成失败时的提示）。`,
 		tool.Schema("更新工作流的入参", map[string]any{
 			"workflow_id": tool.StringProperty("要更新的工作流主键 ID（必填，整数，字符串以保精度）。"),
 			"name":        tool.StringProperty("新的工作流名称；不修改时留空。"),
@@ -67,14 +65,10 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			"category":    tool.StringProperty("新的工作流分类；不修改时留空。"),
 			"dag_definition": map[string]any{
 				"type":        "object",
-				"description": "新的 DAG 定义（整体替换，也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...]}。不修改时留空。",
+				"description": "新的 DAG 定义（整体替换，也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...], \"inputs\": [...]}。不修改时留空。",
 			},
-			"io_schema": map[string]any{
-				"type":        "object",
-				"description": "新的工作流级输入输出契约（整体替换，也接受 JSON 字符串）：{\"inputs\": [...], \"outputs\": [...]}。不修改时留空。",
-			},
-			"file":       tool.StringProperty("要编辑的工作流文件：dag_definition / io_schema / readme。留空表示不改文件。"),
-			"content":    tool.StringProperty("整体覆盖该文件正文；与 old_string/new_string 二选一（不能与 dag_definition / io_schema 同时使用）。"),
+			"file":       tool.StringProperty("要编辑的工作流文件：dag_definition / readme。留空表示不改文件。"),
+			"content":    tool.StringProperty("整体覆盖该文件正文；与 old_string/new_string 二选一（不能与 dag_definition 同时使用）。"),
 			"old_string": tool.StringProperty("文本替换模式：要替换的原文，必须在文件中唯一出现。"),
 			"new_string": tool.StringProperty("文本替换模式：替换后的文本。"),
 		}, "workflow_id"),
@@ -92,7 +86,7 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			}
 
 			file, err := parseResourceFile(in.File, UpdateWorkflowToolName,
-				runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileIOSchema, runtimecontext.ResourceFileReadme)
+				runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileReadme)
 			if err != nil {
 				return UpdateWorkflowOutput{}, err
 			}
@@ -100,8 +94,8 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			if err != nil {
 				return UpdateWorkflowOutput{}, err
 			}
-			if !edit.IsZero() && (strings.TrimSpace(in.DagDefinition.value()) != "" || strings.TrimSpace(in.IOSchema.value()) != "") {
-				return UpdateWorkflowOutput{}, fmt.Errorf("%s: file edit cannot be combined with dag_definition / io_schema", UpdateWorkflowToolName)
+			if !edit.IsZero() && (strings.TrimSpace(in.DagDefinition.value()) != "") {
+				return UpdateWorkflowOutput{}, fmt.Errorf("%s: file edit cannot be combined with dag_definition", UpdateWorkflowToolName)
 			}
 
 			input := runtimecontext.WorkflowUpdateInput{
@@ -127,9 +121,6 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			}
 			if dag := in.DagDefinition.value(); strings.TrimSpace(dag) != "" {
 				input.DagDefinition = &dag
-			}
-			if ioSchema := in.IOSchema.value(); strings.TrimSpace(ioSchema) != "" {
-				input.IOSchema = &ioSchema
 			}
 
 			preview, err := updateWorkflowPreview(ctx, browser, projectID, workflowID, edit)

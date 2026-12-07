@@ -557,6 +557,12 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 		return formJSONWrap, nil
 	}
 
+	// 工作流级 inputs 统一声明在 dag_definition.inputs 中（不再有独立的 io_schema.json）。
+	// 它们是运行工作流时的外部参数：先并入表单；脚本自身 inputs 中同名的列
+	// （含工作流表单项声明的 columns）由工作流级声明接管，不再重复出表单。
+	workflowInputs, workflowOwnedNames := workflowFormInputs(dagDefinition)
+	formJSONWrap = append(formJSONWrap, workflowInputs...)
+
 	nodesRaw, ok := dagDefinition["nodes"].([]any)
 	if !ok {
 		return formJSONWrap, nil
@@ -612,10 +618,7 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 		return nil, err
 	}
 
-	// io_schema 以目录下的 io_schema.json 为准，直接使用项目主键。
-	// 工作流级 io_schema 从工作流目录（GetWorkflowFileDir）的 io_schema.json 读取：
-	// scatter 配置与 scatter.mode=each 时的表单字段都用它，不再从脚本 io_schema 读取。
-	workflowIOSchema, _ := utils.ReadWorkflowIOSchema(s.cfg.Storage.BaseDir, findWorkflow.ProjectID, findWorkflow.WorkflowID)
+	// io_schema 以脚本目录下的 io_schema.json 为准，直接使用项目主键。
 	for _, script := range scripts {
 		scriptID := script.ScriptID
 		ioSchema, _ := utils.ReadScriptIOSchema(s.cfg.Storage.BaseDir, findWorkflow.ProjectID, script.ScriptID)
@@ -645,7 +648,7 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 					merged[k] = v
 				}
 			}
-			buildInputScriptFormJSON(merged, workflowIOSchema, &formJSONWrap, missingInputNames)
+			buildInputScriptFormJSON(merged, &formJSONWrap, missingInputNames, workflowOwnedNames)
 		}
 
 		// if script.Content != "" {
@@ -722,11 +725,10 @@ func omitExportFields(m map[string]any, keys []string) {
 	}
 }
 
-func filterInputs(items []any, inputNames map[string]struct{}) []any {
-	if inputNames == nil {
-		return items
-	}
-
+// filterInputs 按需保留表单条目：
+//   - inputNames 非 nil 时只保留 name 命中它的项（edges 未连接、需要用户填写的输入）；
+//   - skipNames 中的 name 一律丢弃（已由工作流级 dag_definition.inputs 声明接管）。
+func filterInputs(items []any, inputNames, skipNames map[string]struct{}) []any {
 	filtered := make([]any, 0, len(items))
 	for _, itemAny := range items {
 		item, ok := itemAny.(map[string]any)
@@ -737,9 +739,15 @@ func filterInputs(items []any, inputNames map[string]struct{}) []any {
 		if name == "" {
 			continue
 		}
-		if _, exists := inputNames[name]; exists {
-			filtered = append(filtered, itemAny)
+		if _, skip := skipNames[name]; skip {
+			continue
 		}
+		if inputNames != nil {
+			if _, exists := inputNames[name]; !exists {
+				continue
+			}
+		}
+		filtered = append(filtered, itemAny)
 	}
 
 	return filtered
@@ -747,26 +755,47 @@ func filterInputs(items []any, inputNames map[string]struct{}) []any {
 
 // buildInputScriptFormJSON 追加一个「输入脚本」（存在未连接 input 的节点）的表单字段。
 //
-// 表单字段统一取自 io_schema 的 inputs（params 已废弃不再导出）。
-//   - 普通情况：只取脚本自身 name 未被 edges 连接的 inputs（inputNames）。
-//   - scatter.mode=each：scatter 维度取值来自工作流级 inputs（workflowIOSchema），
-//     故先追加工作流级 inputs，再补充脚本自身除 scatter.names（已被 scatter 消费）之外、
-//     未被 edges 连接的 inputs。
-func buildInputScriptFormJSON(scriptIOSchema, workflowIOSchema map[string]any, formJSONWrap *[]any, inputNames map[string]struct{}) {
-	scatter, _ := scriptIOSchema["scatter"].(map[string]any)
-
-	if mode, _ := scatter["mode"].(string); mode == "each" {
-		if inputs, ok := workflowIOSchema["inputs"].([]any); ok {
-			*formJSONWrap = append(*formJSONWrap, inputs...)
+// 表单字段统一取自脚本 io_schema 的 inputs（params 已废弃不再导出）：
+//   - 只保留 edges 未连接的 inputs（inputNames）；
+//   - 工作流级 dag_definition.inputs 已声明的 name / columns 不再重复出表单（skipNames）；
+//   - scatter.mode=each 时剔除 scatter.names（散列维度由工作流级 inputs 提供）。
+func buildInputScriptFormJSON(scriptIOSchema map[string]any, formJSONWrap *[]any, inputNames, skipNames map[string]struct{}) {
+	inputs, _ := scriptIOSchema["inputs"].([]any)
+	if scatter, ok := scriptIOSchema["scatter"].(map[string]any); ok {
+		if mode, _ := scatter["mode"].(string); mode == "each" {
+			inputs = excludeInputNames(inputs, scatter["names"])
 		}
-		scriptInputs, _ := scriptIOSchema["inputs"].([]any)
-		*formJSONWrap = append(*formJSONWrap, filterInputs(excludeInputNames(scriptInputs, scatter["names"]), inputNames)...)
-		return
 	}
+	*formJSONWrap = append(*formJSONWrap, filterInputs(inputs, inputNames, skipNames)...)
+}
 
-	if inputs, ok := scriptIOSchema["inputs"].([]any); ok {
-		*formJSONWrap = append(*formJSONWrap, filterInputs(inputs, inputNames)...)
+// workflowFormInputs 取出 dag_definition.inputs 声明的工作流级表单项，
+// 并收集这些表单项接管的名字（自身的 name 与 columns 列表）。
+// 脚本 io_schema.inputs 中同名的条目不再重复出表单，params 键统一由工作流级声明提供。
+func workflowFormInputs(dagDefinition map[string]any) ([]any, map[string]struct{}) {
+	rawInputs, _ := dagDefinition["inputs"].([]any)
+	inputs := make([]any, 0, len(rawInputs))
+	ownedNames := make(map[string]struct{})
+	for _, itemAny := range rawInputs {
+		item, ok := itemAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := item["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		inputs = append(inputs, itemAny)
+		ownedNames[name] = struct{}{}
+		if columns, ok := item["columns"].([]any); ok {
+			for _, column := range columns {
+				if columnName := strings.TrimSpace(fmt.Sprintf("%v", column)); columnName != "" {
+					ownedNames[columnName] = struct{}{}
+				}
+			}
+		}
 	}
+	return inputs, ownedNames
 }
 
 // excludeInputNames 过滤掉 name 命中 names（即 scatter.names）的 input 项。

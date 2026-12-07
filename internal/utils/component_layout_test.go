@@ -62,9 +62,6 @@ func TestWorkflowFilesLayout(t *testing.T) {
 	if got := WorkflowDagDefinitionPath(baseDir, projectID, workflowID); got != filepath.Join(wantDir, DagDefinitionFileName) {
 		t.Fatalf("unexpected dag definition path: got=%q", got)
 	}
-	if got := WorkflowIOSchemaPath(baseDir, projectID, workflowID); got != filepath.Join(wantDir, IOSchemaFileName) {
-		t.Fatalf("unexpected io schema path: got=%q", got)
-	}
 	if got := WorkflowReadmePath(baseDir, projectID, workflowID); got != filepath.Join(wantDir, ReadmeFileName) {
 		t.Fatalf("unexpected readme path: got=%q", got)
 	}

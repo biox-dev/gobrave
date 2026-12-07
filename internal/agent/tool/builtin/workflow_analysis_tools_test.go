@@ -92,8 +92,7 @@ func TestCreateWorkflowToolNormalizesInput(t *testing.T) {
 	args := json.RawMessage(`{
 		"name": "demo pipeline",
 		"description": "desc",
-		"dag_definition": {"nodes": [{"id": "n1", "name": "bwa", "script_id": "s1"}], "edges": []},
-		"io_schema": "{\"inputs\":[{\"name\":\"fastq1\"}]}"
+		"dag_definition": {"nodes": [{"id": "n1", "name": "bwa", "script_id": "s1"}], "edges": [], "inputs": [{"name": "reads", "type": "DatasetSelect", "columns": ["reads1", "reads2"]}]}
 	}`)
 	raw, err := tl.Execute(ctx, args)
 	if err != nil {
@@ -112,8 +111,8 @@ func TestCreateWorkflowToolNormalizesInput(t *testing.T) {
 	if !strings.Contains(fake.input.DagDefinition, `"nodes"`) {
 		t.Fatalf("dag_definition = %q", fake.input.DagDefinition)
 	}
-	if fake.input.IOSchema != `{"inputs":[{"name":"fastq1"}]}` {
-		t.Fatalf("io_schema = %q", fake.input.IOSchema)
+	if !strings.Contains(fake.input.DagDefinition, `"inputs"`) {
+		t.Fatalf("dag_definition should keep workflow inputs: %q", fake.input.DagDefinition)
 	}
 	if out.WorkflowBrief.WorkflowID != 7 {
 		t.Fatalf("workflow id = %d, want 7", out.WorkflowBrief.WorkflowID)

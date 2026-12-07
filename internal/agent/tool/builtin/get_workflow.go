@@ -42,17 +42,17 @@ func getWorkflowDescription() string {
 
 - **workflow_id / workflow_key**：主键与 relation_id（工作流目录名）。
 - **name / description / category**：工作流元数据。
-- **workflow_dir**：工作流目录绝对路径（dag_definition.json / io_schema.json / README.md 都在其下）。
-- **dag_definition_path / io_schema_path / readme_file**：目录内三个文件的实际路径，可直接读写。
-- **dag_definition**：DAG 定义原文，结构为 {"nodes": [...], "edges": [...]}；nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle。
-- **io_schema**：工作流级输入输出契约原文；**inputs** 是其中 inputs 数组（运行分析时 request_param 的键）。
+- **workflow_dir**：工作流目录绝对路径（dag_definition.json / README.md 都在其下）。
+- **dag_definition_path / readme_file**：目录内文件的实际路径，可直接读写。
+- **dag_definition**：DAG 定义原文，结构为 {"nodes": [...], "edges": [...], "inputs": [...]}；nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle。
+- **inputs**：工作流级表单，取自 dag_definition.inputs（运行分析时 request_param 的键）。
 - **node_count / edge_count**：DAG 节点数与连线数。
 - **scripts**：DAG 引用到的脚本（script_id 主键、script_key 目录名、script_name）。
 - **readme_content**：README.md 正文（为空表示没有 README）。
 
 ## 后续工具
 
-- 改名称 / 描述 / DAG / io_schema 用 update_workflow。
+- 改名称 / 描述 / DAG（含工作流级 inputs）用 update_workflow。
 - 用该工作流跑一次分析：先看 scripts 确认节点绑定的脚本，再用 create_analysis_workflow 建一次分析运行（默认创建后提交；已有分析运行时用 run_analysis_workflow）。
 - 查看单个脚本的输入输出契约用 get_script。`
 }
@@ -62,7 +62,7 @@ func getWorkflowDescription() string {
 // 行为：
 //   - 解析必填入参 workflow_id（容错剥离 @workflow: 前缀）；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），工作流必须属于当前激活项目；
-//   - 回传工作流元数据、目录内文件路径、DAG 定义与 io_schema 原文、引用脚本与 README。
+//   - 回传工作流元数据、目录内文件路径、DAG 定义原文、工作流级 inputs、引用脚本与 README。
 //
 // 该工具是只读的，因此声明 read 授权：上层在执行前会先走权限门禁。
 func GetWorkflow(browser runtimecontext.WorkflowBrowser) tool.Tool {
@@ -71,7 +71,7 @@ func GetWorkflow(browser runtimecontext.WorkflowBrowser) tool.Tool {
 		getWorkflowDescription(),
 		tool.Schema("按 ID 查看工作流的入参", map[string]any{
 			"workflow_id": tool.StringProperty("工作流主键 ID（必填，整数，字符串以保精度）。来自用户输入里的 @workflow:<id> 引用时直接使用冒号后的 ID。"),
-			"files":       resourceFilesSchema("要直接读取正文的文件列表；留空时返回全部三个文件。", runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileIOSchema, runtimecontext.ResourceFileReadme),
+			"files":       resourceFilesSchema("要直接读取正文的文件列表；留空时返回全部两个文件。", runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileReadme),
 		}, "workflow_id"),
 		func(ctx context.Context, in GetWorkflowInput) (GetWorkflowOutput, error) {
 			projectID, err := requireProjectID(ctx, GetWorkflowToolName)
@@ -94,8 +94,8 @@ func GetWorkflow(browser runtimecontext.WorkflowBrowser) tool.Tool {
 			}
 
 			files, err := collectResourceFiles(in.Files, GetWorkflowToolName,
-				[]runtimecontext.ResourceFile{runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileIOSchema, runtimecontext.ResourceFileReadme},
-				runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileIOSchema, runtimecontext.ResourceFileReadme)
+				[]runtimecontext.ResourceFile{runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileReadme},
+				runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileReadme)
 			if err != nil {
 				out.Error = err.Error()
 				return out, nil
@@ -110,7 +110,7 @@ func GetWorkflow(browser runtimecontext.WorkflowBrowser) tool.Tool {
 			out.Files = contents
 			return out, nil
 		},
-	).WithPermission("read", "", "按 ID 查看工作流元数据、DAG 定义与 io_schema")
+	).WithPermission("read", "", "按 ID 查看工作流元数据、DAG 定义与工作流级 inputs")
 }
 
 // parseWorkflowID 解析必填的工作流 ID：为空或非法时返回错误。

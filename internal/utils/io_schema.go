@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// IOSchemaFileName 是脚本目录 / 工作流目录下 IO schema 的文件名。
+// IOSchemaFileName 是脚本目录下 IO schema 的文件名。
 //
-// io_schema 不再作为数据库字段持久化，io_schema.json 是唯一数据源：
-// 脚本侧见 ScriptIOSchemaPath 等函数，工作流侧见 WorkflowIOSchemaPath 等函数，
-// 两者共用本文件里的落盘 / 读取原语，避免各自的格式化与容错逻辑漂移。
+// io_schema 不再作为数据库字段持久化，脚本目录下的 io_schema.json 是唯一数据源
+// （见 ScriptIOSchemaPath 等函数）。工作流级输入不再使用独立文件，统一声明在
+// dag_definition.json 的 inputs 中。
 const IOSchemaFileName = "io_schema.json"
 
 // writeIOSchemaFile 将 io_schema 内容格式化（两空格缩进）后写入指定路径。

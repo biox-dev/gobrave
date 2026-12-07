@@ -29,7 +29,7 @@ import (
 //   - get_script：按 script_id 查看脚本名称 / 描述 / 主文件路径 / io_schema.json 路径 / README.md 正文；
 //   - get_analysis_node：按 analysis_node_id（兼容 @analysis_node:<id> 引用）查看节点名称 / 工作目录 / params.json / 输出目录 / 参数，并直接回传系统自动登记到 go_file 的节点产物文件（output_files）；
 //   - list_project_workflow：按 RuntimeContext.ProjectID 列出全部工作流（摘要 + DAG 节点 / 连线数）；
-//   - get_workflow：按 workflow_id（兼容 @workflow:<id> 引用）查看工作流元数据、DAG 定义与 io_schema 原文；
+//   - get_workflow：按 workflow_id（兼容 @workflow:<id> 引用）查看工作流元数据、DAG 定义与工作流级 inputs；
 //   - get_analysis_workflow：按 analysis_id（兼容 @analysis:<id> 引用）查看一次分析运行的状态 / 参数 / 节点分布；
 //   - list_container_templates：列出全部容器模板（definition ID + 绑定行的 name / description）；
 //   - get_container_template：按 @container:<id> 引用查看绑定行的 name / description；
@@ -433,7 +433,7 @@ func (b *projectResourceBrowser) readAnalysisNodeOutputBundle(ctx context.Contex
 // ListWorkflowsByProject 返回指定项目下的全部工作流（按 id 倒序，不分页）。
 //
 // 项目内工作流数量有限，用足够大的页长一次性取回，避免模型还要拼分页参数；
-// 每项只带摘要与目录内文件路径，DAG / io_schema 正文留给 get_workflow 按需读取。
+// 每项只带摘要与目录内文件路径，DAG 正文留给 get_workflow 按需读取。
 func (b *projectResourceBrowser) ListWorkflowsByProject(ctx context.Context, projectID int64) ([]runtimecontext.WorkflowBrief, error) {
 	if projectID <= 0 {
 		return nil, fmt.Errorf("list_project_workflow: project_id is required")
@@ -462,7 +462,7 @@ func (b *projectResourceBrowser) ListWorkflowsByProject(ctx context.Context, pro
 
 // GetWorkflowByID 按主键读取工作流，并校验其属于当前激活项目。
 //
-// dag_definition.json / io_schema.json / README.md 一律从工作流目录读取（目录内文件是
+// dag_definition.json / README.md 一律从工作流目录读取（目录内文件是
 // 唯一数据源，不落库）：原始文本随详情一起回传，模型可直接据此编辑后再调用
 // update_workflow；解析失败不影响详情返回（原始文本仍在）。
 func (b *projectResourceBrowser) GetWorkflowByID(ctx context.Context, projectID int64, workflowID int64) (runtimecontext.WorkflowDetail, error) {
@@ -499,14 +499,8 @@ func (b *projectResourceBrowser) GetWorkflowByID(ctx context.Context, projectID 
 	}
 	if dagDefinition, parseErr := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); parseErr == nil {
 		_, _, detail.Scripts = b.workflowGraphSummary(ctx, workflow.ProjectID, dagDefinition)
-	}
-
-	// 工作流级 io_schema：原文回传 + inputs 表单（运行分析时的参数键）。
-	if raw, readErr := utils.ReadWorkflowIOSchemaFile(baseDir, workflow.ProjectID, workflow.WorkflowID); readErr == nil && len(raw) > 0 {
-		detail.IOSchema = strings.TrimSpace(string(raw))
-	}
-	if schema, readErr := utils.ReadWorkflowIOSchema(baseDir, workflow.ProjectID, workflow.WorkflowID); readErr == nil {
-		if inputs, ok := schema["inputs"].([]any); ok {
+		// 工作流级表单（运行分析时的参数键）声明在 dag_definition.inputs。
+		if inputs, ok := dagDefinition["inputs"].([]any); ok {
 			detail.Inputs = inputs
 		}
 	}
@@ -517,10 +511,9 @@ func (b *projectResourceBrowser) GetWorkflowByID(ctx context.Context, projectID 
 	return detail, nil
 }
 
-// ReadWorkflowFile 直接读取工作流目录下指定文件的正文
-// （dag_definition / io_schema / readme）。
+// ReadWorkflowFile 直接读取工作流目录下指定文件的正文（dag_definition / readme）。
 func (b *projectResourceBrowser) ReadWorkflowFile(ctx context.Context, projectID int64, workflowID int64, file runtimecontext.ResourceFile) (runtimecontext.ResourceFileContent, error) {
-	if !isOneOfResourceFile(file, runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileIOSchema, runtimecontext.ResourceFileReadme) {
+	if !isOneOfResourceFile(file, runtimecontext.ResourceFileDagDefinition, runtimecontext.ResourceFileReadme) {
 		return runtimecontext.ResourceFileContent{}, fmt.Errorf("read workflow file: unsupported file %q", file)
 	}
 	if b.workflowSvc == nil {
@@ -546,8 +539,6 @@ func (b *projectResourceBrowser) ReadWorkflowFile(ctx context.Context, projectID
 	switch file {
 	case runtimecontext.ResourceFileDagDefinition:
 		path = workflow.DagDefinitionFile(baseDir)
-	case runtimecontext.ResourceFileIOSchema:
-		path = workflow.IOSchemaFile(baseDir)
 	case runtimecontext.ResourceFileReadme:
 		path = workflow.ReadmeFile(baseDir)
 	}
@@ -709,7 +700,6 @@ func (b *projectResourceBrowser) workflowBrief(baseDir string, workflow *types.W
 		ProjectID:         workflow.ProjectID,
 		WorkflowDir:       workflow.Dir(baseDir),
 		DagDefinitionPath: workflow.DagDefinitionFile(baseDir),
-		IOSchemaPath:      workflow.IOSchemaFile(baseDir),
 		ReadmeFile:        workflow.ReadmeFile(baseDir),
 	}
 	if dagDefinition, err := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); err == nil {

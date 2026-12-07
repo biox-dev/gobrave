@@ -126,11 +126,6 @@ func (t *Workflow) DagDefinitionFile(baseDir string) string {
 	return utils.WorkflowDagDefinitionPath(baseDir, t.ProjectID, t.WorkflowID)
 }
 
-// IOSchemaFile 返回工作流目录下 io_schema.json 的绝对路径。
-func (t *Workflow) IOSchemaFile(baseDir string) string {
-	return utils.WorkflowIOSchemaPath(baseDir, t.ProjectID, t.WorkflowID)
-}
-
 // ReadmeFile 返回工作流目录下 README.md 的绝对路径。
 func (t *Workflow) ReadmeFile(baseDir string) string {
 	return utils.WorkflowReadmePath(baseDir, t.ProjectID, t.WorkflowID)
@@ -195,10 +190,8 @@ type WorkflowVersion struct {
 	WorkflowPath string `json:"workflow_path"`
 	// DagDefinition 实时读取自工作流目录的 dag_definition.json（不再是数据库字段）。
 	// 用于工作流可视化编辑与 DAG 运行时编译（见 GetWorkflowVisByWorkflowID / SaveWorkflow）。
+	// 工作流级 inputs 也声明在其中（dag_definition.inputs），不再有独立的 io_schema.json。
 	DagDefinition string `json:"dag_definition"`
-	// IOSchema 实时读取自工作流目录的 io_schema.json（不再是数据库字段）。
-	// 工作流级 inputs 用于运行工作流时生成 formJson（见 GetFormJSONByWorkflowID）。
-	IOSchema string `json:"io_schema"`
 	// StoreURL     string `json:"store_url"`
 	// StoreMessage string `json:"store_message"`
 	// StoreVersion string `json:"store_version"`

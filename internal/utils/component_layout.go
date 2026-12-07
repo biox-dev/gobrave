@@ -13,8 +13,7 @@ package utils
 //   - ScriptReadmePath：README.md
 //
 // 工作流目录（GetWorkflowFileDir）：
-//   - WorkflowDagDefinitionPath：dag_definition.json
-//   - WorkflowIOSchemaPath：io_schema.json
+//   - WorkflowDagDefinitionPath：dag_definition.json（含工作流级 inputs）
 //   - WorkflowReadmePath：README.md
 
 // ScriptMainFileName 返回脚本主文件名，由脚本类型决定（见 mainFileByScriptType）。
