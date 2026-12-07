@@ -183,14 +183,6 @@ func buildAnalysisDictFromDB(
 		}
 
 		formType := anyToString(formItem["type"])
-		if formType == "NestSelectAssayV2" {
-			resolved, err := resolveNestSelectAssayV2Value(ctx, dataService, formItem, rawValue)
-			if err != nil {
-				return nil, fmt.Errorf("resolve nest select db fields for %s failed: %w", key, err)
-			}
-			result[key] = resolved
-			continue
-		}
 
 		// FileSelect：request_param 可以是单个对象（file），也可以是多选后的 id
 		// 列表（file / files）或按文件排列的对象数组（io_schema 的 multiple: true）。
@@ -221,68 +213,6 @@ func buildAnalysisDictFromDB(
 		selectedGroupName := getGroupName(rawValue)
 		reGroupName := getReGroupName(rawValue)
 		extraByID := extractRequestExtrasByID(rawValue)
-
-		if formType == "CollectedGroupSelectAssayButton" {
-			analysisResult := copyAnyMap(items[0])
-			columns := toInterfaceSlice(formItem["columns"])
-			analysisResult["form_type"] = formType
-			analysisResult["groups"] = columns
-
-			requestMap, _ := rawValue.(map[string]interface{})
-			selectedGroupMap, _ := selectedGroupName.(map[string]string)
-			reGroupMap, _ := reGroupName.(map[string]interface{})
-
-			for _, groupAny := range columns {
-				groupName := anyToString(groupAny)
-				if groupName == "" {
-					continue
-				}
-
-				groupValue := requestMap[groupName]
-				switch v := groupValue.(type) {
-				case []interface{}:
-					groupItems := make([]interface{}, 0, len(v))
-					for _, col := range v {
-						built := buildCollectedAnalysisResult(col, analysisResult)
-						built["selcted_group_name"] = selectedGroupMap[groupName]
-						built["re_groups_name"] = reGroupMap[groupName]
-						groupItems = append(groupItems, built)
-					}
-					analysisResult[groupName] = groupItems
-				default:
-					analysisResult[groupName] = buildCollectedAnalysisResult(v, analysisResult)
-				}
-			}
-
-			result[key] = analysisResult
-			continue
-		}
-
-		if formType == "NestCollectedAssaySelect" {
-			itemByID := make(map[string]map[string]interface{}, len(items))
-			for _, item := range items {
-				itemByID[anyToString(item["id"])] = item
-			}
-
-			requestList, _ := rawValue.([]interface{})
-			mergedList := make([]interface{}, 0, len(requestList))
-			for _, one := range requestList {
-				requestOne, ok := one.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				merged := copyAnyMap(requestOne)
-				fileID := anyToString(requestOne["file"])
-				if dbItem, ok := itemByID[fileID]; ok {
-					for dk, dv := range dbItem {
-						merged[dk] = dv
-					}
-				}
-				mergedList = append(mergedList, merged)
-			}
-			result[key] = mergedList
-			continue
-		}
 
 		if isSingle {
 			one := copyAnyMap(items[0])
@@ -696,18 +626,6 @@ func buildCompatDatasetFileItem(file *types.FileWithDatasetInfo) map[string]inte
 	}
 }
 
-// buildCollectedAnalysisResult 把 `CollectedGroupSelectAssayButton` 的一列名包成结果行。
-// assay 名称不再回查数据库（loadAssaysByName 已删除），所以这里只输出列名本身。
-func buildCollectedAnalysisResult(column interface{}, analysisResult map[string]interface{}) map[string]interface{} {
-	columnName := anyToString(column)
-	return map[string]interface{}{
-		"id":                 analysisResult["id"],
-		"assay_name":         columnName,
-		"analysis_result_id": analysisResult["analysis_result_id"],
-		"columns_name":       columnName,
-	}
-}
-
 func toInterfaceSlice(v interface{}) []interface{} {
 	if items, ok := v.([]interface{}); ok {
 		return items
@@ -716,9 +634,9 @@ func toInterfaceSlice(v interface{}) []interface{} {
 }
 
 func getQueryDBField(formJSONWrap []interface{}) map[string]map[string]interface{} {
-	merged := mergeColumnsByName(formJSONWrap)
+	items := copyFormItems(formJSONWrap)
 	result := make(map[string]map[string]interface{})
-	for _, item := range merged {
+	for _, item := range items {
 		name, _ := item["name"].(string)
 		if name == "" {
 			continue
@@ -737,47 +655,17 @@ func getQueryDBField(formJSONWrap []interface{}) map[string]map[string]interface
 	return result
 }
 
-func mergeColumnsByName(formJSONWrap []interface{}) []map[string]interface{} {
+// copyFormItems deep-copies the form-json item maps so callers can mutate their
+// own snapshot without touching the request payload.
+func copyFormItems(formJSONWrap []interface{}) []map[string]interface{} {
 	result := make([]map[string]interface{}, 0, len(formJSONWrap))
-	assayMap := make(map[string]map[string]interface{})
-	columnsMap := make(map[string][][]interface{})
-
 	for _, item := range formJSONWrap {
 		formItem, ok := item.(map[string]interface{})
 		if !ok {
 			continue
 		}
-
-		copied := copyAnyMap(formItem)
-		result = append(result, copied)
-		name, _ := copied["name"].(string)
-		itemType, _ := copied["type"].(string)
-
-		switch itemType {
-		case FileSelect:
-			if name != "" {
-				assayMap[name] = copied
-			}
-		case "CollectedColumnsSelect":
-			if name == "" {
-				continue
-			}
-			if cols, ok := copied["columns"].([]interface{}); ok {
-				columnsMap[name] = append(columnsMap[name], cols)
-			}
-		}
+		result = append(result, copyAnyMap(formItem))
 	}
-
-	for name, assay := range assayMap {
-		current, _ := assay["columns"].([]interface{})
-		merged := make([]interface{}, 0, len(current)+8)
-		merged = append(merged, current...)
-		for _, cols := range columnsMap[name] {
-			merged = append(merged, cols...)
-		}
-		assay["columns"] = merged
-	}
-
 	return result
 }
 
@@ -1092,135 +980,6 @@ func anyToString(v interface{}) string {
 	}
 }
 
-func resolveNestSelectAssayV2Value(
-	ctx context.Context,
-	dataService interfaces.DataService,
-	formItem map[string]interface{},
-	rawValue interface{},
-) (interface{}, error) {
-	appendDBFields := getNestSelectAssayV2AppendDBFileFields(formItem)
-	if len(appendDBFields) == 0 {
-		return rawValue, nil
-	}
-
-	fileCache := make(map[string]map[string]interface{})
-	convert := func(item interface{}) (interface{}, error) {
-		row, ok := item.(map[string]interface{})
-		if !ok {
-			return item, nil
-		}
-
-		copied := copyAnyMap(row)
-		for _, fieldName := range appendDBFields {
-			resolvedField, err := resolveNestedDBFileValue(ctx, dataService, copied[fieldName], fileCache)
-			if err != nil {
-				return nil, err
-			}
-			copied[fieldName] = resolvedField
-		}
-		return copied, nil
-	}
-
-	switch value := rawValue.(type) {
-	case []interface{}:
-		result := make([]interface{}, 0, len(value))
-		for _, one := range value {
-			converted, err := convert(one)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, converted)
-		}
-		return result, nil
-	default:
-		return convert(value)
-	}
-}
-
-func getNestSelectAssayV2AppendDBFileFields(formItem map[string]interface{}) []string {
-	appendItems := toInterfaceSlice(formItem["append"])
-	result := make([]string, 0, len(appendItems))
-
-	for _, one := range appendItems {
-		appendItem, ok := one.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if strings.TrimSpace(anyToString(appendItem["input_type"])) != "file" {
-			continue
-		}
-		dbFlag, _ := appendItem["db"].(bool)
-		if !dbFlag {
-			continue
-		}
-		name := strings.TrimSpace(anyToString(appendItem["name"]))
-		if name == "" {
-			continue
-		}
-		result = append(result, name)
-	}
-
-	return result
-}
-
-func resolveNestedDBFileValue(
-	ctx context.Context,
-	dataService interfaces.DataService,
-	value interface{},
-	fileCache map[string]map[string]interface{},
-) (interface{}, error) {
-	switch v := value.(type) {
-	case map[string]interface{}:
-		copied := copyAnyMap(v)
-		fileID := strings.TrimSpace(anyToString(copied["file"]))
-		if fileID == "" {
-			return copied, nil
-		}
-		fileObj, err := loadCompatFileObjectByID(ctx, dataService, fileID, fileCache)
-		if err != nil {
-			return nil, err
-		}
-		merged := copyAnyMap(fileObj)
-		mergeMissingMapFields(merged, copied)
-		return merged, nil
-	default:
-		fileID := strings.TrimSpace(anyToString(value))
-		if fileID == "" {
-			return value, nil
-		}
-		fileObj, err := loadCompatFileObjectByID(ctx, dataService, fileID, fileCache)
-		if err != nil {
-			return nil, err
-		}
-		merged := copyAnyMap(fileObj)
-		merged["file"] = fileID
-		return merged, nil
-	}
-}
-
-func loadCompatFileObjectByID(
-	ctx context.Context,
-	dataService interfaces.DataService,
-	fileID string,
-	fileCache map[string]map[string]interface{},
-) (map[string]interface{}, error) {
-	if cached, ok := fileCache[fileID]; ok {
-		return copyAnyMap(cached), nil
-	}
-
-	file, err := findFileByID(ctx, dataService, fileID)
-	if err != nil {
-		return nil, err
-	}
-	if file == nil {
-		return nil, fmt.Errorf("data inconsistency: file id %s not found", fileID)
-	}
-
-	item := buildCompatAnalysisResultItem(file)
-	fileCache[fileID] = item
-	return copyAnyMap(item), nil
-}
-
 // resolveAssayInputValue turns the selected assay ids of an `input_type=assay`
 // item into one row per assay: `{ID, sample_name, assay_type, platform, role}`
 // plus one entry per file_key of that assay's files, valued by the file's path
@@ -1335,14 +1094,6 @@ func resolveAssayInputValue(
 		}
 
 		result = append(result, row)
-	}
-
-	formType := anyToString(formItem["type"])
-
-	if formType == "SelectAssay" {
-		if len(result) > 0 {
-			return result[0], nil
-		}
 	}
 
 	return result, nil
