@@ -2456,8 +2456,19 @@ func visualizationResultsPath(outputDir, scriptType string, cfg *config.Config) 
 			})
 		}
 
+		// 同一组内可能同时存在 plot.pdf 与 plot.png：主 url/data 优先取位图，
+		// 否则前端会拿到 pdf 链接而去下载文件而不是内联预览。pdf 仍保留在 urls 中。
+		primary := group[0]
+		for _, img := range group {
+			url, _ := img["url"].(string)
+			if isPreferredImageURL(url) {
+				primary = img
+				break
+			}
+		}
+
 		merged := map[string]interface{}{}
-		for k, v := range group[0] {
+		for k, v := range primary {
 			merged[k] = v
 		}
 		merged["urls"] = urls
@@ -2501,6 +2512,19 @@ func imageGroupName(filename string) string {
 		name = strings.TrimSuffix(filename, ".download.pdf")
 	}
 	return name
+}
+
+// isPreferredImageURL 判断 url 是否指向优先展示的位图（png/jpg/jpeg）。
+//
+// 同一图片组内同时存在 pdf 与位图时，主 url 使用位图；pdf 仅作为 urls 列表中的备选项。
+func isPreferredImageURL(url string) bool {
+	lower := strings.ToLower(url)
+	if strings.HasSuffix(lower, ".download.pdf") || strings.HasSuffix(lower, ".pdf") {
+		return false
+	}
+	return strings.HasSuffix(lower, ".png") ||
+		strings.HasSuffix(lower, ".jpg") ||
+		strings.HasSuffix(lower, ".jpeg")
 }
 
 func buildImageOutput(path string, cfg *config.Config) map[string]interface{} {

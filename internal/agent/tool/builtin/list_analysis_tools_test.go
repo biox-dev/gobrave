@@ -167,7 +167,7 @@ func TestListProjectAnalysisNodesTool(t *testing.T) {
 			Status:          "success",
 		},
 	}}
-	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 8})
+	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 8, SessionID: 42})
 
 	raw, err := ListProjectAnalysisNodes(browser).Execute(ctx, json.RawMessage(`{"keyword":"fastqc","analysis_id":"11","script_id":"7","status":"success","limit":5}`))
 	if err != nil {
@@ -193,6 +193,19 @@ func TestListProjectAnalysisNodesTool(t *testing.T) {
 	if browser.filters.Keyword != "fastqc" || browser.filters.AnalysisID != "11" ||
 		browser.filters.ScriptID != "7" || browser.filters.Status != "success" || browser.filters.Limit != 5 {
 		t.Fatalf("filters = %#v", browser.filters)
+	}
+	// 未传 current_session：默认只列当前会话创建（会话 ID 取自执行事实）。
+	if browser.filters.SessionID != 42 {
+		t.Fatalf("default session filter = %d, want 42", browser.filters.SessionID)
+	}
+
+	// current_session=false：不按会话过滤。
+	browser.filters = runtimecontext.AnalysisNodeListFilters{}
+	if _, err := ListProjectAnalysisNodes(browser).Execute(ctx, json.RawMessage(`{"current_session":false}`)); err != nil {
+		t.Fatalf("execute current_session=false: %v", err)
+	}
+	if browser.filters.SessionID != 0 {
+		t.Fatalf("session filter = %d, want 0 when current_session=false", browser.filters.SessionID)
 	}
 
 	// 空列表：给出可操作提示（create_analysis_node_*）。

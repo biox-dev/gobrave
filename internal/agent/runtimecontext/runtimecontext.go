@@ -623,8 +623,8 @@ type AnalysisNodeBrowser interface {
 
 // AnalysisNodeListFilters 是「列出项目分析节点」的过滤条件（全部可选）。
 //
-// 关键字统一走 Keyword；其余字段用于把结果限定到某次分析运行 / 某个工作流 / 某个脚本，
-// 或按节点状态筛选。空值表示该维度不过滤。
+// 关键字统一走 Keyword；其余字段用于把结果限定到某次分析运行 / 某个工作流 / 某个脚本 /
+// 某个 Agent 会话，或按节点状态筛选。空值表示该维度不过滤。
 type AnalysisNodeListFilters struct {
 	// Keyword 模糊匹配节点名称 / 节点 ID / 脚本名称。
 	Keyword string
@@ -636,6 +636,11 @@ type AnalysisNodeListFilters struct {
 	ScriptID string
 	// Status 是节点状态（如 success / failed / running）。
 	Status string
+	// SessionID 把结果限定为某个 Agent 会话创建的节点（analysis_nodes.session_id）。
+	//
+	// 与上面的 ID 不同，它不由模型填写，而是工具层从执行事实（tool.SessionIDFrom）注入，
+	// 因此用 int64 承载。<=0 表示不按会话过滤。
+	SessionID int64
 	// Limit 是返回条数上限（<=0 时取后端默认值，超出后端上限会被截断）。
 	Limit int
 }

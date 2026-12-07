@@ -1,6 +1,6 @@
 ---
 name: analysis-script-authoring
-description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 terminal_exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记，path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
+description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 terminal_exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记，path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
 ---
 
 ## 脚本创建与修改规范（总入口）
@@ -541,6 +541,53 @@ create_analysis_node_script(
 - 路径一律由参数拼出（`params$output_dir`、`params$<FileSelect>$path`），不硬编码路径 / 样本名 / 分组。
 - 不引入多余抽象：不加参数校验层、异常包装层、日志框架、命令行框架；读出来直接用。
 - 最后一步总是写 outputs.json（见本节「输出约定」）。
+
+### 脚本入口：固定读当前目录的 params.json，output_dir 取 params.json 里的值
+
+所有脚本都由系统在节点工作目录下执行，参数文件就是**当前目录的 `params.json`**，
+产物目录取 `params.json` 里的 `output_dir`。因此入口固定写：
+
+**不要用命令行位置参数取 params 与 output_dir**——不要 `params_path = sys.argv[1]` /
+`output_dir = sys.argv[2]`，也不要 `commandArgs(trailingOnly = TRUE)[1:2]`：
+手动重跑、调试、换调度方式时位置参数可能缺失或顺序变化，脚本会直接报
+`IndexError: list index out of range` / `subscript out of bounds`，而这跟分析逻辑毫无关系。
+
+Python：
+
+~~~python
+import json
+import os
+
+with open("params.json", encoding="utf-8") as f:
+    params = json.load(f)
+
+output_dir = params["output_dir"]
+os.makedirs(output_dir, exist_ok=True)
+~~~
+
+R / qmd：
+
+~~~r
+params     <- jsonlite::fromJSON("params.json")
+output_dir <- params$output_dir
+~~~
+
+shell：
+
+~~~bash
+OD=$(jq -r '.output_dir' params.json)
+mkdir -p "$OD"
+~~~
+
+约定：
+
+- 除 `output_dir` 外，其余参数（FileSelect 的 `path`、阈值、样本名等）同样**只从 `params` / `params$` 读**，
+  不做「位置参数兜底」的第二条读取路径，避免两套入口行为不一致；
+- 产物路径一律用 `output_dir` 拼出（`os.path.join(output_dir, ...)` / `file.path(params$output_dir, ...)`），
+  不要自己写死 `"./output"`；
+- 这是脚本内部的入口改动，**不需要重建 script 或节点**：`update_script`（`file=script_file`）改完直接
+  `run_analysis_node` 重跑验证（成功日志里应能看到正常读到的输入路径与产物）；
+- 已有脚本若仍在用 `sys.argv` 取参，按用户要求改成上面的写法时，只改入口这两三行，不要顺手动其它逻辑。
 
 ### R 代码编写规范：能用解析器 + tidyverse，就不要手写解析
 

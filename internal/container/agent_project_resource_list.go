@@ -117,6 +117,7 @@ func (b *projectResourceBrowser) analysisBrief(ctx context.Context, analysis *ty
 // ListAnalysisNodesByProject 返回指定项目下的分析节点（按创建 id 倒序）。
 //
 // 过滤语义：
+//   - session_id 给出时只返回该 Agent 会话创建的节点（三条分支都生效）；
 //   - 显式给出 script_id 时始终按脚本返回（跨分析运行），不再退化为关键字搜索；
 //   - 否则先用 analysis_id / workflow_id / status / keyword 精确筛选，命中 0 条且给了
 //     keyword 时，再退化为「按名字搜索」（命中节点名称 / 节点 ID / 脚本名称），
@@ -148,6 +149,7 @@ func (b *projectResourceBrowser) ListAnalysisNodesByProject(ctx context.Context,
 
 	keyword := strings.TrimSpace(filters.Keyword)
 	status := strings.TrimSpace(filters.Status)
+	sessionID := filters.SessionID
 
 	// 1) 显式按脚本查：跨分析运行，不再套其它分析运行维度。
 	if scriptID > 0 && analysisID == 0 && workflowID == 0 {
@@ -155,7 +157,7 @@ func (b *projectResourceBrowser) ListAnalysisNodesByProject(ctx context.Context,
 		if err != nil {
 			return nil, fmt.Errorf("list_project_analysis_node: failed to list nodes by script: %w", err)
 		}
-		nodes = filterNodeList(nodes, keyword, status)
+		nodes = filterNodeSession(filterNodeList(nodes, keyword, status), sessionID)
 		return b.analysisNodeSummaries(ctx, projectID, nodes, limit), nil
 	}
 
@@ -179,20 +181,20 @@ func (b *projectResourceBrowser) ListAnalysisNodesByProject(ctx context.Context,
 			}
 			nodes = append(nodes, children...)
 		}
-		nodes = filterNodeList(nodes, keyword, status)
+		nodes = filterNodeSession(filterNodeList(nodes, keyword, status), sessionID)
 		return b.analysisNodeSummaries(ctx, projectID, nodes, limit), nil
 	}
 
 	// 3) 按分析运行（或全项目）查；关键字未命中时退化为按名字搜索。
 	pagination := &types.Pagination{Page: 1, PageSize: limit}
-	nodes, _, err := b.analysisRepo.PageAnalysisNodesByProjectID(ctx, pagination, projectID, scriptID, analysisID, 0)
+	nodes, _, err := b.analysisRepo.PageAnalysisNodesByProjectID(ctx, pagination, projectID, scriptID, analysisID, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list_project_analysis_node: failed to list nodes: %w", err)
 	}
 	nodes = filterNodeList(nodes, keyword, status)
 	if len(nodes) == 0 && keyword != "" {
 		fuzzy := &types.Pagination{Page: 1, PageSize: limit, Keyword: keyword}
-		nodes, _, err = b.analysisRepo.PageAnalysisNodesByProjectID(ctx, fuzzy, projectID, scriptID, analysisID, 0)
+		nodes, _, err = b.analysisRepo.PageAnalysisNodesByProjectID(ctx, fuzzy, projectID, scriptID, analysisID, sessionID)
 		if err != nil {
 			return nil, fmt.Errorf("list_project_analysis_node: failed to search nodes: %w", err)
 		}
@@ -332,6 +334,24 @@ func filterNodeStatus(nodes []*types.AnalysisNode, status string) []*types.Analy
 		if strings.EqualFold(strings.TrimSpace(node.Status), status) {
 			out = append(out, node)
 		}
+	}
+	return out
+}
+
+// filterNodeSession 把节点限定为某个 Agent 会话创建的节点（sessionID<=0 表示不过滤）。
+//
+// 按脚本 / 按工作流的分支无法在仓储 SQL 里叠加 session_id（它们走的是不带该参数的
+// 查询方法），因此统一在内存里收敛；按分析运行的分支已在 SQL 里过滤，不会重复调用。
+func filterNodeSession(nodes []*types.AnalysisNode, sessionID int64) []*types.AnalysisNode {
+	if sessionID <= 0 {
+		return nodes
+	}
+	out := make([]*types.AnalysisNode, 0, len(nodes))
+	for _, node := range nodes {
+		if node == nil || node.SessionID != sessionID {
+			continue
+		}
+		out = append(out, node)
 	}
 	return out
 }
