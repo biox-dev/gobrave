@@ -58,11 +58,57 @@ func writeDagDefinitionFile(path, content string) error {
 		return nil
 	}
 	normalized := normalizeDagDefinition([]byte(content))
+	// 画布只编辑 nodes/edges，提交的 dag_definition 通常不含 inputs；
+	// 整体覆盖前沿用磁盘上已有的工作流级输入，避免保存一次就把 inputs 清空。
+	normalized = preserveDagInputsIfMissing(path, normalized)
 	formatted, err := FormatJSONIndent(normalized)
 	if err != nil {
 		return fmt.Errorf("invalid dag_definition json: %w", err)
 	}
 	return WriteFileEnsureDir(path, formatted)
+}
+
+// preserveDagInputsIfMissing 在提交的 dag_definition 缺少 inputs 键时，沿用磁盘上已有的 inputs。
+//
+// 可视化画布只维护 nodes/edges，不提交 inputs；若直接整体覆盖，工作流级输入会被清空。
+// 只有「键不存在」才沿用：
+//   - 提交 "inputs": [] 表示显式清空，不会被覆盖；
+//   - 提交 "inputs": [...] 表示显式更新，原样保留。
+func preserveDagInputsIfMissing(path string, raw []byte) []byte {
+	var incoming map[string]any
+	if err := json.Unmarshal(raw, &incoming); err != nil {
+		return raw
+	}
+	if _, exists := incoming["inputs"]; exists {
+		return raw
+	}
+
+	existingData, err := os.ReadFile(path)
+	if err != nil || len(existingData) == 0 {
+		return raw
+	}
+	var existing map[string]any
+	if err := json.Unmarshal(existingData, &existing); err != nil {
+		return raw
+	}
+	inputs, exists := existing["inputs"]
+	if !exists || inputs == nil {
+		return raw
+	}
+
+	incoming["inputs"] = inputs
+	return marshalDagNoHTMLEscape(incoming, raw)
+}
+
+// marshalDagNoHTMLEscape 序列化 dag，关闭 HTML 转义并保留原始文本作为失败回退。
+func marshalDagNoHTMLEscape(dag map[string]any, fallback []byte) []byte {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(dag); err != nil {
+		return fallback
+	}
+	return bytes.TrimSpace(buf.Bytes())
 }
 
 // normalizeDagDefinition 清理 dag_definition 中不应持久化的字段。
@@ -131,13 +177,7 @@ func normalizeDagDefinition(raw []byte) []byte {
 
 	// 用 Encoder 关闭 HTML 转义，避免把节点名里的 <、>、& 改写成 \u003c 之类，
 	// 保持与原始定义一致的文本内容（后续 FormatJSONIndent 只负责缩进）。
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(dag); err != nil {
-		return raw
-	}
-	return bytes.TrimSpace(buf.Bytes())
+	return marshalDagNoHTMLEscape(dag, raw)
 }
 
 func dagNodeID(node map[string]any) string {
