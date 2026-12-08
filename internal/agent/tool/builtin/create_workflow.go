@@ -67,6 +67,38 @@ type CreateWorkflowOutput struct {
 	Error string `json:"error,omitempty"`
 }
 
+// createWorkflowDescription 是 create_workflow 的工具描述。
+//
+// 放在函数外，避免大段自然语言与实现逻辑混在一起，也便于与其他工具共用同一份
+// DAG / scatter / gather 规范（完整细则见内置技能 workflow-authoring）。
+const createWorkflowDescription = `在当前激活项目下创建一个新的分析工作流。
+
+工作流由若干脚本节点组成：nodes[] 的每一项通过 script_id 引用一个已存在的脚本（脚本目录名 UUID，来自 list_project_scripts / get_script 的 script_id，不是数据库主键），edges[] 把上游脚本的输出句柄连到下游脚本的输入句柄。句柄必须能在对应脚本 io_schema.json 的 outputs / inputs 中找到。
+
+入参说明：
+- name：工作流名称（必填）。
+- description / category：描述与分类（category 留空时落 default）。
+- dag_definition：DAG 定义，既可直接写 JSON 对象（推荐）也可写 JSON 字符串，结构为：
+  {"nodes": [...], "edges": [...], "inputs": [...]}
+  - nodes[]：node_id（任意唯一字符串，建议 <script_id>_<序号>）、script_id、position（可选，画布坐标 {x,y}）；可选的 scatter / gather 见下。
+  - edges[]：{"source": 上游 node_id, "sourceHandle": 上游脚本 outputs 句柄名, "target": 下游 node_id, "targetHandle": 下游脚本 inputs 句柄名}。edges 不需要写 id。
+  - inputs[]：工作流级表单，name 就是 create_analysis_workflow 时 request_param 的键，条目结构与脚本 io_schema.inputs 相同。
+- readme：工作流说明文档正文（写入工作流目录的 README.md），可留空。
+
+Scatter（按样本把一个输入展开成多个节点实例）：
+- inputs[] 声明一个 DatasetSelect，例如 {"name":"reads","type":"DatasetSelect","input_type":"file","db":true,"label":"reads","columns":["reads1","reads2"]}；
+- 需要按样本展开的脚本节点写 scatter：{"field":"reads","mode":"each","names":["reads1","reads2"]}；
+- scatter.field 必须是某个工作流级 inputs[].name；mode=each 表示按该输入的每个样本各展开一个实例；
+- scatter.names 是该节点每个实例消费的输入句柄（通常等于该输入的 columns），必须与脚本 io_schema.inputs 的句柄一致；这些句柄不再需要单独出工作流表单。
+- 运行分析时 request_param 传 {"reads":{"dataset":"<数据集ID>","reads1":"*_R1.fq.gz","reads2":"*_R2.fq.gz"}}，后端解析成 reads: [{reads1, reads2}, ...]，scatter 节点按样本各运行一次。
+
+Gather（把多个样本实例的输出收成一个列表）：
+- 下游节点写 gather：{"field":"<下游输入句柄>","mode":"list"}；
+- gather.field 必须与 edges[].targetHandle 一致，用来接收上游所有样本实例在该句柄上的输出列表；
+- 常与上游 scatter 配合，用于合并多候选基因 / 多样本的结果。
+
+返回：workflow_id（主键，后续工具都用它）、workflow_key（relation_id，目录名）、workflow_dir、dag_definition_path、readme_file 与 warning（workflow.json 重新生成失败时的提示）。所属项目取自当前会话上下文，无需传入。scatter / gather 的完整写法与最小示例见内置技能 workflow-authoring。`
+
 // CreateWorkflow 返回一个「创建工作流」工具。
 //
 // 行为：在当前激活项目下新建一行工作流（pipeline_components_relation）并生成 relation_id，
@@ -78,27 +110,14 @@ func CreateWorkflow(creator runtimecontext.WorkflowCreator, recorders ...session
 	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateWorkflowToolName,
-		`在当前激活项目下创建一个新的分析工作流。
-
-创建工作流只产出「空壳 + 目录」：随后用 update_workflow 或直接编辑 dag_definition_path 指向的文件补 DAG（含工作流级 inputs），再用 create_analysis_workflow（或对已有分析运行 run_analysis_workflow）提交运行。
-
-入参说明：
-- name：工作流名称（必填）。
-- description / category：描述与分类（category 留空时落 default）。
-- dag_definition：DAG 定义。既可直接写 JSON 对象（推荐），也可写 JSON 字符串。结构为 {"nodes": [...], "edges": [...]}：
-  - nodes[] 至少包含 id（节点唯一标识）、name（节点名）、script_id（引用的脚本 script_key，即脚本目录名 UUID）、inputs / outputs（句柄契约）；
-  - edges[] 为 {"source": 源节点 id, "sourceHandle": 源输出句柄, "target": 目标节点 id, "targetHandle": 目标输入句柄}。
-- io_schema 已废弃：工作流级输入是 dag_definition 顶层的 inputs 数组，结构同脚本表单（name 就是 create_analysis_workflow 时 request_param 的键）。
-- readme：工作流说明文档正文（写入工作流目录的 README.md），可留空。
-
-返回：workflow_id（主键，后续工具都用它）、workflow_key（relation_id，目录名）、workflow_dir、dag_definition_path、readme_file 与 warning（workflow.json 重新生成失败时的提示）。所属项目取自当前会话上下文，无需传入。`,
+		createWorkflowDescription,
 		tool.Schema("创建工作流的入参", map[string]any{
 			"name":        tool.StringProperty("工作流名称（必填）。"),
 			"description": tool.StringProperty("工作流描述，可选。"),
 			"category":    tool.StringProperty("工作流分类，可选；留空时落 default。"),
 			"dag_definition": map[string]any{
 				"type":        "object",
-				"description": "DAG 定义对象（也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...], \"inputs\": [...]}，nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle，inputs[] 是工作流级表单项。可留空，之后再用 update_workflow 补。",
+				"description": "DAG 定义对象（也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...], \"inputs\": [...]}。nodes[] 含 node_id / script_id / position，可选 scatter / gather；edges[] 含 source / sourceHandle / target / targetHandle（不需要 id）；inputs[] 是工作流级表单项。可留空，之后再用 update_workflow 补。scatter / gather 写法见工具描述与技能 workflow-authoring。",
 			},
 			"readme": tool.StringProperty("工作流说明文档 README.md 的正文，可选。"),
 		}, "name"),

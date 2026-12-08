@@ -36,6 +36,31 @@ type UpdateWorkflowOutput struct {
 	Error string `json:"error,omitempty"`
 }
 
+// updateWorkflowDescription 是 update_workflow 的工具描述。
+//
+// 放在函数外，避免大段自然语言与实现逻辑混在一起，也与 create_workflow 共用同一份
+// DAG / scatter / gather 规范（完整细则见内置技能 workflow-authoring）。
+const updateWorkflowDescription = `更新已有工作流的元数据与 DAG 定义。workflow_id 必填；name / description / category / dag_definition / file 编辑至少给出一个，未给出的字段保持原值。
+
+字段语义：
+- name：工作流名称（空串视为不修改）。
+- description / category：描述与分类（空串视为不修改）。
+- dag_definition：DAG 定义，整体替换（不是增量 patch）。既可直接写 JSON 对象（推荐），也可写 JSON 字符串；结构为 {"nodes": [...], "edges": [...], "inputs": [...]}：
+  - nodes[]：node_id（任意唯一字符串，建议 <script_id>_<序号>）、script_id（脚本目录名 UUID）、position（可选）；可选的 scatter / gather 见下。
+  - edges[]：{"source": 上游 node_id, "sourceHandle": 上游脚本 outputs 句柄名, "target": 下游 node_id, "targetHandle": 下游脚本 inputs 句柄名}。edges 不需要写 id。
+  - inputs[]：工作流级表单，name 即运行分析时 request_param 的键。
+  先调用 get_workflow 拿到现有 DAG，在其基础上改完再整体提交，避免丢节点或丢 inputs。
+- file：直接编辑工作流目录内的 dag_definition / readme；与 dag_definition 不能同时使用。
+
+Scatter / Gather：
+- scatter：{"field":"<工作流 inputs[].name>","mode":"each","names":["reads1","reads2"]}，按该输入解析出的每个样本展开一个节点实例；scatter.names 是该实例消费的输入句柄，必须与脚本 io_schema.inputs 一致。
+- gather：{"field":"<下游输入句柄>","mode":"list"}，把上游所有样本实例在该句柄上的输出收成一个列表；field 必须与 edges[].targetHandle 一致。
+- 典型组合：工作流级 DatasetSelect（name=reads，columns=[reads1,reads2]）→ 上游节点 scatter.each(reads) → 下游节点 gather.list(某个输入句柄)。
+
+空串表示不修改对应字段。dag_definition 若省略 inputs 键，后端会沿用磁盘上已有的 inputs（可视化画布保存即如此）；要显式清空请提交 "inputs": []。
+
+返回：更新后的工作流摘要、dag_definition_path 等工作流目录路径、changed（本次实际修改的字段）与 warning（workflow.json 重新生成失败时的提示）。scatter / gather 的完整写法与最小示例见内置技能 workflow-authoring。`
+
 // UpdateWorkflow 返回一个「更新工作流」工具。
 //
 // 行为：
@@ -48,16 +73,7 @@ type UpdateWorkflowOutput struct {
 func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimecontext.WorkflowBrowser) tool.Tool {
 	return tool.NewFunc(
 		UpdateWorkflowToolName,
-		`更新已有工作流的元数据与 DAG 定义。workflow_id 必填；name / description / category / dag_definition 至少给出一个，未给出的字段保持原值。
-
-字段语义：
-- name：工作流名称（空串视为不修改）。
-- description / category：描述与分类（空串视为不修改）。
-- dag_definition：DAG 定义，整体替换（不是增量 patch）。既可直接写 JSON 对象（推荐），也可写 JSON 字符串；结构为 {"nodes": [...], "edges": [...], "inputs": [...]}，nodes[] 含 id / name / script_id / inputs / outputs，edges[] 含 source / sourceHandle / target / targetHandle，inputs[] 是工作流级表单项（运行分析时 request_param 的键）。先调用 get_workflow 拿到现有 DAG，在其基础上改完再整体提交，避免丢节点。
-
-空串表示不修改对应文件（不会清空已有 DAG）。
-
-返回：更新后的工作流摘要、dag_definition_path 等工作流目录路径、changed（本次实际修改的字段）与 warning（workflow.json 重新生成失败时的提示）。`,
+		updateWorkflowDescription,
 		tool.Schema("更新工作流的入参", map[string]any{
 			"workflow_id": tool.StringProperty("要更新的工作流主键 ID（必填，整数，字符串以保精度）。"),
 			"name":        tool.StringProperty("新的工作流名称；不修改时留空。"),
@@ -65,7 +81,7 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			"category":    tool.StringProperty("新的工作流分类；不修改时留空。"),
 			"dag_definition": map[string]any{
 				"type":        "object",
-				"description": "新的 DAG 定义（整体替换，也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...], \"inputs\": [...]}。不修改时留空。",
+				"description": "新的 DAG 定义（整体替换，也接受 JSON 字符串）：{\"nodes\": [...], \"edges\": [...], \"inputs\": [...]}。nodes[] 含 node_id / script_id / position，可选 scatter / gather；edges[] 含 source / sourceHandle / target / targetHandle（不需要 id）；inputs[] 是工作流级表单项。省略 inputs 键时沿用已有 inputs，\"inputs\": [] 表示显式清空。不修改时留空。scatter / gather 写法见工具描述与技能 workflow-authoring。",
 			},
 			"file":       tool.StringProperty("要编辑的工作流文件：dag_definition / readme。留空表示不改文件。"),
 			"content":    tool.StringProperty("整体覆盖该文件正文；与 old_string/new_string 二选一（不能与 dag_definition 同时使用）。"),
