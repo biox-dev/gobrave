@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由脚本节点组成，本技能逐项说明 dag_definition 的结构（nodes / edges / inputs）、node_id 与 script_id 的正确来源、edges 的句柄契约，并重点说明 Scatter（mode=each：field 指向工作流级输入名，names 为该输入的 columns 且必须对应脚本 io_schema.inputs 句柄）与 Gather（mode=list：field 为下游接收列表的输入句柄）的用法、DatasetSelect 与 request_param 的对应关系、典型 scatter/gather 组合、完整最小示例、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）或修改 DAG 时使用。
+description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由脚本节点组成，本技能逐项说明 dag_definition 的结构（nodes / edges / inputs）、node_id 与 script_id 的正确来源、edges 的句柄契约，并重点说明工作流级 inputs 的声明边界（只有 scatter 散列维度与跨节点共享参数才需要写，脚本 io_schema 已声明的普通输入会自动出表单，不要重复搬运）、Scatter（mode=each：field 指向工作流级输入名，names 为该输入的 columns 且必须对应脚本 io_schema.inputs 句柄）与 Gather（mode=list：field 为下游接收列表的输入句柄）的用法、DatasetSelect 与 request_param 的对应关系、典型 scatter/gather 组合、完整最小示例、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）或修改 DAG 时使用。
 disable-render: true
 ---
 
@@ -10,21 +10,26 @@ disable-render: true
 
 1. **脚本节点 `nodes[]`**：每个节点引用一个已存在的脚本（`script_id`）；
 2. **边 `edges[]`**：把上游脚本的输出句柄连到下游脚本的输入句柄；
-3. **工作流级输入 `inputs[]`**：运行分析时渲染成表单，`name` 就是
-   `create_analysis_workflow` 的 `request_param` 键。
+3. **工作流级输入 `inputs[]`（可选）**：运行分析时渲染成表单，`name` 就是
+   `create_analysis_workflow` 的 `request_param` 键；只为散列维度与跨节点共享参数声明。
 
-> 工作流里没有“输入节点”。输入由顶层 `inputs[]` 声明，脚本节点通过
-> `scatter` / 普通输入句柄消费它。可视化接口会在展示时临时补一个输入节点和连线，
+> 工作流里没有“输入节点”。表单项来自两处：顶层 `inputs[]`（工作流级参数），
+> 以及脚本自身 `io_schema.inputs` 中**未被 `edges` 连接**的输入（后端自动补进表单）。
+> 因此普通输入不需要写进 `inputs[]`。可视化接口会在展示时临时补一个输入节点和连线，
 > 但那只是视图，不属于 `dag_definition`。
 
-先记住三条硬约束：
+先记住四条硬约束：
 
 - `script_id` 是**脚本目录名 UUID**（`list_project_scripts` / `get_script` 返回的
   `script_id`），不是数据库主键；
 - `edges` 的 `sourceHandle` / `targetHandle` 必须能在对应脚本
   `io_schema.json` 的 `outputs` / `inputs` 中找到；
 - `node_id` 是任意唯一字符串，建议用 `<script_id>_1`、`<script_id>_2`；
-  `edges` 不需要写 `id`。
+  `edges` 不需要写 `id`；
+- **顶层 `inputs[]` 只声明「工作流级」参数**：主要是 `scatter` 需要散列的维度
+  （如 `DatasetSelect(reads)`）。脚本 `io_schema.inputs` 里已经声明的普通输入
+  （如 `index_prefix`、`annotation_file` 这类 `FileSelect`）会被自动合并进表单，
+  **不要再抄到 `inputs[]` 里**，见 1.3 节。
 
 ---
 
@@ -112,7 +117,45 @@ disable-render: true
 - `columns`：`DatasetSelect` 用来声明“一个输入展开成多列”；
 - `input_type` / `db`：文件类输入使用，通常 `"input_type": "file"`、`"db": true`。
 
-不要为同一个数据重复声明多个输入。`DatasetSelect(name=reads, columns=[reads1, reads2])`
+`inputs[]` 是**可选项**，不是“把所有脚本输入都搬上来”的清单。表单的实际来源是：
+
+1. **顶层 `dag_definition.inputs`**（工作流级参数）—— 全部并进表单；
+2. **脚本自身 `io_schema.inputs`** 中既没有被 `edges` 连接、也没有被第 1 项接管的名字
+   —— 由后端自动补进表单，用户照样能填，`request_param` 里按名字传即可。
+
+因此只有下面两种情况需要写 `inputs[]`：
+
+- **散列维度**：`node.scatter.field` 引用的那个输入（如 `DatasetSelect(reads)`）。
+  散列必须由工作流级提供，脚本自己的 `columns` 无法表达“按样本展开成数组”。
+- **真正的工作流级共享参数**：同一个参数要给多个节点共用、只填一次；
+  或需要用工作流级声明覆盖某个脚本 `io_schema` 里的同名输入。
+
+**普通输入不要写进 `inputs[]`**。前提是该脚本的 `io_schema.inputs` 已经声明了它
+（如 `index_prefix`、`annotation_file`），此时 DAG 里只需要散列维度：
+
+✅ 正确 —— 只声明散列维度，其余输入由脚本 `io_schema` 自动出表单：
+
+```json
+[
+  { "name": "reads", "type": "DatasetSelect", "columns": ["reads1", "reads2"] }
+]
+```
+
+❌ 冗余 —— 把脚本已声明的普通输入抄到工作流级：
+
+```json
+[
+  { "name": "reads", "type": "DatasetSelect", "columns": ["reads1", "reads2"] },
+  { "name": "index_prefix",    "type": "FileSelect" },
+  { "name": "annotation_file", "type": "FileSelect" }
+]
+```
+
+后两项会被后端按名字去重（同名脚本输入不再重复出表单），功能上“不至于报错”，
+但 DAG 变长、易与脚本 `io_schema` 漂移，还把这几个参数错误地提升成了
+「全工作流共享」—— 一旦有多个脚本各自声明了同名参数、语义却不同，就会互相串值。
+
+同时**不要为同一个数据重复声明多个输入**：`DatasetSelect(name=reads, columns=[reads1, reads2])`
 已经覆盖了 reads1 / reads2 两列，**不要再额外声明 `reads1`、`reads2` 两个 FileSelect**。
 
 ---
@@ -154,10 +197,12 @@ disable-render: true
 }
 ```
 
-这个数组就是 `scatter.field = "reads"` 时被展开的数据源。
+这个数组就是 `scatter.field = "reads"` 时被展开的数据源，也正是 `inputs[]` 必须声明它的原因。
 
 其他类型（`BaseInput` / `BaseInputNumber` / `FileSelect` 等）按各自规则进入
-`params`，详细规则见 `analysis-io-schema-spec` 技能。
+`params`，详细规则见 `analysis-io-schema-spec` 技能。这类输入**通常不需要**
+写进 `inputs[]`：脚本 `io_schema.inputs` 已声明且未被边连接时，后端会直接把它
+渲染成表单字段，运行时按同名键传 `request_param` 即可。
 
 ---
 
@@ -286,11 +331,12 @@ disable-render: true
    - 哪个脚本按样本散列（`scatter`）；
    - 哪个脚本消费整个样本（普通边）；
    - 哪个脚本合并多样本（`gather`）；
-   - 哪些输入需要工作流级 `inputs[]`。
+   - 哪些输入**必须**是工作流级 `inputs[]`：默认只有散列维度，加上确实要跨节点
+     共用一份的参数；脚本 `io_schema.inputs` 已声明的普通输入不要重复搬运。
 3. **创建工作流**：`create_workflow`，`dag_definition` 可直接给 JSON 对象；
    建议同时给 `readme` 说明输入与产物。
 4. **核对结果**：`get_workflow` 重新读取 `dag_definition`，确认 nodes / edges /
-   inputs 与预期一致（尤其 `inputs` 没有被漏掉）。
+   inputs 与预期一致（尤其散列维度输入没有被漏掉，也没有被普通输入撑大）。
 5. **修改工作流**：先 `get_workflow` 拿现有 DAG，在完整结构上改，再用
    `update_workflow` 整体提交。**不要只提交 nodes / edges**：
    显式带上 `inputs` 最稳妥；确实省略 `inputs` 键时后端会沿用已有值，
@@ -307,6 +353,8 @@ disable-render: true
 | 节点全部没展开 / DAG 为空 | `scatter.field` 不是工作流级 `inputs[].name` | 改成顶层 `inputs` 里那个输入名（如 `reads`） |
 | 散列实例的输入是空 | `scatter.names` 与脚本 `io_schema.inputs` 句柄不一致 | 逐字对齐句柄名；通常 `names` = 该输入的 `columns` |
 | 表单里重复要求填写 reads1 / reads2 | 工作流级 `inputs` 同时声明了 `DatasetSelect(reads)` 和 `reads1`/`reads2` | 只保留 `DatasetSelect`，删除重复输入 |
+| DAG 里堆了一串 `FileSelect`（`index_prefix`、`annotation_file` 等） | 把脚本 `io_schema.inputs` 已有的普通输入抄进了工作流级 `inputs[]` | 删掉这些条目，交给脚本 `io_schema` 自动出表单；`inputs[]` 只留散列维度与真正的共享参数 |
+| 多个脚本同名参数互相串值 | 该参数被提升为工作流级共享输入，只填了一份 | 从 `inputs[]` 移除，让各脚本使用自己的 `io_schema` 输入 |
 | 边连不上 / 输入校验失败 | `sourceHandle` / `targetHandle` 不在脚本 io_schema 中 | 用 `get_script(files=["io_schema"])` 核对句柄名 |
 | 运行时报找不到脚本 | `script_id` 填了数据库主键 | 改用脚本目录名 UUID（`script_id`） |
 | 画布节点 id 冲突 | `node_id` 重复 | 保证唯一，建议 `<script_id>_<序号>` |
@@ -324,5 +372,8 @@ disable-render: true
 - [ ] `scatter.field` 指向工作流级 `inputs[].name`；
 - [ ] `scatter.names` 与脚本输入句柄一致，且未重复声明为顶层输入；
 - [ ] `gather.field` 与边上 `targetHandle` 一致；
-- [ ] `inputs[]` 完整（不会误删已有输入）；
+- [ ] `inputs[]` 只包含散列维度（`scatter.field` 引用的输入）与真正的工作流级共享参数；
+- [ ] 脚本 `io_schema.inputs` 已声明的普通输入（如 `index_prefix`、`annotation_file`）
+      没有重复出现在 `inputs[]` 中；
+- [ ] `inputs[]` 完整（不会误删已有的散列维度 / 共享参数）；
 - [ ] `edges` 没有多余的 `id` 字段。
