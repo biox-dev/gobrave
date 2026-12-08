@@ -128,6 +128,44 @@ type runtimeSnapshotResponse struct {
 	Status            string                     `json:"status"`
 	IsCache           bool                       `json:"is_cache"`
 	ServerStatus      string                     `json:"server_status"`
+	// WorkflowID / WorkflowName 便于前端把预览与工作流实体关联（概览页标题 / 跳转）。
+	WorkflowID   string `json:"workflow_id"`
+	WorkflowName string `json:"workflow_name"`
+	// DagDefinition 是工作流可视化 DAG（同 /tools/get-workflow-vis 的结构），
+	// 并按 analysis_nodes 的运行时状态为每个节点补充 runtime 字段
+	// （job 列表 + 状态计数），供前端像 Galaxy 一样直接渲染运行态画布。
+	DagDefinition map[string]any `json:"dag_definition"`
+}
+
+// workflowNodeRuntimeJob 是 DAG 节点下单个运行时 job（analysis_nodes 的一行）。
+// 只挑选可视化需要的字段，避免把 resolved_inputs 等大对象带到快照接口。
+type workflowNodeRuntimeJob struct {
+	AnalysisNodeID string     `json:"analysis_node_id"`
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	SampleID       string     `json:"sample_id,omitempty"`
+	Status         string     `json:"status"`
+	ServerStatus   string     `json:"server_status,omitempty"`
+	CacheHit       bool       `json:"cache_hit"`
+	ExitCode       int        `json:"exit_code"`
+	ErrorMessage   string     `json:"error_message,omitempty"`
+	JobID          string     `json:"job_id,omitempty"`
+	PID            int        `json:"pid,omitempty"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+}
+
+// workflowNodeRuntime 是 DAG 节点聚合后的运行态：一个 workflow 节点可能因 scatter
+// 展开成多个 analysis_nodes，这里用 jobs + status_count 表达「正在运行 / 已完成 / 失败」等。
+type workflowNodeRuntime struct {
+	// Status 是聚合状态，取值同 analysis_nodes.status（running/done/failed/...）。
+	Status         string                   `json:"status"`
+	Total          int                      `json:"total"`
+	CompletedCount int                      `json:"completed_count"`
+	RunningCount   int                      `json:"running_count"`
+	FailedCount    int                      `json:"failed_count"`
+	StatusCount    map[string]int           `json:"status_count"`
+	Jobs           []workflowNodeRuntimeJob `json:"jobs"`
 }
 
 // runtimeStatusKeys 对齐 Python RUNTIME_STATUS_KEYS，保证前端始终拿到固定的状态桶。
@@ -2824,7 +2862,7 @@ func (h *AnalysisHandler) RuntimeSnapshot(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, runtimeSnapshotResponse{
+	resp := runtimeSnapshotResponse{
 		AnalysisID:        analysisIDParam,
 		TotalNodes:        snapshot.TotalNodes,
 		StatusCount:       buildRuntimeStatusCount(snapshot.StatusCount),
@@ -2837,7 +2875,48 @@ func (h *AnalysisHandler) RuntimeSnapshot(c *gin.Context) {
 		Status:  analysisItem.JobStatus,
 		IsCache: resolveAnalysisIsCache(analysisItem),
 		// ServerStatus: analysisItem.ServerStatus,
-	})
+	}
+
+	// 附带工作流可视化 DAG，并按 analysis_nodes 的运行态给每个节点补 runtime，
+	// 让前端在快照面板里直接预览「每个节点正在运行 / 已完成 / 失败」的 job 情况。
+	h.attachRuntimeDagDefinition(c.Request.Context(), analysisItem, &resp)
+
+	c.JSON(http.StatusOK, resp)
+}
+
+// attachRuntimeDagDefinition 读取工作流可视化 DAG 并写入快照响应。
+// 任何一步失败都只记录日志并保持 dag_definition 为空，不影响快照主体字段。
+func (h *AnalysisHandler) attachRuntimeDagDefinition(ctx context.Context, analysis *types.AnalysisWorkflow, resp *runtimeSnapshotResponse) {
+	if analysis == nil || resp == nil || analysis.WorkflowID <= 0 || h.workflowService == nil {
+		return
+	}
+
+	workflow, err := h.workflowService.GetWorkflowByID(ctx, analysis.WorkflowID)
+	if err != nil || workflow == nil {
+		if err != nil {
+			logger.Warnf(ctx, "[RuntimeSnapshot] get workflow failed, analysis_id=%d workflow_id=%d err=%v", analysis.ID, analysis.WorkflowID, err)
+		}
+		return
+	}
+	resp.WorkflowID = strconv.FormatInt(workflow.ID, 10)
+	resp.WorkflowName = workflow.Name
+
+	dag, err := h.workflowService.GetWorkflowVisForEditor(ctx, workflow)
+	if err != nil {
+		logger.Warnf(ctx, "[RuntimeSnapshot] get workflow vis failed, analysis_id=%d workflow_id=%d err=%v", analysis.ID, analysis.WorkflowID, err)
+		return
+	}
+	if len(dag) == 0 {
+		return
+	}
+	resp.DagDefinition = dag
+
+	nodes, err := h.analysisRepo.ListAnalysisNodesByAnalysisID(ctx, analysis.ID)
+	if err != nil {
+		logger.Warnf(ctx, "[RuntimeSnapshot] list analysis nodes failed, analysis_id=%d err=%v", analysis.ID, err)
+		return
+	}
+	annotateWorkflowVisRuntime(dag, nodes)
 }
 
 // // resolveAnalysisByIDParam 兼容前端传数字主键或 analysis_id(UUID) 两种形式。
@@ -2902,6 +2981,164 @@ func buildRuntimeStatusCount(counts map[string]int) map[string]int {
 		result[key] = value
 	}
 	return result
+}
+
+// normalizeRuntimeNodeID 与 compiler 的 nodeIDBase 同口径（空白折叠为下划线），
+// 用于把 analysis_nodes.node_id 对回 dag_definition 里的节点 id。
+func normalizeRuntimeNodeID(raw string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(raw)), "_")
+}
+
+// runtimeVisNodeID 取出可视化 DAG 节点的稳定 id（node_id 优先，其次 id）。
+func runtimeVisNodeID(node map[string]any) string {
+	for _, key := range []string{"node_id", "id"} {
+		value, ok := node[key]
+		if !ok {
+			continue
+		}
+		if id := strings.TrimSpace(fmt.Sprintf("%v", value)); id != "" && id != "<nil>" {
+			return id
+		}
+	}
+	return ""
+}
+
+// annotateWorkflowVisRuntime 把 analysis_nodes 的运行时状态按节点 id 聚合后写回
+// 可视化 DAG 的每个节点（node["runtime"]）。scatter 展开的节点 id 形如
+// "<dagNodeID>_<sample>"，这里按「最长 id 前缀」匹配，避免 id 互为前缀时误判。
+func annotateWorkflowVisRuntime(dag map[string]any, nodes []*types.AnalysisNode) {
+	if len(dag) == 0 || len(nodes) == 0 {
+		return
+	}
+	dagNodes, _ := dag["nodes"].([]any)
+	if len(dagNodes) == 0 {
+		return
+	}
+
+	type dagNodeEntry struct {
+		id         string
+		normalized string
+		node       map[string]any
+	}
+
+	entries := make([]dagNodeEntry, 0, len(dagNodes))
+	for _, nodeAny := range dagNodes {
+		node, ok := nodeAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := runtimeVisNodeID(node)
+		if id == "" {
+			continue
+		}
+		entries = append(entries, dagNodeEntry{id: id, normalized: normalizeRuntimeNodeID(id), node: node})
+	}
+	if len(entries) == 0 {
+		return
+	}
+	// 最长 id 优先：父节点 id 是子节点 id 前缀时（如 a / a_1），先匹配更具体的节点。
+	sort.SliceStable(entries, func(i, j int) bool {
+		return len(entries[i].normalized) > len(entries[j].normalized)
+	})
+
+	grouped := make(map[string][]*types.AnalysisNode, len(entries))
+	for _, runtimeNode := range nodes {
+		if runtimeNode == nil {
+			continue
+		}
+		runtimeID := normalizeRuntimeNodeID(runtimeNode.NodeID)
+		if runtimeID == "" {
+			continue
+		}
+		for _, entry := range entries {
+			if runtimeID == entry.normalized || strings.HasPrefix(runtimeID, entry.normalized+"_") {
+				grouped[entry.id] = append(grouped[entry.id], runtimeNode)
+				break
+			}
+		}
+	}
+
+	for _, entry := range entries {
+		jobs := grouped[entry.id]
+		if len(jobs) == 0 {
+			continue
+		}
+		entry.node["runtime"] = buildWorkflowNodeRuntime(jobs)
+	}
+	dag["nodes"] = dagNodes
+}
+
+// buildWorkflowNodeRuntime 把一个 DAG 节点下的多个运行时 job 聚合成画布需要的
+// 状态摘要：总数、正在运行 / 已完成 / 失败计数以及 job 明细。
+func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode) workflowNodeRuntime {
+	runtime := workflowNodeRuntime{
+		StatusCount: make(map[string]int, len(nodes)),
+		Jobs:        make([]workflowNodeRuntimeJob, 0, len(nodes)),
+	}
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		status := strings.TrimSpace(strings.ToLower(node.Status))
+		if status == "" {
+			status = dagruntime.StatusPending
+		}
+		runtime.Total++
+		runtime.StatusCount[status]++
+		switch status {
+		case dagruntime.StatusDone, dagruntime.StatusCached:
+			runtime.CompletedCount++
+		case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
+			runtime.RunningCount++
+		case dagruntime.StatusFailed, dagruntime.StatusStopped:
+			runtime.FailedCount++
+		}
+		runtime.Jobs = append(runtime.Jobs, workflowNodeRuntimeJob{
+			AnalysisNodeID: node.AnalysisNodeID,
+			ID:             strconv.FormatInt(node.ID, 10),
+			Name:           node.Name,
+			SampleID:       node.SampleID,
+			Status:         status,
+			ServerStatus:   node.ServerStatus,
+			CacheHit:       node.CacheHit,
+			ExitCode:       node.ExitCode,
+			ErrorMessage:   node.ErrorMessage,
+			JobID:          node.JobID,
+			PID:            node.PID,
+			StartedAt:      node.StartedAt,
+			FinishedAt:     node.FinishedAt,
+		})
+	}
+	runtime.Status = aggregateWorkflowNodeStatus(runtime.StatusCount, runtime.Total)
+	return runtime
+}
+
+// aggregateWorkflowNodeStatus 把一个节点的多个 job 状态折叠成单个展示状态。
+// 优先级：运行中 > 失败 > 完成 > 就绪 > 等待。
+func aggregateWorkflowNodeStatus(counts map[string]int, total int) string {
+	if total == 0 {
+		return ""
+	}
+	if counts[dagruntime.StatusRunning]+counts[dagruntime.StatusSubmitted] > 0 {
+		return dagruntime.StatusRunning
+	}
+	if counts[dagruntime.StatusFailed]+counts[dagruntime.StatusStopped] > 0 {
+		return dagruntime.StatusFailed
+	}
+	finished := counts[dagruntime.StatusDone] + counts[dagruntime.StatusCached]
+	if finished >= total {
+		if counts[dagruntime.StatusDone] == 0 && counts[dagruntime.StatusCached] > 0 {
+			return dagruntime.StatusCached
+		}
+		return dagruntime.StatusDone
+	}
+	if counts[dagruntime.StatusReady] > 0 {
+		return dagruntime.StatusReady
+	}
+	if counts[dagruntime.StatusPending] > 0 {
+		return dagruntime.StatusPending
+	}
+	return dagruntime.StatusPending
 }
 
 // resolveAnalysisIsCache 兼容 Python nextflow.is_cache：Go 侧持久化在 request_param.is_cache，
