@@ -423,8 +423,13 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 			return err
 		}
 		node := &types.AnalysisNode{
-			ID:              id,
-			AnalysisNodeID:  analysisNodeID,
+			ID:             id,
+			AnalysisNodeID: analysisNodeID,
+			// ProjectID 必须带上：节点目录由 base_dir + ProjectID + 主键推导
+			//（types.AnalysisNode.Dir），缺省时 Dir / OutputDirectory 返回空串，
+			// 下面的 MkdirAll("") 会报 "mkdir : no such file or directory"。
+			ProjectID:       analysis.ProjectID,
+			SessionID:       analysis.SessionID,
 			AnalysisID:      analysis.ID,
 			NodeID:          nodeID,
 			Name:            toString(row["node_name"]),
@@ -450,7 +455,12 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 		}
 		// 目录由 base_dir + 项目 + 节点主键推导（见 types.AnalysisNode.Dir），这里只需建好输出目录。
 		node.SetBaseDir(analysis.BaseDir())
-		if err := os.MkdirAll(node.OutputDirectory(), 0o755); err != nil {
+		outputDir := node.OutputDirectory()
+		if outputDir == "" {
+			return fmt.Errorf("failed to resolve output dir for analysis node %s: base_dir=%q project_id=%d node_id=%d",
+				nodeID, analysis.BaseDir(), node.ProjectID, node.ID)
+		}
+		if err := os.MkdirAll(outputDir, 0o755); err != nil {
 			return err
 		}
 		if strings.TrimSpace(node.Status) == "" {
