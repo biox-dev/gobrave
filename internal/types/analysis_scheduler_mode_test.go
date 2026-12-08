@@ -31,3 +31,11 @@ func TestNormalizeSchedulerMode(t *testing.T) {
 		})
 	}
 }
+
+// TestDefaultSchedulerMode pins the scheduler that新建分析在未显式指定 scheduler
+// 时使用：UI 保存与 Agent 的 create_analysis_workflow 都走它。
+func TestDefaultSchedulerMode(t *testing.T) {
+	if DefaultSchedulerMode != SchedulerModeDynamic {
+		t.Fatalf("DefaultSchedulerMode = %q, want %q", DefaultSchedulerMode, SchedulerModeDynamic)
+	}
+}

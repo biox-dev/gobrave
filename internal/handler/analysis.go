@@ -186,8 +186,8 @@ type analysisControllerRequest struct {
 	// Executor 是脚本节点的执行器，为空时按 local 处理。
 	Executor string `json:"executor"`
 	// Scheduler selects which registered orchestrator advances this analysis. It
-	// is persisted as analysis.scheduler_mode; empty falls back to the default
-	// (static graph) scheduler.
+	// is persisted as analysis.scheduler_mode; empty falls back to
+	// types.DefaultSchedulerMode (dynamic).
 	Scheduler string `json:"scheduler"`
 	Save      bool   `json:"save"`
 	IsSubmit  bool   `json:"is_submit"`
@@ -345,7 +345,12 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		return
 	}
 
-	orchestrator := h.schedulers.Resolve(req.Scheduler)
+	// 未显式指定 scheduler 时使用默认调度器（dynamic，见 types.DefaultSchedulerMode）。
+	schedulerMode := strings.TrimSpace(req.Scheduler)
+	if schedulerMode == "" {
+		schedulerMode = types.DefaultSchedulerMode
+	}
+	orchestrator := h.schedulers.Resolve(schedulerMode)
 	if orchestrator == nil {
 		c.Error(errors.NewValidationError("unknown scheduler").WithDetails(req.Scheduler))
 		return

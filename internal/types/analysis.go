@@ -320,6 +320,13 @@ const (
 	SchedulerModeDataflow = "dataflow"
 )
 
+// DefaultSchedulerMode 是「创建分析时未显式指定 scheduler」使用的默认调度器。
+//
+// 只作用于新建分析（UI 保存 / Agent 工具），与 NormalizeSchedulerMode 的
+// 历史数据兜底是两个不同的问题：后者的空值仍折叠为静态图调度器，保证存量
+// analysis 行在停止 / 恢复时仍交回当初推进它的调度器。
+const DefaultSchedulerMode = SchedulerModeDynamic
+
 // NormalizeSchedulerMode 把持久化的 scheduler_mode 归一化为当前规范名。
 //
 // 历史值（空值 / dag_v1 / dynamic_v2 / dataflow_v3 / node_v1）会被折叠到当前

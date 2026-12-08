@@ -17,12 +17,12 @@ import (
 // 与 UI 侧 handler.SaveAnalysisController 同一口径，只是不提交运行：
 //  1. 按工作流表单（analysisform.BuildParseAnalysisResult）把 request_param 解析成
 //     parse_analysis_result；
-//  2. 静态图调度器需要时把 DAG 编译成 analysis_nodes / analysis_edges 并随保存落库
-//     （compiler.BuildRuntimeTasks）；
+//  2. 仅静态图调度器需要在保存时把 DAG 编译成 analysis_nodes / analysis_edges
+//     并落库（compiler.BuildRuntimeTasks）；dynamic 等运行时物化的调度器跳过；
 //  3. analysisService.SaveAnalysisController 写库并把 params.json 落到分析目录，
 //     新建行 job_status=created。
 //
-// 新建的分析归属系统默认调度器（schedulers.Resolve("")），之后用
+// 新建的分析归属默认调度器（types.DefaultSchedulerMode，当前为 dynamic），之后用
 // run_analysis_workflow 提交运行即可。
 func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.AnalysisCreateInput) (runtimecontext.AnalysisCreateResult, error) {
 	const toolName = "create_analysis_workflow"
@@ -70,9 +70,11 @@ func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.
 		requestParam = map[string]any{}
 	}
 
-	orchestrator := m.schedulers.Resolve("")
+	// 新建的分析归属默认调度器（types.DefaultSchedulerMode，当前为 dynamic），
+	// 之后用 run_analysis_workflow 提交运行即可。
+	orchestrator := m.schedulers.Resolve(types.DefaultSchedulerMode)
 	if orchestrator == nil {
-		return runtimecontext.AnalysisCreateResult{}, fmt.Errorf("%s: no scheduler is registered", toolName)
+		return runtimecontext.AnalysisCreateResult{}, fmt.Errorf("%s: scheduler %q is not registered", toolName, types.DefaultSchedulerMode)
 	}
 
 	project, err := m.projectRepo.GetProjectByID(ctx, in.ProjectID)
