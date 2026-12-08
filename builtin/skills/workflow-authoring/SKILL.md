@@ -191,11 +191,15 @@ disable-render: true
 ```json
 {
   "reads": [
-    { "reads1": { "path": ".../S1_R1.fq.gz" }, "reads2": { "path": ".../S1_R2.fq.gz" } },
-    { "reads1": { "path": ".../S2_R1.fq.gz" }, "reads2": { "path": ".../S2_R2.fq.gz" } }
+    { "node_name": "S1", "reads1": { "path": ".../S1_R1.fq.gz" }, "reads2": { "path": ".../S1_R2.fq.gz" } },
+    { "node_name": "S2", "reads1": { "path": ".../S2_R1.fq.gz" }, "reads2": { "path": ".../S2_R2.fq.gz" } }
   ]
 }
 ```
+
+每行的 `node_name` 是该行各列文件名的公共部分（`S1_R1.fq.gz` / `S1_R2.fq.gz` →
+`S1`），scatter 展开时用它生成样本 label / 节点名称；脚本也可以按
+`params.reads[i].node_name` 或 `params$reads$node_name` 读取。
 
 这个数组就是 `scatter.field = "reads"` 时被展开的数据源，也正是 `inputs[]` 必须声明它的原因。
 

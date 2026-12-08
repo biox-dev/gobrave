@@ -140,6 +140,81 @@ func TestDatasetColumnPatterns(t *testing.T) {
 	}
 }
 
+func TestDatasetRowNodeName(t *testing.T) {
+	tests := []struct {
+		name string
+		row  map[string]string
+		cols []string
+		want string
+	}{
+		{
+			name: "paired reads share the sample prefix",
+			row: map[string]string{
+				"reads1": "SP1_R1.1000.fq.gz",
+				"reads2": "SP1_R2.1000.fq.gz",
+			},
+			cols: []string{"reads1", "reads2"},
+			want: "SP1",
+		},
+		{
+			name: "underscore-free read marker",
+			row: map[string]string{
+				"reads1": "CF1.R1.fq.gz",
+				"reads2": "CF1.R2.fq.gz",
+			},
+			cols: []string{"reads1", "reads2"},
+			want: "CF1",
+		},
+		{
+			name: "strip read marker when common prefix keeps it",
+			row: map[string]string{
+				"reads1": "CF1_clean_R1.fq.gz",
+				"reads2": "CF1_clean_R2.fq.gz",
+			},
+			cols: []string{"reads1", "reads2"},
+			want: "CF1_clean",
+		},
+		{
+			name: "single column drops extension",
+			row: map[string]string{
+				"reads1": "SP1_R1.1000.fq.gz",
+			},
+			cols: []string{"reads1"},
+			want: "SP1",
+		},
+		{
+			name: "single column keeps the sample name",
+			row: map[string]string{
+				"bam": "sampleA.bam",
+			},
+			cols: []string{"bam"},
+			want: "sampleA",
+		},
+		{
+			name: "missing columns are ignored",
+			row: map[string]string{
+				"reads2": "CF1_R2.fq.gz",
+			},
+			cols: []string{"reads1", "reads2"},
+			want: "CF1",
+		},
+		{
+			name: "no matched names yields empty node name",
+			row:  map[string]string{},
+			cols: []string{"reads1", "reads2"},
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := datasetRowNodeName(tt.row, tt.cols); got != tt.want {
+				t.Fatalf("datasetRowNodeName(%#v, %v) = %q, want %q", tt.row, tt.cols, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestBuildCompatDatasetFileItem(t *testing.T) {
 	item := buildCompatDatasetFileItem(&types.FileWithDatasetInfo{
 		ID:       42,

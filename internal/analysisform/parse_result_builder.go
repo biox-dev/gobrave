@@ -496,9 +496,11 @@ func datasetColumnPatterns(value interface{}) []string {
 // （{"dataset": "<id>", "reads1": "*_R1.fq.gz", "reads2": "*_R2.fq.gz"}）
 // 解析成「每个样本一条」的数组：
 //
-//	reads: [{"reads1": {...}, "reads2": {...}}, ...]
+//	reads: [{"node_name": "S1", "reads1": {...}, "reads2": {...}}, ...]
 //
 // 每个模式捕获到的通配文本作为样本键，把同一键在各列命中的文件配成一行。
+// 每行还带一个 node_name：该行各列文件名的公共部分（见 datasetRowNodeName），
+// 供 scatter 展开时生成样本 label / 节点名称。
 func resolveDatasetSelectValue(
 	ctx context.Context,
 	dataService interfaces.DataService,
@@ -562,7 +564,7 @@ func resolveDatasetSelectValue(
 	matched := utils.MatchDatasetPatterns(columns, patterns, names)
 	rows := make([]interface{}, 0, len(matched))
 	for _, row := range matched {
-		entry := make(map[string]interface{}, len(row))
+		entry := make(map[string]interface{}, len(row)+1)
 		for _, column := range columns {
 			name, ok := row[column]
 			if !ok {
@@ -573,12 +575,116 @@ func resolveDatasetSelectValue(
 		if len(entry) == 0 {
 			continue
 		}
+		// node_name 是这一行各列文件名的公共部分（SP1_R1 / SP1_R2 → SP1），
+		// 与 FileSelect 的 node_name 同义，供下游按样本名引用。
+		if nodeName := datasetRowNodeName(row, columns); nodeName != "" {
+			entry["node_name"] = nodeName
+		}
 		rows = append(rows, entry)
 	}
 	if len(rows) == 0 {
 		return nil, nil
 	}
 	return rows, nil
+}
+
+// datasetRowNodeName 从一行样本命中的文件名里推导 node_name。
+//
+// 「公共部分」取该行各列文件名的最长公共前缀：成对文件
+// （SP1_R1.1000.fq.gz / SP1_R2.1000.fq.gz）的公共前缀是 SP1_R，再回退到最后一个
+// 分隔符（_ - . 空格）之前，得到样本名 SP1。只有一列（单端数据）时先去掉数据
+// 文件扩展名，按同样规则回退，并去掉结尾的 R1 / R2 这类 mate 标记。
+func datasetRowNodeName(row map[string]string, columns []string) string {
+	names := make([]string, 0, len(columns))
+	for _, column := range columns {
+		if name := strings.TrimSpace(row[column]); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+
+	prefix := names[0]
+	for _, name := range names[1:] {
+		prefix = commonNamePrefix(prefix, name)
+		if prefix == "" {
+			return ""
+		}
+	}
+	return trimToSampleName(prefix, len(names) == 1)
+}
+
+// commonNamePrefix 返回两个文件名的公共前缀（按 rune 比较，避免截断多字节字符）。
+func commonNamePrefix(a, b string) string {
+	ar := []rune(a)
+	br := []rune(b)
+	limit := len(ar)
+	if len(br) < limit {
+		limit = len(br)
+	}
+	i := 0
+	for i < limit && ar[i] == br[i] {
+		i++
+	}
+	return string(ar[:i])
+}
+
+// dataFileExtensions 是推导样本名时需要去掉的数据文件扩展名（可叠加，如 .fq.gz）。
+var dataFileExtensions = []string{
+	".gz", ".bz2", ".xz", ".zst",
+	".fastq", ".fq", ".fasta", ".fa", ".fna",
+	".bam", ".sam", ".cram", ".vcf", ".bcf",
+	".txt", ".tsv", ".csv",
+}
+
+// trimToSampleName 把公共前缀收敛成短样本名：去掉（可选的）数据文件扩展名，
+// 回退到最后一个分隔符之前；单列场景再去掉结尾的 R1 / R2 / 1 / 2 标记。
+func trimToSampleName(raw string, single bool) string {
+	name := strings.TrimSpace(raw)
+	if single {
+		name = stripDataFileExtension(name)
+	}
+	name = strings.TrimRight(name, "_- .")
+	if idx := strings.LastIndexAny(name, "_- ."); idx > 0 {
+		name = name[:idx]
+	}
+	name = strings.TrimRight(name, "_- .")
+	if single {
+		name = trimMateSuffix(name)
+	}
+	return strings.TrimSpace(name)
+}
+
+// stripDataFileExtension 反复去掉已知的数据文件扩展名（.fq.gz → .fq → 空）。
+func stripDataFileExtension(name string) string {
+	for {
+		lower := strings.ToLower(name)
+		trimmed := ""
+		for _, ext := range dataFileExtensions {
+			if strings.HasSuffix(lower, ext) {
+				trimmed = name[:len(name)-len(ext)]
+				break
+			}
+		}
+		if trimmed == "" {
+			return name
+		}
+		name = trimmed
+	}
+}
+
+// trimMateSuffix 去掉结尾的 mate 标记（_R1 / .R2 / _1 / _2 等）。
+func trimMateSuffix(name string) string {
+	idx := strings.LastIndexAny(name, "_- .")
+	if idx <= 0 {
+		return name
+	}
+	switch strings.ToLower(strings.TrimSpace(name[idx+1:])) {
+	case "1", "2", "r1", "r2":
+		return strings.TrimRight(name[:idx], "_- .")
+	}
+	return name
 }
 
 // buildCompatDatasetFileItem 把数据集文件转换成与 FileSelect 相同的记录形态，
