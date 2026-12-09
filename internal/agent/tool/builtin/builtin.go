@@ -41,6 +41,7 @@ func All(d Deps) []tool.Tool {
 		CreateDataset(d.DatasetListWriter),
 		UpdateDataset(d.DatasetListWriter),
 		AddFileToDataset(d.DatasetWriter),
+		ImportDatasetDirFiles(d.DatasetWriter),
 
 		// 容器模板：列出 / 查看 / 创建 / 更新共享运行配置与绑定行。
 		ListContainerTemplates(d.TemplateBrowser),

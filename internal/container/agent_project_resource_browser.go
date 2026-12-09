@@ -853,19 +853,36 @@ func (b *projectResourceBrowser) ListDatasetsByProject(ctx context.Context, proj
 	return out, nil
 }
 
-// ListFilesByDataset 列出指定数据集下的文件（list_file），roles 为空表示不过滤。
+// ListProjectFiles 列出当前激活项目下的文件（list_file），roles 为空表示不过滤。
 //
-// 数据集必须绑定到当前激活项目（go_project_dataset），否则返回错误；随后按
-// go_file.dataset_id 取该数据集的全部文件，并在内存中按 role 过滤。
-func (b *projectResourceBrowser) ListFilesByDataset(ctx context.Context, projectID int64, datasetID int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
+// datasetID > 0 时只列该数据集（必须绑定到当前激活项目 go_project_dataset，否则返回
+// 错误），走 go_file.dataset_id；datasetID == 0 时不限数据集，列出项目下所有数据集
+// 的文件（go_project_dataset -> go_dataset -> go_file）。
+// limit > 0 时最多返回 limit 条，hasMore 表示过滤后仍有被截断的文件。
+func (b *projectResourceBrowser) ListProjectFiles(ctx context.Context, projectID int64, datasetID int64, roles []types.Role, limit int) ([]runtimecontext.ProjectFileBrief, bool, error) {
 	const toolName = "list_file"
-	if _, err := b.loadProjectDataset(ctx, toolName, projectID, datasetID); err != nil {
-		return nil, err
+	if projectID <= 0 {
+		return nil, false, fmt.Errorf("%s: project_id is required", toolName)
+	}
+	if b.dataSvc == nil {
+		return nil, false, fmt.Errorf("%s: required services are not configured", toolName)
 	}
 
-	items, err := b.dataSvc.ListDatasetFiles(ctx, datasetID, nil)
+	var (
+		items []*types.FileWithDatasetInfo
+		err   error
+	)
+	if datasetID > 0 {
+		if _, err = b.loadProjectDataset(ctx, toolName, projectID, datasetID); err != nil {
+			return nil, false, err
+		}
+		items, err = b.dataSvc.ListDatasetFiles(ctx, datasetID, nil)
+	} else {
+		// 整个项目：数据层直接按 go_project_dataset 关联并做 role 过滤。
+		items, err = b.dataSvc.ListFileByProjectID(ctx, projectID, roles)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: failed to list files: %w", toolName, err)
+		return nil, false, fmt.Errorf("%s: failed to list files: %w", toolName, err)
 	}
 
 	roleSet := make(map[string]struct{}, len(roles))
@@ -885,7 +902,11 @@ func (b *projectResourceBrowser) ListFilesByDataset(ctx context.Context, project
 		}
 		out = append(out, toProjectFileBrief(item))
 	}
-	return out, nil
+
+	if limit > 0 && len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
 }
 
 // loadProjectDataset 校验数据集存在且绑定到当前激活项目（go_project_dataset）。
@@ -1188,6 +1209,45 @@ func (b *projectResourceBrowser) AddFileToDataset(ctx context.Context, in runtim
 		out.Role = result.File.Role
 		out.Format = result.File.Format
 		out.Size = result.File.Size
+	}
+	return out, nil
+}
+
+// ImportDatasetDirFiles 递归导入数据集工作目录下的全部文件与目录
+// （import_dataset_dir_files）。
+//
+// 先校验数据集属于当前激活项目，再复用 dataService.ImportDatasetDirFiles：
+// 目录与文件按磁盘层级注册为 go_file（数据集根目录 parent_id=0，目录行
+// is_dir=true），按 path + dataset_id 判重，重复执行是幂等的。
+func (b *projectResourceBrowser) ImportDatasetDirFiles(ctx context.Context, in runtimecontext.ImportDatasetDirFilesInput) (runtimecontext.ImportDatasetDirFilesResult, error) {
+	const toolName = "import_dataset_dir_files"
+	if in.ProjectID <= 0 {
+		return runtimecontext.ImportDatasetDirFilesResult{}, fmt.Errorf("%s: project_id is required", toolName)
+	}
+	if in.DatasetID <= 0 {
+		return runtimecontext.ImportDatasetDirFilesResult{}, fmt.Errorf("%s: dataset_id is required", toolName)
+	}
+	if b.dataSvc == nil {
+		return runtimecontext.ImportDatasetDirFilesResult{}, fmt.Errorf("%s: required services are not configured", toolName)
+	}
+
+	// 数据集按当前激活项目隔离，先校验 go_project_dataset 绑定。
+	if err := b.ensureDatasetInProject(ctx, toolName, in.ProjectID, in.DatasetID); err != nil {
+		return runtimecontext.ImportDatasetDirFilesResult{}, err
+	}
+
+	result, err := b.dataSvc.ImportDatasetDirFiles(ctx, in.DatasetID, in.ProjectID, types.NormalizeRole(string(in.Role)))
+	if err != nil {
+		return runtimecontext.ImportDatasetDirFilesResult{}, fmt.Errorf("%s: failed to import dataset dir files: %w", toolName, err)
+	}
+
+	out := runtimecontext.ImportDatasetDirFilesResult{DatasetID: in.DatasetID}
+	if result != nil {
+		out.Total = result.Total
+		out.Imported = result.Imported
+		out.Skipped = result.Skipped
+		out.Failed = result.Failed
+		out.Errors = result.Errors
 	}
 	return out, nil
 }

@@ -26,7 +26,7 @@ type Deps struct {
 	UIActions runtimecontext.UIActionPusher
 	// FileReader 按 go_file 主键解析文件路径并读取文件内容（get_file）。
 	FileReader runtimecontext.FileReader
-	// FileBrowser 按数据集列出文件、按项目列出数据集（list_file / list_dataset）。
+	// FileBrowser 按项目 / 数据集列出文件、按项目列出数据集（list_file / list_dataset）。
 	FileBrowser runtimecontext.DatasetBrowser
 	// FileUpdater 更新项目下文件元数据（update_file）。
 	FileUpdater   runtimecontext.FileUpdater // ScriptCreator 创建脚本（create_script）；同时实现 ScriptUpdater 时也用于 update_script。
@@ -68,7 +68,8 @@ type Deps struct {
 	Plan planService
 	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
 	SessionResources sessionResourceTypeRecorder
-	// DatasetWriter 向数据集登记文件（add_file_to_dataset）。
+	// DatasetWriter 向数据集登记文件 / 批量导入目录
+	// （add_file_to_dataset / import_dataset_dir_files）。
 	DatasetWriter runtimecontext.DatasetWriter
 	// DatasetListWriter 在当前项目下创建 / 更新数据集（create_dataset / update_dataset）。
 	DatasetListWriter runtimecontext.DatasetListWriter

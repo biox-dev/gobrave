@@ -13,8 +13,21 @@ import (
 
 // fakeDatasetWriter 记录工具调用并回放固定结果。
 type fakeDatasetWriter struct {
-	addInput runtimecontext.DatasetFileAddInput
-	addCalls int
+	addInput    runtimecontext.DatasetFileAddInput
+	addCalls    int
+	importInput runtimecontext.ImportDatasetDirFilesInput
+	importCalls int
+}
+
+func (f *fakeDatasetWriter) ImportDatasetDirFiles(_ context.Context, in runtimecontext.ImportDatasetDirFilesInput) (runtimecontext.ImportDatasetDirFilesResult, error) {
+	f.importCalls++
+	f.importInput = in
+	return runtimecontext.ImportDatasetDirFilesResult{
+		DatasetID: in.DatasetID,
+		Total:     3,
+		Imported:  2,
+		Skipped:   1,
+	}, nil
 }
 
 func (f *fakeDatasetWriter) AddFileToDataset(_ context.Context, in runtimecontext.DatasetFileAddInput) (runtimecontext.DatasetFileAddResult, error) {
@@ -79,5 +92,56 @@ func TestAddFileToDatasetToolRequiresPath(t *testing.T) {
 	}
 	if writer.addCalls != 0 {
 		t.Fatalf("writer should not be called, got %d calls", writer.addCalls)
+	}
+}
+
+func TestImportDatasetDirFilesTool(t *testing.T) {
+	writer := &fakeDatasetWriter{}
+	exec := tool.NewExecutor(tool.NewRegistryWith(ImportDatasetDirFiles(writer)))
+
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{ProjectID: 7})
+	res := exec.Execute(ctx, tool.Call{
+		ID:        "c1",
+		Name:      ImportDatasetDirFilesToolName,
+		Arguments: json.RawMessage(`{"dataset_id":"@dataset:42","role":"TABLE"}`),
+	})
+	if res.IsError {
+		t.Fatalf("unexpected error: %v", res.Content)
+	}
+
+	if writer.importCalls != 1 {
+		t.Fatalf("import calls = %d, want 1", writer.importCalls)
+	}
+	if writer.importInput.ProjectID != 7 || writer.importInput.DatasetID != 42 {
+		t.Fatalf("unexpected input: %+v", writer.importInput)
+	}
+	if writer.importInput.Role != types.RoleTable {
+		t.Fatalf("unexpected role: %q", writer.importInput.Role)
+	}
+
+	var out ImportDatasetDirFilesOutput
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatalf("unmarshal result %q: %v", res.Content, err)
+	}
+	if out.DatasetID != 42 || out.Total != 3 || out.Imported != 2 || out.Skipped != 1 {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+}
+
+func TestImportDatasetDirFilesToolRequiresDatasetID(t *testing.T) {
+	writer := &fakeDatasetWriter{}
+	exec := tool.NewExecutor(tool.NewRegistryWith(ImportDatasetDirFiles(writer)))
+
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{ProjectID: 7})
+	res := exec.Execute(ctx, tool.Call{
+		ID:        "c1",
+		Name:      ImportDatasetDirFilesToolName,
+		Arguments: json.RawMessage(`{}`),
+	})
+	if !res.IsError {
+		t.Fatalf("expected dataset_id validation error, got %q", res.Content)
+	}
+	if writer.importCalls != 0 {
+		t.Fatalf("writer should not be called, got %d calls", writer.importCalls)
 	}
 }

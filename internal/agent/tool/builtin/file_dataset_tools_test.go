@@ -15,6 +15,7 @@ import (
 type fakeFileDatasetBrowser struct {
 	listedDatasetID int64
 	listedRoles     []types.Role
+	listedLimit     int
 	listedFiles     []runtimecontext.ProjectFileBrief
 	datasets        []runtimecontext.DatasetBrief
 }
@@ -27,10 +28,14 @@ func (f *fakeFileDatasetBrowser) ListDatasetsByProject(_ context.Context, _ int6
 	return f.datasets, nil
 }
 
-func (f *fakeFileDatasetBrowser) ListFilesByDataset(_ context.Context, _ int64, datasetID int64, roles []types.Role) ([]runtimecontext.ProjectFileBrief, error) {
+func (f *fakeFileDatasetBrowser) ListProjectFiles(_ context.Context, _ int64, datasetID int64, roles []types.Role, limit int) ([]runtimecontext.ProjectFileBrief, bool, error) {
 	f.listedDatasetID = datasetID
 	f.listedRoles = roles
-	return f.listedFiles, nil
+	f.listedLimit = limit
+	if limit > 0 && len(f.listedFiles) > limit {
+		return f.listedFiles[:limit], true, nil
+	}
+	return f.listedFiles, false, nil
 }
 
 // fakeDatasetListWriter 记录 create / update 调用并回放固定结果。
@@ -94,12 +99,73 @@ func TestListFileTool(t *testing.T) {
 	if len(browser.listedRoles) != 1 || browser.listedRoles[0] != types.RoleDefault {
 		t.Fatalf("unexpected roles: %v", browser.listedRoles)
 	}
+	// limit 未给时默认 100。
+	if browser.listedLimit != listFileDefaultLimit {
+		t.Fatalf("unexpected limit: %d", browser.listedLimit)
+	}
 	var out ListFileOutput
 	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if out.DatasetID != 55 || out.Total != 1 || out.Files[0].FileID != 99 {
 		t.Fatalf("unexpected output: %+v", out)
+	}
+	if out.Limit != listFileDefaultLimit || out.HasMore {
+		t.Fatalf("unexpected limit/has_more: %+v", out)
+	}
+}
+
+func TestListFileToolWithoutDataset(t *testing.T) {
+	browser := &fakeFileDatasetBrowser{
+		listedFiles: []runtimecontext.ProjectFileBrief{
+			{FileID: 3, Path: "/data/c.tsv"},
+			{FileID: 2, Path: "/data/b.tsv"},
+			{FileID: 1, Path: "/data/a.tsv"},
+		},
+	}
+	exec := tool.NewExecutor(tool.NewRegistryWith(ListFile(browser)))
+
+	res := exec.Execute(testProjectCtx(), tool.Call{
+		ID:        "c1",
+		Name:      ListFileToolName,
+		Arguments: json.RawMessage(`{"limit":2}`),
+	})
+	if res.IsError {
+		t.Fatalf("unexpected error: %v", res.Content)
+	}
+	// dataset_id 可选：未给时不按数据集过滤。
+	if browser.listedDatasetID != 0 {
+		t.Fatalf("unexpected dataset id: %d", browser.listedDatasetID)
+	}
+	if browser.listedLimit != 2 {
+		t.Fatalf("unexpected limit: %d", browser.listedLimit)
+	}
+	var out ListFileOutput
+	if err := json.Unmarshal([]byte(res.Content), &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if out.DatasetID != 0 || out.Total != 2 || len(out.Files) != 2 {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+	if !out.HasMore {
+		t.Fatalf("expected has_more: %+v", out)
+	}
+}
+
+func TestListFileToolClampsLimit(t *testing.T) {
+	browser := &fakeFileDatasetBrowser{}
+	exec := tool.NewExecutor(tool.NewRegistryWith(ListFile(browser)))
+
+	res := exec.Execute(testProjectCtx(), tool.Call{
+		ID:        "c1",
+		Name:      ListFileToolName,
+		Arguments: json.RawMessage(`{"limit":9999}`),
+	})
+	if res.IsError {
+		t.Fatalf("unexpected error: %v", res.Content)
+	}
+	if browser.listedLimit != listFileMaxLimit {
+		t.Fatalf("unexpected limit: %d", browser.listedLimit)
 	}
 }
 

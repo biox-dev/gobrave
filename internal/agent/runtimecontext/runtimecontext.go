@@ -983,8 +983,8 @@ type ContainerTemplateBrowser interface {
 	GetContainerTemplateByID(ctx context.Context, containerTemplateID int64) (ContainerTemplateDetail, error)
 }
 
-// DatasetBrowser 抽象「按 ID 查看 / 按项目列出数据集」与「按数据集列出文件」的只读能力
-// （get_dataset / list_dataset / list_file）。
+// DatasetBrowser 抽象「按 ID 查看 / 按项目列出数据集」与「按项目 / 数据集列出文件」
+// 的只读能力（get_dataset / list_dataset / list_file）。
 type DatasetBrowser interface {
 	// GetDatasetByID 按主键读取数据集（必须属于当前激活项目，否则返回错误）。
 	//
@@ -995,10 +995,12 @@ type DatasetBrowser interface {
 	// ListDatasetsByProject 列出当前激活项目下的全部数据集（含工作目录绝对路径）。
 	ListDatasetsByProject(ctx context.Context, projectID int64) ([]DatasetBrief, error)
 
-	// ListFilesByDataset 列出指定数据集下的全部文件（go_file.dataset_id），
-	// 可按 go_file.role 过滤；roles 为空表示不过滤。数据集必须绑定到当前激活项目，
-	// 否则返回错误。
-	ListFilesByDataset(ctx context.Context, projectID int64, datasetID int64, roles []types.Role) ([]ProjectFileBrief, error)
+	// ListProjectFiles 列出当前激活项目下的文件（go_file，按文件 id 倒序）。
+	//
+	// datasetID > 0 时只列该数据集（必须绑定到当前激活项目，否则返回错误）；
+	// datasetID == 0 表示不限定数据集（整个项目）。roles 为空表示不过滤。
+	// limit > 0 时最多返回 limit 条，hasMore 表示因截断而还有未返回的文件。
+	ListProjectFiles(ctx context.Context, projectID int64, datasetID int64, roles []types.Role, limit int) (files []ProjectFileBrief, hasMore bool, err error)
 }
 
 // DatasetListWriter 抽象「在当前激活项目下创建 / 更新数据集」的写能力
@@ -1081,7 +1083,8 @@ type FileUpdateResult struct {
 	Changed     []string   `json:"changed,omitempty"`
 }
 
-// DatasetWriter 抽象「向数据集添加文件」的写能力（add_file_to_dataset）。
+// DatasetWriter 抽象「向数据集添加文件」的写能力
+// （add_file_to_dataset / import_dataset_dir_files）。
 //
 // 与 DatasetBrowser 分开：写操作需要登记文件，属于会改库 / 改盘的能力。
 type DatasetWriter interface {
@@ -1091,6 +1094,9 @@ type DatasetWriter interface {
 	// （utils.GetDatasetDir）解析。IsCopy 语义与
 	// types.AddFileToDatasetRequest 一致。
 	AddFileToDataset(ctx context.Context, in DatasetFileAddInput) (DatasetFileAddResult, error)
+	// ImportDatasetDirFiles 递归导入数据集工作目录下的全部文件与目录，按磁盘层级
+	// 重建 go_file 目录树；按 path + dataset_id 判重，重复执行是幂等的。
+	ImportDatasetDirFiles(ctx context.Context, in ImportDatasetDirFilesInput) (ImportDatasetDirFilesResult, error)
 }
 
 // DatasetFileAddInput 是一次 add_file_to_dataset 调用的入参。
@@ -1124,6 +1130,26 @@ type DatasetFileAddResult struct {
 	Role      types.Role `json:"role,omitempty"`
 	Format    string     `json:"format,omitempty"`
 	Size      int64      `json:"size,omitempty"`
+}
+
+// ImportDatasetDirFilesInput 是一次 import_dataset_dir_files 调用的入参。
+type ImportDatasetDirFilesInput struct {
+	// ProjectID 取自执行事实（tool.ProjectIDFrom，当前用户激活项目）。
+	ProjectID int64
+	// DatasetID 是目标数据集主键（go_dataset）。
+	DatasetID int64
+	// Role 是导入行的文件角色（go_file.role），空时由实现回退到 DEFAULT。
+	Role types.Role
+}
+
+// ImportDatasetDirFilesResult 是一次 import_dataset_dir_files 调用的结果。
+type ImportDatasetDirFilesResult struct {
+	DatasetID int64    `json:"dataset_id"`
+	Total     int      `json:"total"`
+	Imported  int      `json:"imported"`
+	Skipped   int      `json:"skipped"`
+	Failed    int      `json:"failed"`
+	Errors    []string `json:"errors,omitempty"`
 }
 
 // ProjectReportBrowser 抽象「按 ID 查看项目报告」的只读能力（get_report）。
