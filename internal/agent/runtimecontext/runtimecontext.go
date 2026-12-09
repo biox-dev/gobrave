@@ -338,6 +338,8 @@ type FileReadResult struct {
 	FileName string `json:"file_name,omitempty"`
 	FilePath string `json:"file_path"`
 	Format   string `json:"format,omitempty"`
+	// DatasetID 是文件所属数据集（go_file.dataset_id）；0 表示未挂到任何数据集。
+	DatasetID int64 `json:"dataset_id,string,omitempty"`
 }
 
 // ScriptCreator 抽象「创建脚本」的业务能力（create_script）。

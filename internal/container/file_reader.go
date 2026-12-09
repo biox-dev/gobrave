@@ -45,10 +45,11 @@ func (r *fileReader) ReadFileByID(ctx context.Context, fileID int64) (runtimecon
 	}
 
 	return runtimecontext.FileReadResult{
-		FileID:   file.ID,
-		FileName: file.FileName,
-		FilePath: file.Path,
-		Format:   normalizeFormat(file.Format, file.Path),
+		FileID:    file.ID,
+		FileName:  file.FileName,
+		FilePath:  file.Path,
+		Format:    normalizeFormat(file.Format, file.Path),
+		DatasetID: file.DatasetID,
 	}, nil
 }
 

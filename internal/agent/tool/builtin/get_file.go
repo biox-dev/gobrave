@@ -35,13 +35,16 @@ type GetFileInput struct {
 // GetFileOutput 是 get_file 工具返回给模型的结果。
 //
 // 无论格式如何都会返回 FilePath（真实绝对路径，可直接作为分析节点输入参数或传给
-// view / edit / bash）；文本文件额外返回 Content，xlsx / xlsm 返回首个工作表的 TSV
-// 文本，图片与其它二进制文件只返回 file_path 与 format 并在 Message 里说明原因。
+// view / edit / bash）与 DatasetID（文件所属数据集，0 表示未挂到数据集）；文本文件额外
+// 返回 Content，xlsx / xlsm 返回首个工作表的 TSV 文本，图片与其它二进制文件只返回
+// file_path / format 并在 Message 里说明原因。
 type GetFileOutput struct {
 	FileID   int64  `json:"file_id,string"`
 	FileName string `json:"file_name,omitempty"`
 	FilePath string `json:"file_path"`
 	Format   string `json:"format,omitempty"`
+	// DatasetID 是文件所属数据集（go_file.dataset_id）；0 表示未挂到任何数据集。
+	DatasetID int64 `json:"dataset_id,string,omitempty"`
 	// Offset / LineCount / NextOffset 描述本次读取的行窗口：Content 是
 	// [offset, offset+line_count) 这些行；HasMore 为 true 时用 NextOffset 续读。
 	Offset     int    `json:"offset,omitempty"`
@@ -65,6 +68,7 @@ const getFileDescription = `按 file_id 读取文件内容，用于处理用户�
 
 - **file_path**：文件的真实绝对路径，可直接作为分析节点输入参数，或继续用 view / edit / bash 处理。
 - **format**：文件格式（如 csv / tsv / xlsx / bam）。
+- **dataset_id**：文件所属数据集 ID；为 0 表示该文件未挂到任何数据集（如 DAG 节点产物）。
 - **content**：文本文件的内容（csv / tsv 首行即列名）；xlsx / xlsm 返回首个工作表的 TSV 文本。图片与其它二进制文件不含 content，会在 message 里说明，此时用 file_path 交给容器命令读取。
 - **offset / line_count / next_offset / has_more / truncated**：大文件分批读取信息；has_more 为 true 时用 next_offset 继续读。
 
@@ -77,7 +81,7 @@ const getFileDescription = `按 file_id 读取文件内容，用于处理用户�
 //
 // 行为：
 //   - 解析入参 file_id（容错剥离 @file: 前缀，模型应传裸 ID）；
-//   - 通过注入的 FileReader 按 ID 查出文件元信息（含真实路径 / format）；
+//   - 通过注入的 FileReader 按 ID 查出文件元信息（含真实路径 / format / dataset_id）；
 //   - 交给 FileReader.ReadFileContent 读取内容（可按 offset / limit 分批，并以
 //     文件元信息里的 format 判定解析方式），文本 / 表格回传内容，图片 / 二进制只回传路径与格式；
 //   - 文件不存在或不可读时回填 error 字段而不是直接失败，便于模型改用其它方式。
@@ -111,10 +115,11 @@ func GetFile(reader runtimecontext.FileReader) tool.Tool {
 			}
 
 			out := GetFileOutput{
-				FileID:   fileID,
-				FileName: result.FileName,
-				FilePath: result.FilePath,
-				Format:   normalizeFileFormat(result.Format, result.FilePath),
+				FileID:    fileID,
+				FileName:  result.FileName,
+				FilePath:  result.FilePath,
+				Format:    normalizeFileFormat(result.Format, result.FilePath),
+				DatasetID: result.DatasetID,
 			}
 			if out.FilePath == "" {
 				out.Error = fmt.Sprintf("file %d has no readable path", fileID)
