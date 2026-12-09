@@ -145,4 +145,8 @@ type DataRepository interface {
 
 	DeleteDatasetWithRelations(ctx context.Context, id int64) error
 	DeleteFileWithRelations(ctx context.Context, id int64) error
+	// DeleteFileTree removes one file row and, when it is a directory, every
+	// row below it in the dataset directory tree (parent_id chain). Only
+	// database rows are removed; physical files on disk are kept.
+	DeleteFileTree(ctx context.Context, id int64) error
 }

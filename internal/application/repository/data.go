@@ -570,3 +570,38 @@ func (r *dataRepository) DeleteDatasetWithRelations(ctx context.Context, id int6
 func (r *dataRepository) DeleteFileWithRelations(ctx context.Context, id int64) error {
 	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.File{}).Error
 }
+
+// DeleteFileTree removes one go_file row together with every row below it in
+// the dataset directory tree (the parent_id chain). Physical files on disk are
+// left untouched; only database rows are deleted. It is safe for non-directory
+// rows too: without children it deletes just that row.
+func (r *dataRepository) DeleteFileTree(ctx context.Context, id int64) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		visited := map[int64]bool{id: true}
+		ids := []int64{id}
+		frontier := []int64{id}
+
+		// Breadth-first walk over parent_id. The visited set guards against
+		// corrupted rows that form a cycle.
+		for len(frontier) > 0 {
+			var children []int64
+			if err := tx.Model(&types.File{}).
+				Where("parent_id IN ?", frontier).
+				Pluck("id", &children).Error; err != nil {
+				return err
+			}
+
+			frontier = frontier[:0]
+			for _, child := range children {
+				if visited[child] {
+					continue
+				}
+				visited[child] = true
+				ids = append(ids, child)
+				frontier = append(frontier, child)
+			}
+		}
+
+		return tx.Where("id IN ?", ids).Delete(&types.File{}).Error
+	})
+}

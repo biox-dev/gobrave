@@ -1234,7 +1234,7 @@ func (h *DataHandler) UpdateFile(c *gin.Context) {
 
 // DeleteFile godoc
 // @Summary      删除文件
-// @Description  按 ID 删除 File，并手动清理关联映射关系
+// @Description  按 ID 删除 File；当目标是目录（is_dir=true）时递归删除其下所有子 File，仅删数据库记录，不删除磁盘文件
 // @Tags         数据管理
 // @Accept       json
 // @Produce      json

@@ -665,9 +665,14 @@ func (s *dataService) UpdateFile(ctx context.Context, file *types.File) error {
 }
 
 func (s *dataService) DeleteFile(ctx context.Context, id int64) error {
-	_, err := s.dataRepo.GetFileByID(ctx, id)
+	file, err := s.dataRepo.GetFileByID(ctx, id)
 	if err != nil {
 		return err
+	}
+	// Deleting a directory also removes its whole subtree in the dataset
+	// directory tree; only database rows are deleted, the physical files stay.
+	if file.IsDir {
+		return s.dataRepo.DeleteFileTree(ctx, id)
 	}
 	return s.dataRepo.DeleteFileWithRelations(ctx, id)
 }
