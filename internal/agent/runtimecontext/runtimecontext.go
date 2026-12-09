@@ -1088,7 +1088,7 @@ type DatasetWriter interface {
 	// AddFileToDataset 把 Path 指向的文件登记为 DatasetID 的数据集文件。
 	//
 	// 绝对路径必须在存储根目录（storage.base_dir）内；相对路径相对数据集工作目录
-	// （utils.GetDatasetDir）解析。IsPrefix / IsCopy 语义与
+	// （utils.GetDatasetDir）解析。IsCopy 语义与
 	// types.AddFileToDatasetRequest 一致。
 	AddFileToDataset(ctx context.Context, in DatasetFileAddInput) (DatasetFileAddResult, error)
 }
@@ -1105,8 +1105,12 @@ type DatasetFileAddInput struct {
 	Role types.Role
 	// FileName 是展示文件名，空时由实现取 Path 的 basename。
 	FileName string
-	// IsPrefix 为 true 时把 Path 当作前缀（不校验文件是否存在）。
-	IsPrefix bool
+	// ParentID 是所在目录行的 go_file.id（该行 IsDir = true）；0 表示数据集根目录。
+	ParentID int64
+	// Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。
+	Prefix string
+	// IsDir 为 true 时把该行标记为目录；不传时由实现按磁盘实际类型判断。
+	IsDir bool
 	// IsCopy 为 true 时把文件复制到数据集目录后再登记。
 	IsCopy bool
 }

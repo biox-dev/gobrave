@@ -177,8 +177,11 @@ type AddFileToDatasetRequest struct {
 	Path     string `json:"path" binding:"required"`
 	Role     Role   `json:"role"` // 取值见 Role*；零值按 RoleDefault 处理
 	FileName string `json:"file_name" gorm:"type:varchar(255)"`
-	IsCopy   bool   `json:"is_copy"`   // if true, copy the file to the dataset, otherwise just link it
-	IsPrefix bool   `json:"is_prefix"` // if true, the path is a prefix, and all files under the prefix will be added to the dataset
+	IsCopy   bool   `json:"is_copy"` // if true, copy the file to the dataset, otherwise just link it
+	// Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。
+	Prefix string `json:"prefix"`
+	// IsDir 显式标记该行是目录；未设置时由实现按磁盘实际类型判断。
+	IsDir bool `json:"is_dir"`
 	// data analysis external
 	Source string `json:"source"`
 }

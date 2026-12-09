@@ -1163,7 +1163,9 @@ func (b *projectResourceBrowser) AddFileToDataset(ctx context.Context, in runtim
 		Path:      path,
 		Role:      types.NormalizeRole(string(in.Role)),
 		FileName:  strings.TrimSpace(in.FileName),
-		IsPrefix:  in.IsPrefix,
+		ParentID:  in.ParentID,
+		Prefix:    strings.TrimSpace(in.Prefix),
+		IsDir:     in.IsDir,
 		IsCopy:    in.IsCopy,
 		// analysis 表示 Path 已是待校验的绝对路径（相对路径已在上方按数据集目录解析）。
 		Source: "analysis",

@@ -962,16 +962,16 @@ ls -l eggnog.db.gz eggnog_proteins.dmnd.gz eggnog.taxa.tar.gz
 
 ```
 add_file_to_dataset(dataset_id="<目标 dataset>", path="<库路径>", role="DATABASE",
-                    file_name="<库名-版本>", is_prefix=<见下>)
+                    file_name="<库名-版本>")
 ```
 
-按数据库形态选 `path` 与 `is_prefix`：
+按数据库形态选 `path`（`path` 必须存在）：
 
-| 数据库形态 | `path` 传什么 | `is_prefix` | 说明 |
-| --- | --- | --- | --- |
-| 目录型（一个库 = 一个目录，多数注释库） | 目录绝对路径 | `true` | `add_file_to_dataset` 直接传目录会报 `file path is a directory`，必须 `is_prefix=true` |
-| 单文件型（如一个 `.hmm` / 一个 `.dmnd` / 一个 `.tar.gz`） | 文件绝对路径 | 不传 | 普通文件登记 |
-| 基因组索引（多扩展名同一前缀，如 `genome.fa{,.fai,.amb,.ann,.bwt,.pac,.sa}`） | 索引**前缀**（不含扩展名） | `true` | 不校验文件存在，按前缀批量场景登记 |
+| 数据库形态 | `path` 传什么 | 说明 |
+| --- | --- | --- |
+| 目录型（一个库 = 一个目录，多数注释库） | 目录绝对路径 | 目录本身会被登记为一个 file（`is_dir=true`），不要逐个文件登记 |
+| 单文件型（如一个 `.hmm` / 一个 `.dmnd` / 一个 `.tar.gz`） | 文件绝对路径 | 普通文件登记 |
+| 基因组索引（多扩展名同一前缀，如 `genome.fa{,.fai,.amb,.ann,.bwt,.pac,.sa}`） | 索引主文件（如 `genome.fa`）或索引所在目录的绝对路径 | 下游按该路径前缀读取 `.fai` / `.amb` 等实际文件 |
 
 - **只登记一个 file**：一个数据库目录登记一次即可，不要逐个文件登记（否则 `list_file` 会被刷屏，
   下游也不知道该用哪个 path）；

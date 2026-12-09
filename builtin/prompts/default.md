@@ -131,7 +131,7 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
      - 目标目录下每个数据库单独一个子目录（如 `<path>/eggnog/`）：先 `mkdir -p` 建目录再下载，
        不要散落在目录根。
   3. **下载完成后登记**：调用 `add_file_to_dataset`，`dataset_id` 用目标数据集，`path` 传数据库文件 /
-     目录的绝对路径，`role` 传 `DATABASE`；基因组索引只登记前缀时传 `is_prefix=true`。
+     目录的绝对路径（必须存在；基因组索引传索引主文件或索引所在目录），`role` 传 `DATABASE`。
      **每个数据库只登记一个 file**（一个目录一个 file，不要逐个文件登记）。
   4. 分析脚本里只按登记后的路径读取数据库，脚本内不写任何下载逻辑。
 - 下载在模型侧用终端完成（`wget` / `curl` / `git clone` / `tar` / `unzip`），不要写进分析节点的 run.sh。

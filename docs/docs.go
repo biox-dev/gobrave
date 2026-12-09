@@ -15940,8 +15940,8 @@ const docTemplate = `{
                     "description": "if true, copy the file to the dataset, otherwise just link it",
                     "type": "boolean"
                 },
-                "is_prefix": {
-                    "description": "if true, the path is a prefix, and all files under the prefix will be added to the dataset",
+                "is_dir": {
+                    "description": "IsDir 显式标记该行是目录；未设置时由实现按磁盘实际类型判断。",
                     "type": "boolean"
                 },
                 "parent_id": {
@@ -15950,6 +15950,10 @@ const docTemplate = `{
                     "example": "0"
                 },
                 "path": {
+                    "type": "string"
+                },
+                "prefix": {
+                    "description": "Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。",
                     "type": "string"
                 },
                 "role": {

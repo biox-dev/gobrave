@@ -762,46 +762,44 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 		return nil, err
 	}
 	var size int64 = 0
-	if !req.IsPrefix {
-		info, err := os.Stat(resolvedPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil, gorm.ErrRecordNotFound
-			}
-			return nil, err
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, gorm.ErrRecordNotFound
 		}
-		if info.IsDir() {
-			// A folder path is allowed: register the directory itself (a whole
-			// folder can be added to the dataset). Directories keep no byte size
-			// and are never copied.
-			size = 0
-		} else {
-			size = info.Size()
-			// If copy is requested, copy file to analysis_result dir with timestamp prefix
-			if req.IsCopy {
-				destDir := dataset.WorkspaceDir(absBaseDir, req.ProjectID)
-				if err := os.MkdirAll(destDir, 0755); err != nil {
-					return nil, fmt.Errorf("failed to create destination directory: %w", err)
-				}
-
-				origName := strings.TrimSpace(req.FileName)
-				if origName == "" {
-					origName = filepath.Base(resolvedPath)
-				}
-				timestamp := time.Now().Format("20060102150405")
-				destName := timestamp + "_" + origName
-				destPath := filepath.Join(destDir, destName)
-
-				if err := copyFile(resolvedPath, destPath); err != nil {
-					return nil, fmt.Errorf("failed to copy file: %w", err)
-				}
-				// Refresh stat on the new file
-				info, err = os.Stat(destPath)
-				if err != nil {
-					return nil, err
-				}
-				resolvedPath = destPath
+		return nil, err
+	}
+	if info.IsDir() {
+		// A folder path is allowed: register the directory itself (a whole
+		// folder can be added to the dataset). Directories keep no byte size
+		// and are never copied.
+		size = 0
+	} else {
+		size = info.Size()
+		// If copy is requested, copy file to analysis_result dir with timestamp prefix
+		if req.IsCopy {
+			destDir := dataset.WorkspaceDir(absBaseDir, req.ProjectID)
+			if err := os.MkdirAll(destDir, 0755); err != nil {
+				return nil, fmt.Errorf("failed to create destination directory: %w", err)
 			}
+
+			origName := strings.TrimSpace(req.FileName)
+			if origName == "" {
+				origName = filepath.Base(resolvedPath)
+			}
+			timestamp := time.Now().Format("20060102150405")
+			destName := timestamp + "_" + origName
+			destPath := filepath.Join(destDir, destName)
+
+			if err := copyFile(resolvedPath, destPath); err != nil {
+				return nil, fmt.Errorf("failed to copy file: %w", err)
+			}
+			// Refresh stat on the new file
+			info, err = os.Stat(destPath)
+			if err != nil {
+				return nil, err
+			}
+			resolvedPath = destPath
 		}
 	}
 
@@ -809,6 +807,8 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 	if role == "" {
 		role = types.RoleDefault
 	}
+	prefix := strings.TrimSpace(req.Prefix)
+	isDir := req.IsDir || info.IsDir()
 
 	// It is dataset-scoped: a file lives in at most one dataset
 	// (go_file.dataset_id), so a row owned by another dataset is never reused.
@@ -846,21 +846,40 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 				Role:           role,
 				DatasetID:      req.DatasetID,
 				ParentID:       req.ParentID,
+				Prefix:         prefix,
+				IsDir:          isDir,
 			}
 			if err := tx.CreateFile(ctx, file); err != nil {
 				return err
 			}
 		} else {
+			dirty := false
 			if file.DatasetID == 0 {
 				if err := tx.SetFileDataset(ctx, file.ID, req.DatasetID); err != nil {
 					return err
 				}
 				file.DatasetID = req.DatasetID
 			}
+			// Role now lives on the file (go_file.role): keep it in sync when the same
+			// file is added under a different role.
 			if file.Role != role {
-				// Role now lives on the file (go_file.role): keep it in sync when the same
-				// file is added under a different role.
 				file.Role = role
+				dirty = true
+			}
+			// ParentID / Prefix / IsDir 只在调用方显式提供时更新，不会被零值覆盖。
+			if req.ParentID != 0 && file.ParentID != req.ParentID {
+				file.ParentID = req.ParentID
+				dirty = true
+			}
+			if prefix != "" && file.Prefix != prefix {
+				file.Prefix = prefix
+				dirty = true
+			}
+			if isDir && !file.IsDir {
+				file.IsDir = true
+				dirty = true
+			}
+			if dirty {
 				if err := tx.UpdateFile(ctx, file); err != nil {
 					return err
 				}
