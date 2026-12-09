@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 // newTestFileContentService writes files into a temp base dir and returns a
@@ -198,5 +200,65 @@ func TestReadFileContentDirectoryDepthLimit(t *testing.T) {
 	}
 	if len(d3[0].Children) != 0 {
 		t.Fatalf("expected d3 children not expanded, got %+v", d3[0].Children)
+	}
+}
+
+// TestReadFileContentGBKDelimited verifies GBK/GB18030 encoded CSV (the typical
+// Chinese Excel export, e.g. 侵袭_毒力基因总表.csv) is decoded to UTF-8 instead
+// of being returned as mojibake.
+func TestReadFileContentGBKDelimited(t *testing.T) {
+	utf8Text := "序列,基因/位点,功能\n1,agrA / agrC,葡萄球菌调控系统组份\n"
+	gbk, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(utf8Text))
+	if err != nil {
+		t.Fatalf("encode gbk: %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "genes.csv"), gbk, 0o644); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+	svc := &fileContentService{baseDir: dir}
+
+	res, err := svc.ReadFileContent(context.Background(), interfaces.FileContentInput{FilePath: "genes.csv"})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if res.Kind != interfaces.FilePreviewKindTable {
+		t.Fatalf("expected kind=table, got %q", res.Kind)
+	}
+	if !utf8.ValidString(res.Content) {
+		t.Fatalf("content is not valid UTF-8: %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "序列,基因/位点,功能") {
+		t.Fatalf("expected decoded header, got %q", res.Content)
+	}
+	if !strings.Contains(res.Content, "葡萄球菌调控系统组份") {
+		t.Fatalf("expected decoded cell value, got %q", res.Content)
+	}
+}
+
+// TestReadFileContentGBKText covers the plain-text path (e.g. .txt/.gff/.fa
+// written by a GBK-aware tool).
+func TestReadFileContentGBKText(t *testing.T) {
+	gbk, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte("中文说明\nsecond line\n"))
+	if err != nil {
+		t.Fatalf("encode gbk: %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "note.txt"), gbk, 0o644); err != nil {
+		t.Fatalf("write txt: %v", err)
+	}
+	svc := &fileContentService{baseDir: dir}
+
+	res, err := svc.ReadFileContent(context.Background(), interfaces.FileContentInput{FilePath: "note.txt"})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if res.Kind != interfaces.FilePreviewKindText {
+		t.Fatalf("expected kind=text, got %q", res.Kind)
+	}
+	if res.Content != "中文说明\nsecond line" {
+		t.Fatalf("unexpected content: %q", res.Content)
 	}
 }

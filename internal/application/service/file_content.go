@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/csv"
@@ -331,15 +330,15 @@ func newTableContentResult(filePath, format, delimiter, content string, offset, 
 // wider than the whole byte budget is truncated instead of dropping the page,
 // otherwise NextOffset would equal Offset and paging would never advance.
 func (s *fileContentService) readTextContent(filePath string, offset, limit, maxBytes int) (string, int, bool, bool, error) {
-	file, err := os.Open(filePath)
+	// openTextReader transcodes non-UTF-8 files (e.g. GBK/GB18030 CSV exports)
+	// on the fly so callers always receive valid UTF-8. bufio.Reader (not
+	// Scanner) so a single very long line cannot hit a token limit; the line is
+	// truncated to filePreviewMaxLineLength below anyway.
+	reader, closeReader, err := openTextReader(filePath)
 	if err != nil {
 		return "", 0, false, false, err
 	}
-	defer file.Close()
-
-	// bufio.Reader (not Scanner) so a single very long line cannot hit a token
-	// limit; the line is truncated to filePreviewMaxLineLength below anyway.
-	reader := bufio.NewReaderSize(file, 64*1024)
+	defer closeReader()
 
 	for i := 0; i < offset; i++ {
 		if _, err := reader.ReadString('\n'); err != nil {
@@ -419,13 +418,15 @@ func (s *fileContentService) readTextContent(filePath string, offset, limit, max
 // When offset is inside the file, at least one record is always returned: a
 // record wider than the whole byte budget is truncated so NextOffset advances.
 func (s *fileContentService) readDelimitedContent(filePath, format string, delimiter rune, offset, limit, maxBytes int) (*interfaces.FilePreviewResult, error) {
-	file, err := os.Open(filePath)
+	// Transcode non-UTF-8 (GBK/GB18030) files before parsing so Chinese headers
+	// and cell values are not mangled.
+	src, closeReader, err := openTextReader(filePath)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer closeReader()
 
-	reader := csv.NewReader(file)
+	reader := csv.NewReader(src)
 	reader.Comma = delimiter
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
