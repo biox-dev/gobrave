@@ -161,6 +161,11 @@ func (s *dataService) datasetDir(ctx context.Context, datasetID int64, projectID
 // regular file found under it, recursively. Each entry is flagged with whether
 // it already belongs to the dataset (go_file.dataset_id + go_file.path), which
 // is what the batch import skips on.
+//
+// Symlinks are followed, so files and sub-directories that a dataset directory
+// links to (a common way to mount large reference data into a dataset) are
+// listed like regular entries; the reported path stays the link path inside the
+// dataset directory.
 func (s *dataService) ListDatasetDirFiles(ctx context.Context, datasetID int64, projectID int64) (string, []*types.DatasetDirFile, error) {
 	return s.listDatasetDirFiles(ctx, datasetID, projectID)
 }
@@ -187,22 +192,14 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 		return "", nil, fmt.Errorf("dataset path %q is not a directory", dir)
 	}
 
-	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			// The dataset root is always descended into; directories are never
-			// reported themselves.
-			return nil
-		}
-		// Symlinks can point outside the dataset directory; skip them so the
-		// importer never registers a path that escaped GetDatasetDir.
-		if entry.Type()&os.ModeSymlink != 0 {
+	err = walkDatasetTree(dir, func(entry datasetTreeEntry, entryErr error) error {
+		if entryErr != nil || entry.IsDir {
+			// Broken links cannot be listed as files, and directories are only
+			// descended into (never reported themselves).
 			return nil
 		}
 
-		item, err := s.newDatasetDirFile(ctx, datasetID, dir, path, entry)
+		item, err := s.newDatasetDirFile(ctx, datasetID, dir, entry.Path, entry.Info)
 		if err != nil {
 			return err
 		}
@@ -221,16 +218,11 @@ func (s *dataService) listDatasetDirFiles(ctx context.Context, datasetID int64, 
 }
 
 // newDatasetDirFile builds the listing entry for one file discovered under the
-// dataset workspace directory.
-func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, datasetDir, path string, entry fs.DirEntry) (*types.DatasetDirFile, error) {
-	fileInfo, err := entry.Info()
-	if err != nil {
-		return nil, err
-	}
-
+// dataset workspace directory. fileInfo is the entry's (symlink-resolved) info.
+func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, datasetDir, path string, fileInfo fs.FileInfo) (*types.DatasetDirFile, error) {
 	relativePath, err := filepath.Rel(datasetDir, path)
 	if err != nil {
-		relativePath = entry.Name()
+		relativePath = filepath.Base(path)
 	}
 
 	added, err := s.dataRepo.ExistsFileByPathInDataset(ctx, datasetID, path)
@@ -239,7 +231,7 @@ func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, da
 	}
 
 	return &types.DatasetDirFile{
-		Name:         entry.Name(),
+		Name:         filepath.Base(path),
 		RelativePath: filepath.ToSlash(relativePath),
 		Path:         path,
 		Format:       strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
@@ -249,6 +241,99 @@ func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, da
 	}, nil
 }
 
+// datasetTreeEntry is one entry discovered by walkDatasetTree. Info is the
+// resolved file info (symlinks are followed), so IsDir reports the target's
+// type rather than the link's.
+type datasetTreeEntry struct {
+	// Path is the lexical path inside the dataset directory. It keeps symlink
+	// segments, so it always stays under the dataset directory even when the
+	// link target lives elsewhere.
+	Path  string
+	Info  fs.FileInfo
+	IsDir bool
+}
+
+// walkDatasetTree walks root recursively and follows symlinks to both files and
+// directories. A dataset directory is commonly populated with links to data
+// stored elsewhere (other NFS exports, shared reference data, ...), so following
+// the links is what makes "import the dataset directory" import the real data.
+//
+// Directory cycles are broken with a visited set of resolved paths, so a link
+// pointing back to an ancestor (or two links to the same directory) is walked
+// only once. Entries that cannot be resolved (broken links, unreadable
+// directories) are reported to fn with a non-nil err and do not abort the walk;
+// a non-nil error returned by fn aborts it.
+func walkDatasetTree(root string, fn func(entry datasetTreeEntry, err error) error) error {
+	visited := make(map[string]struct{})
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		visited[resolved] = struct{}{}
+	}
+
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fn(datasetTreeEntry{Path: dir, IsDir: true}, err)
+		}
+
+		for _, entry := range entries {
+			path := filepath.Join(dir, entry.Name())
+
+			info, err := entry.Info()
+			if err != nil {
+				if cbErr := fn(datasetTreeEntry{Path: path}, err); cbErr != nil {
+					return cbErr
+				}
+				continue
+			}
+
+			if info.Mode()&os.ModeSymlink != 0 {
+				// Stat (not Lstat) so the link's target decides whether it is a
+				// file or a directory. A broken link fails here and is reported.
+				info, err = os.Stat(path)
+				if err != nil {
+					if cbErr := fn(datasetTreeEntry{Path: path}, err); cbErr != nil {
+						return cbErr
+					}
+					continue
+				}
+			}
+
+			if !info.IsDir() {
+				if cbErr := fn(datasetTreeEntry{Path: path, Info: info}, nil); cbErr != nil {
+					return cbErr
+				}
+				continue
+			}
+
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				if cbErr := fn(datasetTreeEntry{Path: path, Info: info, IsDir: true}, err); cbErr != nil {
+					return cbErr
+				}
+				continue
+			}
+			if _, seen := visited[resolved]; seen {
+				// Same physical directory already reached through another link
+				// (or a cycle): descend only once so the same data is not
+				// imported twice and the walk always terminates.
+				continue
+			}
+			visited[resolved] = struct{}{}
+
+			if cbErr := fn(datasetTreeEntry{Path: path, Info: info, IsDir: true}, nil); cbErr != nil {
+				return cbErr
+			}
+			if cbErr := walk(path); cbErr != nil {
+				return cbErr
+			}
+		}
+		return nil
+	}
+
+	return walk(root)
+}
+
 // ImportDatasetDirFiles registers every file and directory under the dataset
 // workspace directory, recursively, as a go_file tree bound to the dataset:
 //
@@ -256,6 +341,13 @@ func (s *dataService) newDatasetDirFile(ctx context.Context, datasetID int64, da
 //	├── dir/            (go_file row, is_dir = true)
 //	│   └── a.tsv       (go_file.parent_id = dir.id)
 //	└── b.tsv
+//
+// Symlinks are followed: a link to a file is registered as that file, and a link
+// to a directory is registered as a directory row whose children come from the
+// target tree. The stored path is always the link path inside the dataset
+// directory (reads go through the link), so every row stays under the storage
+// base dir even when the link target lives outside it. Directory cycles are
+// visited once (see walkDatasetTree).
 //
 // Entries already belonging to the dataset (same go_file.dataset_id +
 // go_file.path) are skipped, so re-running the import is
@@ -281,34 +373,28 @@ func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64
 	// maps to 0, which is therefore the parent of every top-level entry.
 	dirIDs := map[string]int64{dir: 0}
 
-	walkErr := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
+	walkErr := walkDatasetTree(dir, func(entry datasetTreeEntry, entryErr error) error {
+		if entryErr != nil {
+			// Broken symlink / unreadable directory: report it and keep
+			// importing the rest of the tree.
 			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", path, walkErr))
-			return nil
-		}
-		if path == dir {
-			return nil
-		}
-		// Symlinks can point outside the dataset directory; skip them so the
-		// importer never registers a path that escaped the dataset dir.
-		if entry.Type()&os.ModeSymlink != 0 {
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", entry.Path, entryErr))
 			return nil
 		}
 
-		// WalkDir visits a directory before its children, so the parent row id is
+		// The walker visits a directory before its children, so the parent row id is
 		// already known here.
-		parentID := dirIDs[filepath.Dir(path)]
+		parentID := dirIDs[filepath.Dir(entry.Path)]
 
 		result.Total++
-		fileID, imported, err := s.importDatasetEntry(ctx, absBaseDir, datasetID, path, parentID, entry.IsDir(), role)
+		fileID, imported, err := s.importDatasetEntry(ctx, absBaseDir, datasetID, entry.Path, parentID, entry.IsDir, entry.Info, role)
 		if err != nil {
 			result.Failed++
-			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", filepath.Base(path), err))
+			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", filepath.Base(entry.Path), err))
 			return nil
 		}
-		if entry.IsDir() {
-			dirIDs[path] = fileID
+		if entry.IsDir {
+			dirIDs[entry.Path] = fileID
 		}
 		if imported {
 			result.Imported++
@@ -329,7 +415,11 @@ func (s *dataService) ImportDatasetDirFiles(ctx context.Context, datasetID int64
 // created the dataset membership; an entry already registered for the dataset is
 // skipped (imported = false) but its hierarchy fields are synced, so a re-import
 // repairs rows imported by the old flat importer.
-func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string, datasetID int64, path string, parentID int64, isDir bool, role types.Role) (int64, bool, error) {
+//
+// path is the lexical path inside the dataset directory (it may contain symlink
+// segments); info is the resolved entry info, so a symlinked file is registered
+// with its target's size.
+func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string, datasetID int64, path string, parentID int64, isDir bool, info fs.FileInfo, role types.Role) (int64, bool, error) {
 	resolvedPath, err := utils.SafePathUnderBase(absBaseDir, path)
 	if err != nil {
 		return 0, false, err
@@ -338,9 +428,11 @@ func (s *dataService) importDatasetEntry(ctx context.Context, absBaseDir string,
 	var format string
 	var size int64
 	if !isDir {
-		info, err := os.Stat(resolvedPath)
-		if err != nil {
-			return 0, false, err
+		if info == nil {
+			info, err = os.Stat(resolvedPath)
+			if err != nil {
+				return 0, false, err
+			}
 		}
 		format = strings.TrimPrefix(strings.ToLower(filepath.Ext(resolvedPath)), ".")
 		size = info.Size()
