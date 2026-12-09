@@ -417,6 +417,8 @@ func buildCompatAnalysisResultItem(file *types.File) map[string]interface{} {
 		"component_id":       "",
 		"file_type":          file.Format,
 		"path":               file.Path,
+		"prefix":             file.Prefix,
+		"prefix_path":        file.PrefixPath(),
 		"format":             file.Format,
 		"size":               file.Size,
 		"md5":                file.MD5,

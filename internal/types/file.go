@@ -1,6 +1,7 @@
 package types
 
 import (
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,6 +38,10 @@ type File struct {
 	FileName string `json:"file_name" gorm:"type:varchar(255)"`
 
 	Path string `json:"path" gorm:"type:text;not null"`
+
+	// Prefix 是基因组索引前缀（如 GRCh38），默认为空。索引相关路径由
+	// PrefixPath 统一拼接，调用方不要各自拼。
+	Prefix string `json:"prefix" gorm:"type:varchar(255)"`
 
 	Format string `json:"format" gorm:"type:varchar(64)"`
 
@@ -76,6 +81,18 @@ type File struct {
 
 func (File) TableName() string {
 	return "go_file"
+}
+
+// PrefixPath 返回 Path 与 Prefix 拼接后的路径（Prefix 为空时即 Path），
+// 用于定位基因组索引（如 bwa/samtools 的 -p / faidx 前缀）。
+func (f *File) PrefixPath() string {
+	if f == nil {
+		return ""
+	}
+	if f.Prefix == "" {
+		return f.Path
+	}
+	return filepath.Join(f.Path, f.Prefix)
 }
 func (t *File) BeforeCreate(_ *gorm.DB) error {
 	if t.ID == 0 {
