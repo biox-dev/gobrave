@@ -410,21 +410,25 @@ func findFileByID(ctx context.Context, dataService interfaces.DataService, rawID
 
 func buildCompatAnalysisResultItem(file *types.File) map[string]interface{} {
 	id := strconv.FormatInt(file.ID, 10)
-	return map[string]interface{}{
+	item := map[string]interface{}{
 		"id":                 id,
 		"analysis_result_id": id,
 		"file_name":          file.FileName,
 		"component_id":       "",
 		"file_type":          file.Format,
 		"path":               file.Path,
-		"prefix":             file.Prefix,
-		"prefix_path":        file.PrefixPath(),
 		"format":             file.Format,
 		"size":               file.Size,
 		"md5":                file.MD5,
 		"storage":            file.Storage,
 		"description":        file.Description,
 	}
+	// Prefix 为空时不输出 prefix / prefix_path，脚本按 path 使用即可。
+	if file.Prefix != "" {
+		item["prefix"] = file.Prefix
+		item["prefix_path"] = file.PrefixPath()
+	}
+	return item
 }
 
 // datasetSelectColumns 返回 DatasetSelect 需要解析的列（reads1 / reads2 ...）。
