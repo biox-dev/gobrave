@@ -947,7 +947,7 @@ func (b *projectResourceBrowser) loadProjectDataset(ctx context.Context, toolNam
 // toProjectFileBrief 把 types.FileWithDatasetInfo 映射为工具回传的文件摘要。
 func toProjectFileBrief(item *types.FileWithDatasetInfo) runtimecontext.ProjectFileBrief {
 	datasetID, _ := strconv.ParseInt(strings.TrimSpace(item.DatasetID), 10, 64)
-	return runtimecontext.ProjectFileBrief{
+	brief := runtimecontext.ProjectFileBrief{
 		FileID:         item.FileID,
 		FileName:       item.FileName,
 		Path:           item.Path,
@@ -960,7 +960,12 @@ func toProjectFileBrief(item *types.FileWithDatasetInfo) runtimecontext.ProjectF
 		MD5:            item.MD5,
 		Storage:        item.Storage,
 		Description:    item.Description,
+		Prefix:         item.Prefix,
 	}
+	if item.Prefix != "" {
+		brief.PrefixPath = filepath.Join(item.Path, item.Prefix)
+	}
+	return brief
 }
 
 // CreateDataset 在当前激活项目下创建数据集（create_dataset）。
@@ -1100,6 +1105,10 @@ func (b *projectResourceBrowser) UpdateFile(ctx context.Context, in runtimeconte
 		file.Role = v
 		changed = append(changed, "role")
 	}
+	if v := strings.TrimSpace(in.Prefix); v != "" && v != file.Prefix {
+		file.Prefix = v
+		changed = append(changed, "prefix")
+	}
 	if v := strings.TrimSpace(in.Storage); v != "" && v != file.Storage {
 		file.Storage = v
 		changed = append(changed, "storage")
@@ -1115,16 +1124,21 @@ func (b *projectResourceBrowser) UpdateFile(ctx context.Context, in runtimeconte
 		}
 	}
 
-	return runtimecontext.FileUpdateResult{
+	result := runtimecontext.FileUpdateResult{
 		FileID:      file.ID,
 		FileName:    file.FileName,
 		Path:        file.Path,
 		Format:      file.Format,
 		Role:        file.Role,
 		FileKey:     file.FileKey,
+		Prefix:      file.Prefix,
 		Description: file.Description,
 		Changed:     changed,
-	}, nil
+	}
+	if file.Prefix != "" {
+		result.PrefixPath = file.PrefixPath()
+	}
+	return result, nil
 }
 
 // ensureDatasetInProject 校验数据集属于当前激活项目（go_project_dataset 绑定）。

@@ -20,6 +20,7 @@ type UpdateFileInput struct {
 	Format      string `json:"format"`      // 新格式
 	FileKey     string `json:"file_key"`    // 新 file_key
 	Role        string `json:"role"`        // 新角色
+	Prefix      string `json:"prefix"`      // 新基因组索引前缀（如 GRCh38）
 	Storage     string `json:"storage"`     // 新存储类型
 	Description string `json:"description"` // 新描述
 }
@@ -32,6 +33,8 @@ type UpdateFileOutput struct {
 	Format      string   `json:"format,omitempty"`
 	Role        string   `json:"role,omitempty"`
 	FileKey     string   `json:"file_key,omitempty"`
+	Prefix      string   `json:"prefix,omitempty"`
+	PrefixPath  string   `json:"prefix_path,omitempty"`
 	Description string   `json:"description,omitempty"`
 	Changed     []string `json:"changed,omitempty"`
 	Error       string   `json:"error,omitempty"`
@@ -49,7 +52,7 @@ type UpdateFileOutput struct {
 func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 	return tool.NewFunc(
 		UpdateFileToolName,
-		"更新当前激活项目下文件的元数据（go_file）。file_id 必填（来自 list_file / get_file 返回的 file_id，或用户输入里的 @file:<id>）。可修改 file_name / path / format / file_key / role / storage / description，未给出的字段保持原值。role 取值为 DEFAULT / TABLE / DATABASE。返回更新后的字段与本次实际改动的字段列表（changed）。文件必须属于当前项目，跨项目会报错。仅改元数据，不移动 / 不复制物理文件。",
+		"更新当前激活项目下文件的元数据（go_file）。file_id 必填（来自 list_file / get_file 返回的 file_id，或用户输入里的 @file:<id>）。可修改 file_name / path / format / file_key / role / prefix / storage / description，未给出的字段保持原值。role 取值为 DEFAULT / TABLE / DATABASE。prefix 是基因组索引前缀（如 GRCh38），相对 path 目录拼接；索引目录登记后用它把前缀路径补全为 path/prefix（回传 prefix_path）。返回更新后的字段与本次实际改动的字段列表（changed）。文件必须属于当前项目，跨项目会报错。仅改元数据，不移动 / 不复制物理文件。",
 		tool.Schema("更新文件元数据的入参", map[string]any{
 			"file_id":     tool.StringProperty("文件 ID（必填，go_file 主键，字符串以保精度）。支持 @file:<id> 形式。"),
 			"file_name":   tool.StringProperty("新的展示文件名。留空表示不修改。"),
@@ -57,6 +60,7 @@ func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 			"format":      tool.StringProperty("新的文件格式（如 bam / vcf / csv）。留空表示不修改。"),
 			"file_key":    tool.StringProperty("新的 file_key（文件在数据集内的键，如 FASTQ_R1 / BAM）。留空表示不修改。"),
 			"role":        tool.StringProperty("新的角色（go_file.role），可选值 DEFAULT / TABLE / DATABASE。留空表示不修改。"),
+			"prefix":      tool.StringProperty("基因组索引前缀（go_file.prefix，如 GRCh38），相对 path 目录拼接；索引带前缀时必填。留空表示不修改。"),
 			"storage":     tool.StringProperty("新的存储类型（如 LOCAL）。留空表示不修改。"),
 			"description": tool.StringProperty("新的文件描述。留空表示不修改。"),
 		}, "file_id"),
@@ -74,8 +78,8 @@ func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 			}
 			if strings.TrimSpace(in.FileName) == "" && strings.TrimSpace(in.Path) == "" &&
 				strings.TrimSpace(in.Format) == "" && strings.TrimSpace(in.FileKey) == "" &&
-				strings.TrimSpace(in.Role) == "" && strings.TrimSpace(in.Storage) == "" &&
-				in.Description == "" {
+				strings.TrimSpace(in.Role) == "" && strings.TrimSpace(in.Prefix) == "" &&
+				strings.TrimSpace(in.Storage) == "" && in.Description == "" {
 				return UpdateFileOutput{}, fmt.Errorf("%s: at least one field to update must be provided", UpdateFileToolName)
 			}
 
@@ -87,6 +91,7 @@ func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 				Format:      in.Format,
 				FileKey:     in.FileKey,
 				Role:        in.Role,
+				Prefix:      strings.TrimSpace(in.Prefix),
 				Storage:     in.Storage,
 				Description: in.Description,
 			})
@@ -101,6 +106,8 @@ func UpdateFile(updater runtimecontext.FileUpdater) tool.Tool {
 				Format:      result.Format,
 				Role:        string(result.Role),
 				FileKey:     result.FileKey,
+				Prefix:      result.Prefix,
+				PrefixPath:  result.PrefixPath,
 				Description: result.Description,
 				Changed:     result.Changed,
 			}, nil

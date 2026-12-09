@@ -253,12 +253,13 @@ func TestUpdateFileTool(t *testing.T) {
 	res := exec.Execute(testProjectCtx(), tool.Call{
 		ID:        "c1",
 		Name:      UpdateFileToolName,
-		Arguments: json.RawMessage(`{"file_id":"@file:99","role":"table","file_key":"TABLE_1"}`),
+		Arguments: json.RawMessage(`{"file_id":"@file:99","role":"table","file_key":"TABLE_1","prefix":"GRCh38"}`),
 	})
 	if res.IsError {
 		t.Fatalf("unexpected error: %v", res.Content)
 	}
-	if updater.calls != 1 || updater.input.ProjectID != 7 || updater.input.FileID != 99 || updater.input.Role != "table" {
+	if updater.calls != 1 || updater.input.ProjectID != 7 || updater.input.FileID != 99 ||
+		updater.input.Role != "table" || updater.input.Prefix != "GRCh38" {
 		t.Fatalf("unexpected input: %+v", updater.input)
 	}
 	var out UpdateFileOutput

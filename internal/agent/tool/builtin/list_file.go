@@ -64,7 +64,7 @@ type ListFileOutput struct {
 func ListFile(browser runtimecontext.DatasetBrowser) tool.Tool {
 	return tool.NewFunc(
 		ListFileToolName,
-		"列出当前项目下的文件（按文件 id 倒序）。dataset_id 可选：不传时列出整个项目（所有数据集）的文件，传了就只列该数据集的文件（来自 list_dataset 返回的 dataset_id 或用户输入里的 @dataset:<id>）。可选 roles 按角色过滤（go_file.role，取值 DEFAULT / TABLE / DATABASE，可传多个）。可选 limit 是返回条数上限（默认 100，最大 500），结果被截断时 has_more=true。返回每个文件的 file_id（字符串以保精度，可直接传给 get_file / update_file）、path（绝对路径）、format、role、dataset_id / dataset_name（所属数据集）与 file_name / size 等。需要读取文件内容时用 get_file；需要修改元数据时用 update_file。数据集必须属于当前激活项目，跨项目会报错。",
+		"列出当前项目下的文件（按文件 id 倒序）。dataset_id 可选：不传时列出整个项目（所有数据集）的文件，传了就只列该数据集的文件（来自 list_dataset 返回的 dataset_id 或用户输入里的 @dataset:<id>）。可选 roles 按角色过滤（go_file.role，取值 DEFAULT / TABLE / DATABASE，可传多个）。可选 limit 是返回条数上限（默认 100，最大 500），结果被截断时 has_more=true。返回每个文件的 file_id（字符串以保精度，可直接传给 get_file / update_file）、path（绝对路径）、format、role、dataset_id / dataset_name（所属数据集）与 file_name / size 等；基因组索引还会回传 prefix 与 prefix_path（path/prefix）。检查是否已有参考索引时传 roles=[\"DATABASE\"]；需要读取文件内容时用 get_file；需要修改元数据（含补填 prefix）时用 update_file。数据集必须属于当前激活项目，跨项目会报错。",
 		tool.Schema("列出项目文件的入参（全部可选）", map[string]any{
 			"dataset_id": tool.StringProperty("数据集 ID（go_dataset 主键，字符串以保精度）。来自 list_dataset 返回的 dataset_id 或用户输入里的 @dataset:<id>；留空表示整个项目（所有数据集）。"),
 			"roles": map[string]any{

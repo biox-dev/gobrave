@@ -1058,6 +1058,10 @@ type ProjectFileBrief struct {
 	MD5            string     `json:"md5,omitempty"`
 	Storage        string     `json:"storage,omitempty"`
 	Description    string     `json:"description,omitempty"`
+	// Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。
+	Prefix string `json:"prefix,omitempty"`
+	// PrefixPath 是 Path 与 Prefix 拼接后的索引前缀路径；Prefix 为空时不输出。
+	PrefixPath string `json:"prefix_path,omitempty"`
 }
 
 // FileUpdateInput 是 update_file 的入参；空串 / 0 字段表示不修改。
@@ -1069,6 +1073,7 @@ type FileUpdateInput struct {
 	Format      string
 	FileKey     string
 	Role        string // 原始输入，由实现经 types.NormalizeRole 归一化
+	Prefix      string // 基因组索引前缀（go_file.prefix），空表示不修改
 	Storage     string
 	Description string
 }
@@ -1081,6 +1086,8 @@ type FileUpdateResult struct {
 	Format      string     `json:"format,omitempty"`
 	Role        types.Role `json:"role,omitempty"`
 	FileKey     string     `json:"file_key,omitempty"`
+	Prefix      string     `json:"prefix,omitempty"`
+	PrefixPath  string     `json:"prefix_path,omitempty"`
 	Description string     `json:"description,omitempty"`
 	Changed     []string   `json:"changed,omitempty"`
 }
