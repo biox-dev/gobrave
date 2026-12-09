@@ -88,6 +88,10 @@ type dynamicDagOrchestratorV2 struct {
 	// process?" has exactly one answer for duplicate-run checks and stop state.
 	registry *dagruntime.RunningRegistry
 
+	// completions wakes WaitForAnalysis waiters after the terminal job_status is
+	// persisted. It is shared by every scheduler through the container.
+	completions *dagruntime.AnalysisCompletionWaiter
+
 	// router is the process-wide runtime event subscriber injected by the
 	// container. Each run registers its own analysis-scoped sink instead of
 	// subscribing to the bus directly, so concurrent runs never add subscribers.
@@ -126,6 +130,7 @@ func NewDynamicDagOrchestratorV2(
 	router *dagruntime.EventRouter,
 	bus event.Bus,
 	requestParser dagruntime.NodeRequestParser,
+	completionHub *dagruntime.AnalysisCompletionHub,
 ) interfaces.DagOrchestrator {
 	return &dynamicDagOrchestratorV2{
 		repo:            repo,
@@ -140,6 +145,7 @@ func NewDynamicDagOrchestratorV2(
 		registry:        registry,
 		router:          router,
 		requestParser:   requestParser,
+		completions:     dagruntime.NewAnalysisCompletionWaiter(completionHub, repo),
 		traces:          trace.NewRegistry[int64](),
 	}
 }
@@ -164,6 +170,13 @@ func (o *dynamicDagOrchestratorV2) PersistsGraphOnSave() bool { return false }
 // 5) Spawn run loop goroutine that performs dynamic materialization and dispatch.
 func (o *dynamicDagOrchestratorV2) StartAsync(ctx context.Context, analysisID int64, parseAnalysisResult map[string]any, dagDefinition map[string]any) error {
 	return o.startAsyncV2(ctx, analysisID, parseAnalysisResult, dagDefinition, false)
+}
+
+// WaitForAnalysis implements interfaces.DagOrchestrator and blocks until the run
+// reaches a terminal state, waking up on the shared completion hub instead of
+// polling the database.
+func (o *dynamicDagOrchestratorV2) WaitForAnalysis(ctx context.Context, analysisID int64) (string, error) {
+	return o.completions.Wait(ctx, analysisID)
 }
 
 // startAsyncV2 is the single entry shared by fresh submissions (resume=false) and
@@ -303,6 +316,9 @@ func (o *dynamicDagOrchestratorV2) startAsyncV2(ctx context.Context, analysisID 
 			"job_status": finalStatus,
 			"updated_at": time.Now().UTC(),
 		})
+		// Wake WaitForAnalysis only after the terminal status is persisted, so the
+		// waiter reads a consistent analysis row on wake-up.
+		o.completions.Notify(analysisID, finalStatus)
 		o.trace(analysisID, trace.New(trace.LevelInfo, traceEventRunEnd).
 			Set(trace.ColumnStatus, finalStatus).
 			SetError(finalErr))
@@ -328,6 +344,7 @@ func (o *dynamicDagOrchestratorV2) failStart(analysisID int64, wrap string, caus
 		Set(trace.ColumnStatus, types.AnalysisStatusFailed).
 		SetError(cause))
 	o.closeRunTrace(analysisID)
+	o.completions.Notify(analysisID, types.AnalysisStatusFailed)
 	return fmt.Errorf("%s: %w", wrap, cause)
 }
 

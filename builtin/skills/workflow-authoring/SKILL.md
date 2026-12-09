@@ -345,8 +345,10 @@ disable-render: true
    `update_workflow` 整体提交。**不要只提交 nodes / edges**：
    显式带上 `inputs` 最稳妥；确实省略 `inputs` 键时后端会沿用已有值，
    但要清空必须提交 `"inputs": []`。
-6. **提交运行**：`create_analysis_workflow`（带 `request_param`）或
-   `run_analysis_workflow`；失败时结合节点日志检查散列展开数量和句柄取值。
+6. **提交运行**：`create_analysis_workflow`（可带 `request_param`，默认创建后阻塞运行到结束）
+   或 `update_analysis_workflow`（可改参数，默认更新后阻塞运行）；已有分析运行且只想重跑时用
+   `run_analysis_workflow`（只接受 `analysis_id` + 可选 `cache_type`，参数取记录上已保存的值）。
+   失败时结合返回的 `log` / `log_path` 与节点日志检查散列展开数量和句柄取值。
 
 ---
 

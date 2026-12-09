@@ -178,10 +178,13 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   `dag_definition` / `io_schema`。改 DAG 前必须先 `get_workflow` 拿现有定义，在其基础上改完整体提交
   （整体替换语义，不是增量 patch），避免丢节点。
 - 要真正跑一遍工作流，先用 `create_analysis_workflow`（`workflow_id` + 可选 `request_param`，默认创建后
-  立即提交运行）建一条分析运行；已有分析运行（拿到了 analysis_id）时直接 `run_analysis_workflow` 重新提交。
-- 查看运行状态用 `get_analysis_workflow`（job_status / node_status_counts）；改名称 / 参数 / 缓存策略用
-  `update_analysis_workflow`。`run_analysis_workflow` 是异步提交、不等待结束，
-  提交后隔一段时间再用 `get_analysis_workflow` 复查，不要循环空转等待。
+  立即运行并阻塞等待结束）建一条分析运行；已有分析运行（拿到了 analysis_id）时直接 `run_analysis_workflow`
+  重新提交（只接受 `analysis_id` 与可选 `cache_type`，不接受 `request_param`）。
+- `request_param` 只在 `create_analysis_workflow` / `update_analysis_workflow` 传递；运行参数固定使用分析记录上
+  已保存的值。要改参数先 `update_analysis_workflow`（默认更新后运行），或直接 `run_analysis_workflow` 跑已保存的参数。
+- 三个工具都像 `run_analysis_node` 一样会阻塞到分析进入终态（可传 `timeout_seconds`，默认 3600），返回
+  `status` / `success` / `log` / `log_path`；`create` / `update` 传 `run=false` 可只创建 / 只更新不运行。
+  需要复查整体状态时仍可用 `get_analysis_workflow`（job_status / node_status_counts）。
 - 只跑单个节点仍然用 `create_analysis_node_script` / `create_analysis_node_agent` + `run_analysis_node`，
   不要用 `run_analysis_workflow` / `create_analysis_workflow` 代替节点运行。
 

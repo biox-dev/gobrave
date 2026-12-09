@@ -42,6 +42,17 @@ type DagOrchestrator interface {
 	// ignore them.
 	StartAsync(ctx context.Context, analysisID int64, parseAnalysisResult map[string]any, dagDefinition map[string]any) error
 
+	// WaitForAnalysis blocks until the run started by StartAsync reaches a
+	// terminal state and returns its terminal job_status (finished / failed /
+	// stopped).
+	//
+	// Implementations must notify only after persisting the terminal status, so
+	// the caller can immediately read a consistent analysis row. err is non-nil
+	// only when the wait could not be served or ctx ended (timeout / cancel); a
+	// failed / stopped run is reported through the returned status, not as an
+	// error.
+	WaitForAnalysis(ctx context.Context, analysisID int64) (string, error)
+
 	// StopAsync asks this scheduler to stop the analysis. Implementations persist
 	// the "stopping" signal first and then either cancel the in-process run or
 	// converge the analysis to a terminal state themselves.

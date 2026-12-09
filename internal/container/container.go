@@ -890,6 +890,9 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// 进程级运行态登记表：v1 / v2 调度器共享同一份，使"本进程是否已有该 analysis 在跑"
 	// 在重复提交判断、RequestStop、运行快照 / 恢复扫描上口径一致。
 	must(container.Provide(dagruntime.NewRunningRegistry))
+	// 进程级分析完成通知器：所有调度器在写入终态 job_status 后通过它唤醒
+	// WaitForAnalysis 的等待者，避免调用方轮询数据库。
+	must(container.Provide(dagruntime.NewAnalysisCompletionHub))
 
 	must(container.Provide(nodeorchestrator.NewNodeOrchestrator))
 	// All DAG schedulers are built once and registered under the stable name each
@@ -1133,18 +1136,19 @@ func newSchedulerRegistry(
 	router *dagruntime.EventRouter,
 	bus event.Bus,
 	requestParser dagruntime.NodeRequestParser,
+	completionHub *dagruntime.AnalysisCompletionHub,
 	cfg *config.Config,
 ) *scheduler.Registry {
 	registry := scheduler.NewRegistry()
 
 	registry.Register(schedulerdag.NewDagOrchestrator(
-		repo, workflowRepo, projectRepo, containerRepo, dispatcher, containerMgr, cfg, bus, runningRegistry,
+		repo, workflowRepo, projectRepo, containerRepo, dispatcher, containerMgr, cfg, bus, runningRegistry, completionHub,
 	))
 	registry.Register(schedulerdynamic.NewDynamicDagOrchestratorV2(
-		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser,
+		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser, completionHub,
 	))
 	registry.Register(schedulerdataflow.NewDataflowDagOrchestratorV3(
-		repo, workflowRepo, workflowService, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser,
+		repo, workflowRepo, workflowService, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser, completionHub,
 	))
 
 	return registry

@@ -40,6 +40,9 @@ type dagOrchestrator struct {
 	// shared with the other schedulers, so duplicate-run and stop lookups agree
 	// across schedulers.
 	registry *dagruntime.RunningRegistry
+	// completions wakes WaitForAnalysis waiters after the terminal job_status is
+	// persisted. It is shared by every scheduler through the container.
+	completions *dagruntime.AnalysisCompletionWaiter
 }
 
 func NewDagOrchestrator(
@@ -53,6 +56,7 @@ func NewDagOrchestrator(
 	cfg *config.Config,
 	bus event.Bus,
 	registry *dagruntime.RunningRegistry,
+	completionHub *dagruntime.AnalysisCompletionHub,
 ) interfaces.DagOrchestrator {
 	o := &dagOrchestrator{
 		repo:          repo,
@@ -63,9 +67,10 @@ func NewDagOrchestrator(
 		dispatcher:    dispatcher,
 		nodeStopper:   dagruntime.NewNodeStopSweeper(repo, dispatcher),
 		// runScriptBuilders: runScriptBuilders,
-		cfg:      cfg,
-		bus:      bus,
-		registry: registry,
+		cfg:         cfg,
+		bus:         bus,
+		registry:    registry,
+		completions: dagruntime.NewAnalysisCompletionWaiter(completionHub, repo),
 	}
 	return o
 }
@@ -77,6 +82,13 @@ func (o *dagOrchestrator) Name() string { return types.SchedulerModeDag }
 // PersistsGraphOnSave implements interfaces.DagOrchestrator: the static graph
 // scheduler needs analysis_nodes/analysis_edges persisted at save time.
 func (o *dagOrchestrator) PersistsGraphOnSave() bool { return true }
+
+// WaitForAnalysis implements interfaces.DagOrchestrator and blocks until the run
+// reaches a terminal state, waking up on the shared completion hub instead of
+// polling the database.
+func (o *dagOrchestrator) WaitForAnalysis(ctx context.Context, analysisID int64) (string, error) {
+	return o.completions.Wait(ctx, analysisID)
+}
 
 // GetRunningInfo implements interfaces.DagOrchestrator.
 func (o *dagOrchestrator) GetRunningInfo(_ context.Context, analysisID int64) (*interfaces.DagRunningInfo, error) {
@@ -200,6 +212,7 @@ func (o *dagOrchestrator) StartAsync(ctx context.Context, analysisID int64, _ ma
 				"job_status": finalStatus,
 				"updated_at": time.Now().UTC(),
 			})
+			o.completions.Notify(analysisID, finalStatus)
 			return
 		}
 
@@ -229,6 +242,7 @@ func (o *dagOrchestrator) StartAsync(ctx context.Context, analysisID int64, _ ma
 			"job_status": finalStatus,
 			"updated_at": time.Now().UTC(),
 		})
+		o.completions.Notify(analysisID, finalStatus)
 	}()
 
 	return nil
@@ -335,6 +349,7 @@ func (o *dagOrchestrator) finalizeStop(analysisID int64) {
 	}); err != nil {
 		logger.Warnf(ctx, "[DagOrchestrator] mark analysis stopped failed, analysis_id=%d err=%v", analysisID, err)
 	}
+	o.completions.Notify(analysisID, finalStatus)
 }
 
 func (o *dagOrchestrator) prepareNodesForResume(ctx context.Context, analysisID int64) error {

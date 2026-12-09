@@ -784,12 +784,17 @@ type AnalysisUpdater interface {
 	UpdateAnalysis(ctx context.Context, input AnalysisUpdateInput) (AnalysisUpdateResult, error)
 }
 
-// AnalysisRunner 抽象「提交/重跑一次分析运行」的业务能力（run_analysis_workflow）。
+// AnalysisRunner 抽象「提交并等待一次分析运行」的业务能力
+// （run_analysis_workflow / create_analysis_workflow / update_analysis_workflow）。
 type AnalysisRunner interface {
-	// RunAnalysis 提交分析运行：按工作流 DAG 物化节点并交给所属调度器异步推进。
+	// RunAnalysis 提交分析运行并阻塞等待其进入终态。
 	//
-	// 不等待分析结束（工作流运行是长任务），只返回提交是否成功与所属调度器。
-	// 运行中的分析不允许重复提交，返回错误。
+	// 本次运行不再接受请求参数：始终使用分析记录上已保存的 request_param（要改参数请走
+	// create_analysis_workflow / update_analysis_workflow）。
+	//
+	// 提交前按工作流 DAG 物化节点并交给所属调度器推进，然后等待 job_status 进入终态
+	// （finished / failed / stopped），返回状态、日志与节点状态分布。timeoutSeconds <= 0
+	// 时由实现选取默认超时；超时返回 timeout 状态与错误。运行中的分析不允许重复提交。
 	RunAnalysis(ctx context.Context, input AnalysisRunInput) (AnalysisRunResult, error)
 }
 
@@ -952,23 +957,38 @@ type AnalysisUpdateResult struct {
 
 // AnalysisRunInput 是「提交分析运行」的入参。
 //
-// RequestParam / CacheType 为 nil 时沿用分析记录上已保存的值；
-// 非 nil 时先按新值更新分析记录再提交运行。
+// 请求参数不在这里传递：运行始终使用分析记录上已保存的 request_param。
+// CacheType 为 nil 时沿用分析记录上已保存的缓存策略。
 type AnalysisRunInput struct {
-	ProjectID    int64          `json:"project_id,string"`
-	AnalysisID   int64          `json:"analysis_id,string"`
-	RequestParam map[string]any `json:"request_param,omitempty"`
-	CacheType    *int           `json:"cache_type,omitempty"`
+	ProjectID  int64 `json:"project_id,string"`
+	AnalysisID int64 `json:"analysis_id,string"`
+	CacheType  *int  `json:"cache_type,omitempty"`
+	// TimeoutSeconds 是等待分析进入终态的超时（秒）；<= 0 时由实现选取默认值。
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 }
 
-// AnalysisRunResult 是「提交分析运行」的结果（回传给模型）。
+// AnalysisRunResult 是一次分析运行（整条工作流）的执行结果（回传给模型）。
 type AnalysisRunResult struct {
 	AnalysisID  int64  `json:"analysis_id,string"`
 	AnalysisKey string `json:"analysis_key"`
 	Scheduler   string `json:"scheduler"`
-	// Started 为 true 表示已成功提交给调度器异步推进。
-	Started   bool   `json:"started"`
-	JobStatus string `json:"job_status,omitempty"`
+	// Started 为 true 表示已成功提交给调度器推进。
+	Started bool `json:"started"`
+
+	// Status 是本次运行结束后的 job_status（如 finished / failed / stopped / timeout / canceled）。
+	Status  string `json:"status,omitempty"`
+	Success bool   `json:"success"`
+
+	// Log / LogPath 是本次运行读取到的日志内容与其路径（Log 被截断时可用 LogPath 读全文）。
+	Log     string `json:"log,omitempty"`
+	LogPath string `json:"log_path,omitempty"`
+
+	WorkspaceDir string         `json:"workspace_dir,omitempty"`
+	ParamsPath   string         `json:"params_path,omitempty"`
+	RequestParam map[string]any `json:"request_param,omitempty"`
+
+	NodeCount        int            `json:"node_count"`
+	NodeStatusCounts map[string]int `json:"node_status_counts,omitempty"`
 }
 
 // ContainerTemplateBrowser 抽象「浏览容器模板」的只读能力（list_container_templates / get_container_template）。

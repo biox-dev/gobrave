@@ -58,6 +58,9 @@ type dataflowDagOrchestratorV3 struct {
 	// requestParser turns a select-assay input's original form into the structured
 	// resolved_inputs recipe at persist / probe time (V3-native pull, matching V2).
 	requestParser dagruntime.NodeRequestParser
+	// completions wakes WaitForAnalysis waiters after the terminal job_status is
+	// persisted. It is shared by every scheduler through the container.
+	completions *dagruntime.AnalysisCompletionWaiter
 }
 
 func NewDataflowDagOrchestratorV3(
@@ -73,6 +76,7 @@ func NewDataflowDagOrchestratorV3(
 	bus event.Bus,
 	router *dagruntime.EventRouter,
 	requestParser dagruntime.NodeRequestParser,
+	completionHub *dagruntime.AnalysisCompletionHub,
 ) interfaces.DagOrchestrator {
 	return &dataflowDagOrchestratorV3{
 		bus:             bus,
@@ -89,6 +93,7 @@ func NewDataflowDagOrchestratorV3(
 		cachePolicies: dagruntime.NewCachePolicyRegistry(),
 		fingerprinter: fingerprinter,
 		requestParser: requestParser,
+		completions:   dagruntime.NewAnalysisCompletionWaiter(completionHub, repo),
 	}
 }
 
@@ -100,6 +105,13 @@ func (o *dataflowDagOrchestratorV3) Name() string { return types.SchedulerModeDa
 // scheduler materializes process instances at runtime, so no graph is persisted
 // at save time.
 func (o *dataflowDagOrchestratorV3) PersistsGraphOnSave() bool { return false }
+
+// WaitForAnalysis implements interfaces.DagOrchestrator and blocks until the run
+// reaches a terminal state, waking up on the shared completion hub instead of
+// polling the database.
+func (o *dataflowDagOrchestratorV3) WaitForAnalysis(ctx context.Context, analysisID int64) (string, error) {
+	return o.completions.Wait(ctx, analysisID)
+}
 
 // resolveProjectID looks up the project that owns the analysis so the dataflow
 // runtime can resolve workspace paths. The unified scheduler entry point does not
@@ -373,6 +385,9 @@ func (o *dataflowDagOrchestratorV3) markAnalysisStatus(ctx context.Context, anal
 			err,
 		)
 	}
+	// Wake WaitForAnalysis only after the terminal status write attempt, so a
+	// waiter woken here does not read a stale "running" row in practice.
+	o.completions.Notify(analysisID, status)
 }
 
 // shouldStopByJobStatus checks the persistent stop flags set by external control APIs.

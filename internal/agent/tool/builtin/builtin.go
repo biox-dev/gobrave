@@ -81,8 +81,8 @@ func All(d Deps) []tool.Tool {
 		ListProjectAnalysesWorkflow(d.AnalysisBrowser),
 		CreateAnalysisWorkflow(d.analysisCreator(), d.AnalysisRunner, d.SessionResources),
 		GetAnalysisWorkflow(d.AnalysisBrowser),
-		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisBrowser),
-		RunAnalysisWorkflow(d.AnalysisRunner, d.AnalysisBrowser),
+		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisRunner, d.AnalysisBrowser),
+		RunAnalysisWorkflow(d.AnalysisRunner),
 
 		// 会话资源：资源类型在 Agent 创建成功时写入 Session.Resources，供前端面板使用。
 

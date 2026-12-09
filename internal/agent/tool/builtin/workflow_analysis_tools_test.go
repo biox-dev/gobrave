@@ -127,7 +127,14 @@ type fakeAnalysisRunner struct {
 
 func (f *fakeAnalysisRunner) RunAnalysis(_ context.Context, in runtimecontext.AnalysisRunInput) (runtimecontext.AnalysisRunResult, error) {
 	f.runInput = in
-	return runtimecontext.AnalysisRunResult{AnalysisID: in.AnalysisID, Scheduler: "dag", Started: true}, nil
+	return runtimecontext.AnalysisRunResult{
+		AnalysisID: in.AnalysisID,
+		Scheduler:  "dag",
+		Started:    true,
+		Status:     "finished",
+		Success:    true,
+		Log:        "run ok",
+	}, nil
 }
 
 func (f *fakeAnalysisRunner) UpdateAnalysis(_ context.Context, in runtimecontext.AnalysisUpdateInput) (runtimecontext.AnalysisUpdateResult, error) {
@@ -186,15 +193,19 @@ func TestCreateAnalysisWorkflowToolCreatesAndRuns(t *testing.T) {
 	if got := creator.input.RequestParam["fastq1"]; got != "a.fq" {
 		t.Fatalf("request_param = %#v", creator.input.RequestParam)
 	}
-	// 默认 run=true：创建后立即提交运行，且复用创建时保存的参数（传 nil）。
+	// 默认 run=true：创建后立即提交运行，且复用创建时保存的参数（run 输入不带参数）。
 	if !out.Ran || !out.Started || out.Scheduler != "dag" {
 		t.Fatalf("ran/started/scheduler = %v/%v/%q", out.Ran, out.Started, out.Scheduler)
 	}
 	if runner.runInput.AnalysisID != 31 || runner.runInput.ProjectID != 4 {
 		t.Fatalf("run input ids = (%d, %d), want (31, 4)", runner.runInput.AnalysisID, runner.runInput.ProjectID)
 	}
-	if runner.runInput.RequestParam != nil {
-		t.Fatalf("run request_param should stay nil, got %#v", runner.runInput.RequestParam)
+	// 阻塞运行时回传的终态 / 日志要透传到工具输出，并刷新 job_status。
+	if out.Status != "finished" || !out.Success || out.Log != "run ok" {
+		t.Fatalf("status/success/log = (%q, %v, %q)", out.Status, out.Success, out.Log)
+	}
+	if out.JobStatus != "finished" {
+		t.Fatalf("job_status = %q, want finished", out.JobStatus)
 	}
 }
 
@@ -223,7 +234,7 @@ func TestUpdateAnalysisWorkflowToolKeepsEmptyParamObject(t *testing.T) {
 	fake := &fakeAnalysisRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 3})
 
-	raw, err := UpdateAnalysisWorkflow(fake, nil).Execute(ctx, json.RawMessage(`{"analysis_id":"11","request_param":{}}`))
+	raw, err := UpdateAnalysisWorkflow(fake, fake, nil).Execute(ctx, json.RawMessage(`{"analysis_id":"11","request_param":{}}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -243,13 +254,20 @@ func TestUpdateAnalysisWorkflowToolKeepsEmptyParamObject(t *testing.T) {
 	if fake.updateInput.AnalysisID != 11 || fake.updateInput.ProjectID != 3 {
 		t.Fatalf("ids = (%d, %d), want (11, 3)", fake.updateInput.AnalysisID, fake.updateInput.ProjectID)
 	}
+	// 默认 run=true：更新后阻塞运行，终态与日志透传到输出。
+	if !out.Ran || out.Status != "finished" || !out.Success || out.Log != "run ok" {
+		t.Fatalf("ran/status/success/log = (%v, %q, %v, %q)", out.Ran, out.Status, out.Success, out.Log)
+	}
+	if fake.runInput.AnalysisID != 11 {
+		t.Fatalf("runner analysis id = %d, want 11", fake.runInput.AnalysisID)
+	}
 }
 
 func TestRunAnalysisWorkflowToolForwardsCacheType(t *testing.T) {
 	fake := &fakeAnalysisRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 5})
 
-	raw, err := RunAnalysisWorkflow(fake, nil).Execute(ctx, json.RawMessage(`{"analysis_id":"12","cache_type":2}`))
+	raw, err := RunAnalysisWorkflow(fake).Execute(ctx, json.RawMessage(`{"analysis_id":"12","cache_type":2}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -263,11 +281,11 @@ func TestRunAnalysisWorkflowToolForwardsCacheType(t *testing.T) {
 	if fake.runInput.CacheType == nil || *fake.runInput.CacheType != 2 {
 		t.Fatalf("cache_type = %v, want 2", fake.runInput.CacheType)
 	}
-	if fake.runInput.RequestParam != nil {
-		t.Fatalf("request_param should stay nil, got %#v", fake.runInput.RequestParam)
-	}
 	if !out.Started || out.Scheduler != "dag" {
 		t.Fatalf("started/scheduler = %v/%q", out.Started, out.Scheduler)
+	}
+	if out.Status != "finished" || !out.Success || out.Log != "run ok" {
+		t.Fatalf("status/success/log = (%q, %v, %q)", out.Status, out.Success, out.Log)
 	}
 }
 

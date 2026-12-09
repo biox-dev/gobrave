@@ -3,13 +3,16 @@ package agentanalysis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/analysisform"
 	"github.com/biox-dev/gobrave/internal/compiler"
+	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/scheduler"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -18,7 +21,7 @@ import (
 // 本文件实现「分析运行（nextflow 行）」级别的能力：
 //   - runtimecontext.AnalysisCreator（create_analysis_workflow）：为工作流新建一次运行，见 analysis_create.go；
 //   - runtimecontext.AnalysisUpdater（update_analysis_workflow）：改名 / 改参数 / 改缓存策略；
-//   - runtimecontext.AnalysisRunner（run_analysis_workflow）：提交一次运行交给所属调度器。
+//   - runtimecontext.AnalysisRunner（run_analysis_workflow）：提交一次运行交给所属调度器并阻塞等待终态。
 //
 // 两者共用同一个「保存 + 编译」流程，与 handler.SaveAnalysisController 完全同口径：
 //  1. 按工作流表单（analysisform.BuildParseAnalysisResult）把 request_param 解析成
@@ -26,7 +29,8 @@ import (
 //  2. 静态图调度器需要时把 DAG 编译成 analysis_nodes / analysis_edges 并随保存落库
 //     （compiler.BuildRuntimeTasks）；
 //  3. analysisService.SaveAnalysisController 负责写 params.json、重置节点状态与缓存策略；
-//  4. run_analysis_workflow 额外调用 orchestrator.StartAsync 异步推进。
+//  4. run_analysis_workflow 额外调用 orchestrator.StartAsync，然后通过
+//     orchestrator.WaitForAnalysis 等待调度器在写入终态后发出完成通知。
 //
 // 这样 Agent 侧的分析提交与 UI 侧不会产生两套语义。
 
@@ -86,6 +90,11 @@ func (m *analysisManager) UpdateAnalysis(ctx context.Context, in runtimecontext.
 		in.RequestParam = params
 	}
 
+	// update 只负责修改：至少要给出一个可更新字段（run 由工具层单独负责）。
+	if in.AnalysisName == nil && in.RequestParam == nil && in.CacheType == nil {
+		return runtimecontext.AnalysisUpdateResult{}, fmt.Errorf("update_analysis_workflow: at least one of analysis_name / request_param / cache_type is required")
+	}
+
 	prepared, err := m.prepare(ctx, analysisUpdateRequest{
 		projectID:    in.ProjectID,
 		analysisID:   in.AnalysisID,
@@ -120,13 +129,16 @@ func (m *analysisManager) UpdateAnalysis(ctx context.Context, in runtimecontext.
 	}, nil
 }
 
-// RunAnalysis 提交分析运行：物化 / 编译 DAG 后交给所属调度器异步推进。
+// RunAnalysis 提交分析运行并阻塞等待其进入终态。
+//
+// 运行参数固定使用分析记录上已保存的 request_param（改参数走 create / update），
+// cache_type 为空时沿用记录上的值。提交后由调度器通过 WaitForAnalysis 通知终态
+// （写入 job_status 之后），返回状态、日志与节点状态分布。
 func (m *analysisManager) RunAnalysis(ctx context.Context, in runtimecontext.AnalysisRunInput) (runtimecontext.AnalysisRunResult, error) {
 	prepared, err := m.prepare(ctx, analysisUpdateRequest{
-		projectID:    in.ProjectID,
-		analysisID:   in.AnalysisID,
-		requestParam: in.RequestParam,
-		cacheType:    in.CacheType,
+		projectID:  in.ProjectID,
+		analysisID: in.AnalysisID,
+		cacheType:  in.CacheType,
 	}, "run_analysis_workflow")
 	if err != nil {
 		return runtimecontext.AnalysisRunResult{}, err
@@ -143,14 +155,127 @@ func (m *analysisManager) RunAnalysis(ctx context.Context, in runtimecontext.Ana
 		return runtimecontext.AnalysisRunResult{}, fmt.Errorf("run_analysis_workflow: failed to start scheduler %s: %w", prepared.orchestrator.Name(), err)
 	}
 
-	brief := m.brief(ctx, saved, prepared.orchestrator)
+	timeout := defaultAnalysisRunTimeout
+	if in.TimeoutSeconds > 0 {
+		timeout = time.Duration(in.TimeoutSeconds) * time.Second
+	}
+	return m.waitForAnalysis(ctx, saved, prepared.orchestrator, timeout)
+}
+
+// defaultAnalysisRunTimeout 是未显式指定超时时的默认等待时长（1 小时）。
+const defaultAnalysisRunTimeout = 60 * time.Minute
+
+// maxAnalysisRunLogBytes 是回传日志的最大字节数（超出时截断保留末尾）。
+const maxAnalysisRunLogBytes = 12000
+
+// waitForAnalysis 等待分析进入终态或超时 / 取消。
+//
+// 终态由调度器在写完 job_status 后通过 WaitForAnalysis 主动通知，这里不再轮询：
+// 被唤醒时分析行已可读，因此只需再读一次就能拿到一致的 job_status / 节点分布 / 日志。
+func (m *analysisManager) waitForAnalysis(ctx context.Context, analysis *types.AnalysisWorkflow, orchestrator interfaces.DagOrchestrator, timeout time.Duration) (runtimecontext.AnalysisRunResult, error) {
+	if analysis == nil {
+		return runtimecontext.AnalysisRunResult{}, fmt.Errorf("run_analysis_workflow: analysis is required to wait for completion")
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	status, waitErr := orchestrator.WaitForAnalysis(waitCtx, analysis.ID)
+	if waitErr == nil && strings.TrimSpace(status) != "" {
+		// WaitForAnalysis 在持久化终态之后才返回，这里的一次读取即可拿到一致的分析行。
+		latest := m.loadLatestAnalysis(ctx, analysis)
+		result := m.analysisRunResult(ctx, latest, orchestrator)
+		terminalStatus := strings.TrimSpace(status)
+		if dagruntime.IsAnalysisTerminalStatus(latest.JobStatus) {
+			terminalStatus = latest.JobStatus
+		}
+		result.Status = terminalStatus
+		result.Success = strings.EqualFold(strings.TrimSpace(terminalStatus), types.AnalysisStatusFinished)
+		if !result.Success {
+			return result, fmt.Errorf("analysis finished with status %s", terminalStatus)
+		}
+		return result, nil
+	}
+
+	// 等待被超时 / 取消（或通知器不可用）：回传当前可观察到的状态，不伪造终态。
+	latest := m.loadLatestAnalysis(ctx, analysis)
+	result := m.analysisRunResult(ctx, latest, orchestrator)
+	switch {
+	case errors.Is(waitErr, context.DeadlineExceeded):
+		result.Status = "timeout"
+		return result, fmt.Errorf("timeout after %s waiting for analysis %d to complete", timeout, analysis.ID)
+	case errors.Is(waitErr, context.Canceled):
+		result.Status = "canceled"
+		return result, waitErr
+	case waitErr != nil:
+		return result, waitErr
+	default:
+		return result, fmt.Errorf("analysis %d completed without a terminal status", analysis.ID)
+	}
+}
+
+// loadLatestAnalysis 读取最新的分析记录；读取失败时回退到传入的快照，保证超时 / 取消
+// 分支也能回传工作目录与参数路径。
+func (m *analysisManager) loadLatestAnalysis(ctx context.Context, fallback *types.AnalysisWorkflow) *types.AnalysisWorkflow {
+	if m.analysisSvc == nil {
+		return fallback
+	}
+	latest, err := m.analysisSvc.GetAnalysisByID(ctx, fallback.ID)
+	if err != nil || latest == nil {
+		return fallback
+	}
+	return latest
+}
+
+// analysisRunResult 基于分析记录构造运行结果（含工作目录、参数与节点分布）。
+func (m *analysisManager) analysisRunResult(ctx context.Context, analysis *types.AnalysisWorkflow, orchestrator interfaces.DagOrchestrator) runtimecontext.AnalysisRunResult {
+	if analysis == nil {
+		return runtimecontext.AnalysisRunResult{}
+	}
+	brief := m.brief(ctx, analysis, orchestrator)
+	log, logPath := readAnalysisRunLog(analysis, maxAnalysisRunLogBytes)
 	return runtimecontext.AnalysisRunResult{
-		AnalysisID:  brief.AnalysisID,
-		AnalysisKey: brief.AnalysisKey,
-		Scheduler:   prepared.orchestrator.Name(),
-		Started:     true,
-		JobStatus:   brief.JobStatus,
-	}, nil
+		AnalysisID:       brief.AnalysisID,
+		AnalysisKey:      brief.AnalysisKey,
+		Scheduler:        brief.SchedulerMode,
+		Started:          true,
+		Status:           brief.JobStatus,
+		Log:              log,
+		LogPath:          logPath,
+		WorkspaceDir:     brief.WorkspaceDir,
+		ParamsPath:       brief.ParamsPath,
+		RequestParam:     brief.RequestParam,
+		NodeCount:        brief.NodeCount,
+		NodeStatusCounts: brief.NodeStatusCounts,
+	}
+}
+
+// readAnalysisRunLog 读取分析目录下最合适的日志：优先 workflow.log，其次 run.log、
+// .nextflow.log、trace.log；返回日志正文与对应路径（都不存在时为空）。
+func readAnalysisRunLog(analysis *types.AnalysisWorkflow, maxBytes int) (string, string) {
+	if analysis == nil {
+		return "", ""
+	}
+	for _, path := range []string{
+		analysis.WorkflowLogFile(),
+		analysis.CommandLogFile(),
+		analysis.ExecutorLogFile(),
+		analysis.TraceFile(),
+	} {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		if maxBytes > 0 && len(data) > maxBytes {
+			return "...(truncated)\n" + string(data[len(data)-maxBytes:]), path
+		}
+		return string(data), path
+	}
+	return "", ""
 }
 
 // analysisUpdateRequest 是 update / run 共用的内部入参。
@@ -186,9 +311,6 @@ func (m *analysisManager) prepare(ctx context.Context, in analysisUpdateRequest,
 	}
 	if in.analysisID <= 0 {
 		return preparedAnalysis{}, fmt.Errorf("%s: analysis_id is required", toolName)
-	}
-	if in.analysisName == nil && in.requestParam == nil && in.cacheType == nil {
-		return preparedAnalysis{}, fmt.Errorf("%s: at least one of analysis_name / request_param / cache_type is required", toolName)
 	}
 	if in.analysisName != nil && strings.TrimSpace(*in.analysisName) == "" {
 		return preparedAnalysis{}, fmt.Errorf("%s: analysis_name must not be empty", toolName)
