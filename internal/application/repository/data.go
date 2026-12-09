@@ -314,6 +314,10 @@ func (r *dataRepository) UpdateFile(ctx context.Context, file *types.File) error
 	if file.Role != "" {
 		updates["role"] = file.Role
 	}
+	// Prefix / IsDir 允许零值（清空前缀、取消目录标记），因此无条件写入；
+	// 调用方需传入期望落库的完整值（handler 在未提交时回填库中现值）。
+	updates["prefix"] = file.Prefix
+	updates["is_dir"] = file.IsDir
 	if file.Size != 0 {
 		updates["size"] = file.Size
 	}
@@ -377,6 +381,7 @@ func (r *dataRepository) ListFileByDatasetID(ctx context.Context, datasetID int6
 			file.analysis_node_id,
 			file.file_name,
 			file.path,
+			file.prefix,
 			file.format,
 			file.size,
 			file.md5,
@@ -429,6 +434,7 @@ func (r *dataRepository) ListFileByProjectID(ctx context.Context, projectID int6
 			f.id AS file_id,
 			f.file_name,
 			f.path,
+			f.prefix,
 			f.format,
 			f.size,
 			f.md5,
@@ -473,6 +479,7 @@ func (r *dataRepository) ListFileByProjectIDViaAnalysisNode(ctx context.Context,
 			f.id AS file_id,
 			f.file_name,
 			f.path,
+			f.prefix,
 			f.format,
 			f.analysis_node_id,
 			f.size,

@@ -201,6 +201,9 @@ type FileWithDatasetInfo struct {
 
 	Path string `json:"path"`
 
+	// Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。
+	Prefix string `json:"prefix"`
+
 	Format string `json:"format"`
 
 	AnalysisNodeID int64 `json:"analysis_node_id,string,omitempty"`

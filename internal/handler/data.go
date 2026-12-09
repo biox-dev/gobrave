@@ -1214,7 +1214,13 @@ func (h *DataHandler) UpdateFile(c *gin.Context) {
 		return
 	}
 
-	var req types.File
+	var req struct {
+		types.File
+		// prefix / is_dir 允许零值（清空前缀、取消目录标记），用指针区分
+		// 「未提交」与「提交了零值」；同名字段以浅层的指针为准。
+		Prefix *string `json:"prefix"`
+		IsDir  *bool   `json:"is_dir"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
 		return
@@ -1224,7 +1230,29 @@ func (h *DataHandler) UpdateFile(c *gin.Context) {
 		return
 	}
 
-	if err := h.dataService.UpdateFile(c.Request.Context(), &req); err != nil {
+	file := &req.File
+	if req.Prefix != nil {
+		file.Prefix = *req.Prefix
+	}
+	if req.IsDir != nil {
+		file.IsDir = *req.IsDir
+	}
+	// 未提交时回填库中现值，避免 UpdateFile 把它们清零。
+	if req.Prefix == nil || req.IsDir == nil {
+		existing, err := h.dataService.GetFileByID(c.Request.Context(), file.ID)
+		if err != nil {
+			handleDataError(c, err, "failed to update file")
+			return
+		}
+		if req.Prefix == nil {
+			file.Prefix = existing.Prefix
+		}
+		if req.IsDir == nil {
+			file.IsDir = existing.IsDir
+		}
+	}
+
+	if err := h.dataService.UpdateFile(c.Request.Context(), file); err != nil {
 		handleDataError(c, err, "failed to update file")
 		return
 	}
