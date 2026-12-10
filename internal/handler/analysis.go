@@ -704,7 +704,17 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// RunAnalysisNodeByScriptID 批量运行 script 下所有 creation_source=script 的 analysis node
+// runAnalysisNodesRequest 是 POST /script/:scriptId/run-analysis-nodes 的可选请求体。
+//
+// analysis_node_ids 非空时只提交选中的节点（analysis_nodes.id，前端跨页多选后传入）；
+// 为空时保持旧行为：批量运行该 script 下所有 standalone 节点。
+type runAnalysisNodesRequest struct {
+	AnalysisNodeIDs []string `json:"analysis_node_ids"`
+}
+
+// RunAnalysisNodeByScriptID 提交 script 下的 analysis node。
+// 带 analysis_node_ids 时只提交选中的节点，否则提交该 script 下所有 standalone 节点。
+// 每个节点都复用 RunAnalysisNodeWithID，统一做重复提交校验、状态重置与派发。
 func (h *AnalysisHandler) RunAnalysisNodeByScriptID(c *gin.Context) {
 	userID, ok := getCurrentUserID(c)
 	if !ok {
@@ -716,6 +726,15 @@ func (h *AnalysisHandler) RunAnalysisNodeByScriptID(c *gin.Context) {
 	if err != nil || scriptID <= 0 {
 		c.Error(errors.NewValidationError("invalid script_id").WithDetails(err.Error()))
 		return
+	}
+
+	// 请求体可选：没有 body 时走旧的「全部运行」逻辑。
+	var req runAnalysisNodesRequest
+	if c.Request != nil && c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil && !stderrs.Is(err, io.EOF) {
+			c.Error(errors.NewValidationError("invalid request body").WithDetails(err.Error()))
+			return
+		}
 	}
 
 	project, err := h.projectService.GetActiveProjectByUserID(c.Request.Context(), userID)
@@ -734,71 +753,48 @@ func (h *AnalysisHandler) RunAnalysisNodeByScriptID(c *gin.Context) {
 		return
 	}
 
-	standaloneNodes := make([]*types.AnalysisNode, 0)
-	for _, node := range nodes {
-		if strings.EqualFold(node.CreationSource, "standalone") {
-			standaloneNodes = append(standaloneNodes, node)
+	// 目标节点：显式传入 analysis_node_ids 时按选中顺序提交（只保留属于当前项目 + 当前 script 的 id），
+	// 否则提交该 script 下所有 standalone 节点。
+	targetIDs := make([]int64, 0, len(nodes))
+	if len(req.AnalysisNodeIDs) > 0 {
+		owned := make(map[int64]struct{}, len(nodes))
+		for _, node := range nodes {
+			owned[node.ID] = struct{}{}
+		}
+		for _, rawID := range req.AnalysisNodeIDs {
+			nodeID, parseErr := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
+			if parseErr != nil || nodeID <= 0 {
+				continue
+			}
+			if _, ok := owned[nodeID]; !ok {
+				continue
+			}
+			targetIDs = append(targetIDs, nodeID)
+		}
+	} else {
+		for _, node := range nodes {
+			if strings.EqualFold(node.CreationSource, "standalone") {
+				targetIDs = append(targetIDs, node.ID)
+			}
 		}
 	}
 
-	if len(standaloneNodes) == 0 {
-		c.JSON(http.StatusOK, gin.H{
-			"script_id":     scriptID,
-			"total":         0,
-			"submitted":     0,
-			"submitted_ids": []int64{},
-			"message":       "no standalone analysis nodes found for this script",
-		})
-		return
-	}
-
-	var submittedIDs []int64
-	var errors []string
-
-	for _, node := range standaloneNodes {
-		// Skip nodes that are already in an active (non-terminal) state to prevent double-submission
-		if node.Status == dagruntime.StatusRunning || node.Status == dagruntime.StatusSubmitted || node.Status == dagruntime.StatusStopping {
-			errors = append(errors, fmt.Sprintf("node %d is already %s, skipped", node.ID, node.Status))
+	submittedIDs := make([]int64, 0, len(targetIDs))
+	errMessages := make([]string, 0)
+	for _, nodeID := range targetIDs {
+		if err := h.RunAnalysisNodeWithID(c.Request.Context(), nodeID); err != nil {
+			errMessages = append(errMessages, fmt.Sprintf("failed to submit node %d: %v", nodeID, err))
 			continue
 		}
-
-		if err := h.analysisRepo.UpdateAnalysisNodeByAnalysisNodeID(c.Request.Context(), node.AnalysisNodeID, map[string]any{
-			"status":                   dagruntime.StatusReady,
-			"server_status":            "",
-			"cache_hit":                false,
-			"rerun_reason":             "batch rerun by script",
-			"error_message":            "",
-			"exit_code":                0,
-			"pid":                      0,
-			"job_id":                   "",
-			"started_at":               nil,
-			"finished_at":              nil,
-			"output_validation_errors": types.JSONSlice{},
-			"updated_at":               time.Now().UTC(),
-		}); err != nil {
-			errors = append(errors, fmt.Sprintf("failed to reset node %d: %v", node.ID, err))
-			continue
-		}
-
-		// Regenerate the run script to reflect the latest parameters before re-submitting.
-		// if err := h.regenerateNodeRunScript(c.Request.Context(), node); err != nil {
-		// 	errors = append(errors, fmt.Sprintf("failed to regenerate run script for node %d: %v", node.ID, err))
-		// 	continue
-		// }
-
-		if err := h.nodeOrchestrator.StartAsync(c.Request.Context(), node.ID); err != nil {
-			errors = append(errors, fmt.Sprintf("failed to submit node %d: %v", node.ID, err))
-			continue
-		}
-		submittedIDs = append(submittedIDs, node.ID)
+		submittedIDs = append(submittedIDs, nodeID)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"script_id":     scriptID,
-		"total":         len(standaloneNodes),
+		"total":         len(targetIDs),
 		"submitted":     len(submittedIDs),
 		"submitted_ids": submittedIDs,
-		"errors":        errors,
+		"errors":        errMessages,
 	})
 }
 
