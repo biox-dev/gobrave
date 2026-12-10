@@ -144,9 +144,9 @@ func GetProjectDocBookDir(baseDir string, projectID int64, reportID string) stri
 	return filepath.Join(baseDir, "data", projectDirName(projectID), "docs", reportID, "book")
 }
 
-func GetAnalysisDebugDir(baseDir, analysisID, version string) string {
-	return filepath.Join(baseDir, "debug", analysisID, version)
-}
+// func GetAnalysisDebugDir(baseDir, analysisID, version string) string {
+// 	return filepath.Join(baseDir, "debug", analysisID, version)
+// }
 
 func GetAnalysisNodeCacheDir(workspaceDir string) string {
 	return filepath.Join(workspaceDir, "cached")

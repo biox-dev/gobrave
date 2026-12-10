@@ -417,8 +417,13 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to build parse analysis result").WithDetails(err.Error()))
 		return
 	}
+	findWorkflow, err := h.workflowService.GetWorkflowByID(c.Request.Context(), workflowID)
+	if err != nil {
+		c.Error(errors.NewInternalServerError("failed to get workflow").WithDetails(err.Error()))
+		return
+	}
 
-	dagDefinition, err := h.workflowService.GetWorkflowVisByWorkflowID(c.Request.Context(), workflowID)
+	dagDefinition, err := h.workflowService.GetWorkflowVisByWorkflow(c.Request.Context(), findWorkflow)
 	if err != nil {
 		c.Error(errors.NewInternalServerError("failed to get workflow visualization").WithDetails(err.Error()))
 		return
@@ -470,8 +475,10 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 
 	if req.IsSubmit {
 		if h.config.DebugConfig.EnableDagOrchestrator {
-			debugDir := utils.GetAnalysisDebugDir(h.config.Storage.BaseDir, fmt.Sprint(saved.ID), strings.ToUpper(orchestrator.Name()))
+			// debugDir := utils.GetAnalysisDebugDir(h.config.Storage.BaseDir, fmt.Sprint(saved.ID), strings.ToUpper(orchestrator.Name()))
+			debugDir := filepath.Join(saved.Dir(), orchestrator.Name())
 			_ = os.MkdirAll(debugDir, os.ModePerm)
+
 			debugPath := filepath.Join(debugDir, "input.json")
 			f, err := os.Create(debugPath)
 			if err != nil {
@@ -483,12 +490,15 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 			if err := encoder.Encode(map[string]interface{}{
 				"analysis_id":           fmt.Sprint(saved.ID),
 				"parse_analysis_result": parseAnalysisResult,
+				"dag_definition_file":   findWorkflow.DagDefinitionFile(h.config.Storage.BaseDir),
 				"dag_definition":        dagDefinition,
 				"scheduler":             orchestrator.Name(),
+				"dag_runtime":           dagRuntime,
 			}); err != nil {
 				c.Error(errors.NewInternalServerError("failed to write debug input file").WithDetails(err.Error()))
 				return
 			}
+
 		}
 		if err := orchestrator.StartAsync(c.Request.Context(), saved.ID, parseAnalysisResult, dagDefinition); err != nil {
 			c.Error(errors.NewInternalServerError("failed to start scheduler").WithDetails(err.Error()))
