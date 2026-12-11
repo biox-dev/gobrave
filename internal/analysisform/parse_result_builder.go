@@ -178,7 +178,7 @@ func buildAnalysisDictFromDB(
 			if resolved == nil {
 				continue
 			}
-			result[key] = resolved
+			result[key] = wrapFileSelectPort(formItem, resolved)
 			continue
 		}
 
@@ -311,6 +311,58 @@ func resolveFileSelectValue(
 		list = append(list, entry)
 	}
 	return list, nil
+}
+
+// wrapFileSelectPort 按 input.port_name 把 FileSelect 记录包成「端口键的 map」，
+// 让所有输入解析后统一成 row[port] 形态：
+//   - multiple=true  -> [{ "<port>": record }, ...]
+//   - multiple=false -> { "<port>": record }
+//
+// 未声明 port_name 时保持原状（例如脚本内部复用、非 workflow 级输入）。
+// 这样编译器对任何输入都只做 row[sourceHandle]，不再区分 list item。
+func wrapFileSelectPort(formItem map[string]interface{}, resolved interface{}) interface{} {
+	port := strings.TrimSpace(anyToString(formItem["port_name"]))
+	if port == "" {
+		return resolved
+	}
+	if anyToBool(formItem["multiple"]) {
+		var items []interface{}
+		switch v := resolved.(type) {
+		case []interface{}:
+			items = v
+		case nil:
+			return nil
+		default:
+			items = []interface{}{v}
+		}
+		wrapped := make([]interface{}, 0, len(items))
+		for _, item := range items {
+			wrapped = append(wrapped, map[string]interface{}{port: item})
+		}
+		return wrapped
+	}
+	switch v := resolved.(type) {
+	case []interface{}:
+		if len(v) == 0 {
+			return nil
+		}
+		return map[string]interface{}{port: v[0]}
+	case nil:
+		return nil
+	default:
+		return map[string]interface{}{port: v}
+	}
+}
+
+func anyToBool(v interface{}) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		return strings.EqualFold(strings.TrimSpace(x), "true") || strings.TrimSpace(x) == "1"
+	default:
+		return false
+	}
 }
 
 // fileSelectRequestRows 把 FileSelect 的原始值归一化成「每个文件一行」的请求对象。

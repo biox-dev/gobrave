@@ -58,9 +58,20 @@ func (s *SampleResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeS
 
 		if inEdgeMatch != nil {
 			src := fmt.Sprintf("%v", firstNonNil(inEdgeMatch["source"], ""))
-			sourceIDBase := nodeIDBase(ctx.NodeMap[src])
+			sourceNode := ctx.NodeMap[src]
 			sourceHandle := edgeValue(inEdgeMatch, "sourceHandle", "source_handle")
 
+			if isInputNode(sourceNode) {
+				// 输入边：sample 是端口键的 map（如 {"genome": record}），
+				// 直接取 row[sourceHandle]，不做任何 list-item 特判。
+				resolved := sampleValue(state.Sample, sourceHandle)
+				resolved = projectInputValueBySchema(resolved, inputSchema)
+				state.ResolvedInputs[inputHandle] = resolved
+				state.InputErrors = append(state.InputErrors, collectRequiredInputErrors(inputHandle, inputSchema, resolved)...)
+				continue
+			}
+
+			sourceIDBase := nodeIDBase(sourceNode)
 			resolved := ctx.OutputCache[cacheKey{NodeID: buildNodeID(sourceIDBase, state.SampleLabel), Handle: sourceHandle, Scope: state.SampleLabel}]
 			if resolved == nil {
 				resolved = ctx.OutputCache[cacheKey{NodeID: sourceIDBase, Handle: sourceHandle, Scope: ""}]
@@ -78,10 +89,9 @@ func (s *SampleResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeS
 		byName := sampleValue(state.Sample, inputHandle)
 		direct := byName
 		if direct == nil {
-			// 散列(each)节点：按节点显式声明的 scatter.names / scatter.bind 把当前
-			// item 绑定到该输入口。names 是逐节点的「输入 item → 脚本端口」关系，
-			// 因此同一份工作流输入可以被不同脚本用不同句柄消费（genome / genome_file）。
-			if bound, ok := scatterBoundValue(ctx.Dag, state.Node, state.Sample, inputHandle); ok {
+			// 旧结构回退：无输入边的 scatter 测试场景。统一结构下绑定由 edges 表达，
+			// 这里不会命中。
+			if bound, ok := legacyScatterBoundValue(state.Node, state.Sample, inputHandle); ok {
 				direct = bound
 			}
 		}
@@ -91,9 +101,8 @@ func (s *SampleResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeS
 			// 落库时（nodebuild.Materialize）再由解析器据其生成结构化 resolved_inputs，
 			// 与 select-assay 输入同一口径。
 			//
-			// 只有「按名称」(sampleValue) 命中的值走这条路；按 scatter.names / bind /
-			// 字段名匹配整行 item 的绑定分支（scatterBoundValue）仍写回 resolved_inputs，
-			// 因为整行 item 不是可解析的原始表单值（例如 {"files": "<id>"}）。
+			// 只有「按名称」(sampleValue) 命中的值走这条路；按输入边 / 整行 item 命中的
+			// 分支仍写回 resolved_inputs，因为整行 item 不是可解析的原始表单值。
 			if byName != nil && isScatterEachNode(state.Node) {
 				if state.RequestParam == nil {
 					state.RequestParam = map[string]any{}
@@ -115,7 +124,7 @@ func (s *SampleResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeS
 		state.InputErrors = append(state.InputErrors, collectRequiredInputErrors(inputHandle, inputSchema, nil)...)
 	}
 
-	extra := sampleExtraMeta(state.Sample, sortedMapKeys(state.Inputs))
+	extra := sampleExtraMeta(state.Sample, sampleConsumedHandles(ctx, state))
 	if len(extra) > 0 {
 		if _, exists := state.ResolvedInputs["meta"]; !exists {
 			state.ResolvedInputs["meta"] = extra
@@ -156,9 +165,19 @@ func (s *SingletonResolveStrategy) Resolve(ctx *CompileContext, state *NodeRunti
 				continue
 			}
 			src := fmt.Sprintf("%v", firstNonNil(inEdge["source"], ""))
-			sourceIDBase := nodeIDBase(ctx.NodeMap[src])
-			sourceKind := ctx.NodeKind[src]
+			sourceNode := ctx.NodeMap[src]
 			sourceHandle := edgeValue(inEdge, "sourceHandle", "source_handle")
+
+			if isInputNode(sourceNode) {
+				// 输入边：从 params[input.name] 里取 sourceHandle 端口的值。
+				if value := resolveInputParamValue(ctx.Params[inputNodeParamsKey(sourceNode)], sourceHandle); value != nil {
+					values = append(values, value)
+				}
+				continue
+			}
+
+			sourceIDBase := nodeIDBase(sourceNode)
+			sourceKind := ctx.NodeKind[src]
 
 			switch sourceKind {
 			case "sample":

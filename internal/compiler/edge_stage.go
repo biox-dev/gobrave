@@ -29,6 +29,10 @@ func (s *EdgeStage) Run(ctx *CompileContext) error {
 
 	ctx.AnalysisEdges = make([]map[string]any, 0)
 	for _, nid := range ctx.Order {
+		// 输入节点只是数据源，不产生运行期依赖边。
+		if ctx.NodeKind[nid] == "input" {
+			continue
+		}
 		node := ctx.NodeMap[nid]
 		states := ctx.NodeStates[nid]
 		if ctx.NodeKind[nid] == "sample" {
@@ -67,25 +71,19 @@ func (s *SampleEdgeStrategy) Build(ctx *CompileContext, nid string, node map[str
 		targetKind := ctx.NodeKind[target]
 		sourceHandle := edgeValue(edge, "sourceHandle", "source_handle")
 		targetHandle := edgeValue(edge, "targetHandle", "target_handle")
-		targetScatterField := scatterField(targetNode)
+		targetScatterKey := scatterParamsKey(ctx, targetNode)
 
 		targetLabels := make([]string, 0)
-		if targetScatterField != "" {
-			if raw, ok := ctx.Params[targetScatterField].([]any); ok {
-				for i, item := range raw {
-					sample, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					targetLabels = append(targetLabels, sampleLabel(sample, i))
-				}
+		if targetScatterKey != "" {
+			for i, row := range rowsFromParams(ctx.Params[targetScatterKey]) {
+				targetLabels = append(targetLabels, sampleLabel(row, i))
 			}
 		}
 
 		if targetKind == "sample" {
 			for _, srcLabel := range currentLabels {
 				sourceNodeID := buildNodeID(sourceIDBase, srcLabel)
-				if targetScatterField != "" {
+				if targetScatterKey != "" {
 					candidateLabels := targetLabels
 					if srcLabel != "" && containsLabel(targetLabels, srcLabel) {
 						candidateLabels = []string{srcLabel}
@@ -124,19 +122,13 @@ func (s *SingletonEdgeStrategy) Build(ctx *CompileContext, nid string, node map[
 		targetKind := ctx.NodeKind[target]
 		sourceHandle := edgeValue(edge, "sourceHandle", "source_handle")
 		targetHandle := edgeValue(edge, "targetHandle", "target_handle")
-		targetScatterField := scatterField(targetNode)
+		targetScatterKey := scatterParamsKey(ctx, targetNode)
 
 		if targetKind == "sample" {
 			targetLabels := make([]string, 0)
-			if targetScatterField != "" {
-				if raw, ok := ctx.Params[targetScatterField].([]any); ok {
-					for i, item := range raw {
-						sample, ok := item.(map[string]any)
-						if !ok {
-							continue
-						}
-						targetLabels = append(targetLabels, sampleLabel(sample, i))
-					}
+			if targetScatterKey != "" {
+				for i, row := range rowsFromParams(ctx.Params[targetScatterKey]) {
+					targetLabels = append(targetLabels, sampleLabel(row, i))
 				}
 			} else {
 				targetLabels = deriveUpstreamSampleLabels(ctx, target)

@@ -28,6 +28,11 @@ func (s *ExpandStage) Run(ctx *CompileContext) error {
 		node := ctx.NodeMap[nid]
 		kind := ctx.NodeKind[nid]
 
+		// 输入节点是数据源，不产生 runtime 实例。
+		if kind == "input" {
+			continue
+		}
+
 		var (
 			states []*NodeRuntimeState
 			err    error
@@ -65,22 +70,18 @@ func (s *SampleExpandStrategy) Expand(ctx *CompileContext, nid string, node map[
 	nodeSamples := make([]map[string]any, 0)
 	nodeSampleLabels := make([]string, 0)
 
-	scatter := scatterField(node)
-	if scatter != "" {
-		rawSamples, ok := ctx.Params[scatter].([]any)
-		if !ok {
+	scatter := isScatterEachNode(node)
+	if scatter {
+		rows := scatterRows(ctx, node)
+		if len(rows) == 0 {
 			ctx.Abort = true
 			ctx.AnalysisNodes = []map[string]any{}
 			ctx.AnalysisEdges = []map[string]any{}
 			return nil, nil
 		}
-		for i, item := range rawSamples {
-			sample, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			nodeSamples = append(nodeSamples, cloneMap(sample))
-			nodeSampleLabels = append(nodeSampleLabels, sampleLabel(sample, i))
+		for i, row := range rows {
+			nodeSamples = append(nodeSamples, cloneMap(row))
+			nodeSampleLabels = append(nodeSampleLabels, sampleLabel(row, i))
 		}
 	} else {
 		upstreamLabels := deriveUpstreamSampleLabels(ctx, nid)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -879,33 +880,86 @@ func buildInputScriptFormJSON(scriptIOSchema map[string]any, formJSONWrap *[]any
 	*formJSONWrap = append(*formJSONWrap, filterInputs(inputs, inputNames, skipNames)...)
 }
 
-// workflowFormInputs 取出 dag_definition.inputs 声明的工作流级表单项，
-// 并收集这些表单项接管的名字（自身的 name 与 columns 列表）。
-// 脚本 io_schema.inputs 中同名的条目不再重复出表单，params 键统一由工作流级声明提供。
+// workflowFormInputs 取出 DAG 中 node_type=input 的输入节点，转成表单条目，
+// 并收集这些输入接管的名字（input.name 与列名）。
+//
+// 输入节点把表单配置放在 node.input，端口放在 node.outputs：
+//   - DatasetSelect：列来自 input.columns（保序）；缺省时回退到 outputs 的键（排序）。
+//   - FileSelect：input.port_name 就是唯一端口，不需要 columns。
 func workflowFormInputs(dagDefinition map[string]any) ([]any, map[string]struct{}) {
-	rawInputs, _ := dagDefinition["inputs"].([]any)
-	inputs := make([]any, 0, len(rawInputs))
+	inputs := make([]any, 0)
 	ownedNames := make(map[string]struct{})
-	for _, itemAny := range rawInputs {
-		item, ok := itemAny.(map[string]any)
+	nodes, _ := dagDefinition["nodes"].([]any)
+	for _, nodeAny := range nodes {
+		node, ok := nodeAny.(map[string]any)
 		if !ok {
 			continue
 		}
-		name, _ := item["name"].(string)
-		if strings.TrimSpace(name) == "" {
+		if !strings.EqualFold(strings.TrimSpace(visString(node["node_type"])), "input") {
 			continue
 		}
-		inputs = append(inputs, itemAny)
-		ownedNames[name] = struct{}{}
-		if columns, ok := item["columns"].([]any); ok {
-			for _, column := range columns {
-				if columnName := strings.TrimSpace(fmt.Sprintf("%v", column)); columnName != "" {
-					ownedNames[columnName] = struct{}{}
-				}
+		input, _ := node["input"].(map[string]any)
+		formItem := cloneAnyMap(input)
+		name := strings.TrimSpace(visString(formItem["name"]))
+		if name == "" {
+			continue
+		}
+		// DatasetSelect 的 columns 是保序的列声明；缺失时用 outputs 键（排序）兜底。
+		if strings.EqualFold(strings.TrimSpace(visString(formItem["type"])), "DatasetSelect") &&
+			len(visStringList(formItem["columns"])) == 0 {
+			if columns := sortedVisKeys(node["outputs"]); len(columns) > 0 {
+				formItem["columns"] = stringsToAny(columns)
 			}
+		}
+		inputs = append(inputs, formItem)
+		ownedNames[name] = struct{}{}
+		for _, column := range visStringList(formItem["columns"]) {
+			ownedNames[column] = struct{}{}
 		}
 	}
 	return inputs, ownedNames
+}
+
+// sortedVisKeys 返回 map 型 JSON 对象的键（排序），用于在缺少保序声明时得到稳定顺序。
+func sortedVisKeys(raw any) []string {
+	object, ok := raw.(map[string]any)
+	if !ok || len(object) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(object))
+	for key := range object {
+		if strings.TrimSpace(key) != "" {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func stringsToAny(values []string) []any {
+	out := make([]any, 0, len(values))
+	for _, value := range values {
+		out = append(out, value)
+	}
+	return out
+}
+
+// visStringList 把 JSON 字符串数组归一成 []string（忽略空值）。
+func visStringList(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s := strings.TrimSpace(fmt.Sprintf("%v", item)); s != "" && s != "<nil>" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // excludeInputNames 过滤掉 name 命中 names（即 scatter.names）的 input 项。

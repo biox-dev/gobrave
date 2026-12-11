@@ -13,11 +13,16 @@ func (s *ClassifyStage) Run(ctx *CompileContext) error {
 		if !ok {
 			return fmt.Errorf("node not found: %s", nid)
 		}
+		// 输入节点是数据源，不产生 runtime 实例。
+		if isInputNode(node) {
+			ctx.NodeKind[nid] = "input"
+			continue
+		}
 		if gatherField(node) != "" {
 			ctx.NodeKind[nid] = "aggregate"
 			continue
 		}
-		if scatterField(node) != "" {
+		if isScatterEachNode(node) {
 			ctx.NodeKind[nid] = "sample"
 			continue
 		}
