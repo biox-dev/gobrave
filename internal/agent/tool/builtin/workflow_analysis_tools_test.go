@@ -9,6 +9,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 	"github.com/biox-dev/gobrave/internal/agent/types"
+	coretypes "github.com/biox-dev/gobrave/internal/types"
 )
 
 // TestParseWorkflowAndAnalysisID 覆盖工作流 ID / 分析运行 ID 的解析与引用前缀容错。
@@ -224,6 +225,10 @@ func TestCreateAnalysisWorkflowToolSkipsRun(t *testing.T) {
 	}
 	if out.Ran || out.Started {
 		t.Fatalf("run=false must not submit: ran=%v started=%v", out.Ran, out.Started)
+	}
+	// cache_type 未传时默认 4（脚本与参数都未变才复用）。
+	if creator.input.CacheType == nil || *creator.input.CacheType != coretypes.CacheTypeReuseWhenScriptAndParamsUnchanged {
+		t.Fatalf("cache_type = %v, want %d", creator.input.CacheType, coretypes.CacheTypeReuseWhenScriptAndParamsUnchanged)
 	}
 	if runner.runInput.AnalysisID != 0 {
 		t.Fatalf("runner must not be called, got analysis id %d", runner.runInput.AnalysisID)

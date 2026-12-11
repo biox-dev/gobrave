@@ -8,6 +8,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
+	"github.com/biox-dev/gobrave/internal/types"
 )
 
 // CreateAnalysisWorkflowToolName 是「为工作流创建一次分析运行（可选提交）」工具名。
@@ -21,7 +22,7 @@ type CreateAnalysisWorkflowInput struct {
 	WorkflowID   string         `json:"workflow_id"`   // 工作流主键 ID（必填，字符串以保精度）
 	AnalysisName string         `json:"analysis_name"` // 分析名称，留空时使用工作流名称
 	RequestParam map[string]any `json:"request_param"` // 本次运行的请求参数（键为工作流 io_schema inputs 的 name），可留空
-	CacheType    *int           `json:"cache_type"`    // 缓存策略，留空时按 1（全量重跑）
+	CacheType    *int           `json:"cache_type"`    // 缓存策略，留空时按 4（脚本与参数都未变才复用）
 	// Run 可选：是否在创建后立即提交运行。nil / true 表示提交（默认），false 表示只创建。
 	Run *bool `json:"run"`
 	// TimeoutSeconds 是等待分析完成的超时（秒），可选；run=false 时忽略。
@@ -70,7 +71,7 @@ func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runti
 - workflow_id：工作流主键（必填，整数，字符串以保精度）；用户消息里出现 @workflow:<id> 时直接用冒号后的 ID。不确定时先用 list_project_workflow 列出当前项目工作流。
 - analysis_name：分析名称，留空时使用工作流名称。
 - request_param：本次运行的请求参数，键为工作流 io_schema.inputs 中各条目的 name；可留空（工作流没有输入参数时）。
-- cache_type：缓存策略。1=全量重跑（默认）；2=复用已有节点；3=脚本未变则复用；4=脚本与参数都未变才复用。
+- cache_type：缓存策略。4=脚本与参数都未变才复用（默认）；1=全量重跑；2=复用已有节点；3=脚本未变则复用。
 - run：可选，默认 true。为 true 时创建后立即提交运行并**阻塞等待运行结束**，返回终态、执行日志与日志路径；为 false 时只创建分析运行（job_status=created），之后可用 run_analysis_workflow 提交。
 - timeout_seconds：（可选，默认 3600；run=false 时忽略）等待分析进入终态的超时。
 
@@ -84,7 +85,7 @@ func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runti
 				"type":        "object",
 				"description": "本次运行的请求参数对象，键为工作流 io_schema.inputs 中各条目的 name。可留空。",
 			},
-			"cache_type":      tool.IntegerProperty("缓存策略：1 全量重跑；2 复用已有节点；3 脚本未变则复用；4 脚本与参数都未变才复用。留空时按 1（全量重跑）。"),
+			"cache_type":      tool.IntegerProperty("缓存策略：1 全量重跑；2 复用已有节点；3 脚本未变则复用；4 脚本与参数都未变才复用。留空时按 4（脚本与参数都未变才复用）。"),
 			"run":             tool.BooleanProperty("是否在创建后立即提交运行，可选，默认 true。传 false 时只创建分析运行，不提交运行。"),
 			"timeout_seconds": tool.IntegerProperty("等待分析进入终态的超时（秒），可选，默认 3600；run=false 时忽略。"),
 		}, "workflow_id"),
@@ -102,6 +103,13 @@ func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runti
 				return CreateAnalysisWorkflowOutput{}, fmt.Errorf("%s: analysis creator is not available in this runtime", CreateAnalysisWorkflowToolName)
 			}
 
+			// cache_type 可选，默认 4（脚本与参数都未变才复用），避免每次都全量重跑。
+			cacheType := in.CacheType
+			if cacheType == nil {
+				defaultCacheType := types.CacheTypeReuseWhenScriptAndParamsUnchanged
+				cacheType = &defaultCacheType
+			}
+
 			if err := authorizeResourceWrite(ctx, CreateAnalysisWorkflowToolName, fmt.Sprintf("Create analysis run for workflow %d", workflowID), previewCreateAnalysisWorkflow(ctx, in)); err != nil {
 				return CreateAnalysisWorkflowOutput{}, err
 			}
@@ -112,7 +120,7 @@ func CreateAnalysisWorkflow(creator runtimecontext.AnalysisCreator, runner runti
 				WorkflowID:   workflowID,
 				AnalysisName: strings.TrimSpace(in.AnalysisName),
 				RequestParam: in.RequestParam,
-				CacheType:    in.CacheType,
+				CacheType:    cacheType,
 			})
 			out := CreateAnalysisWorkflowOutput{AnalysisBrief: result.AnalysisBrief}
 			if createErr != nil {
