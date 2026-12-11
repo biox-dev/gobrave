@@ -266,6 +266,123 @@ func isScatterEachNode(node map[string]any) bool {
 	return scatterField(node) != ""
 }
 
+// scatterNames 返回 scatter(each) 声明的脚本输入句柄（scatter.names）。
+//
+// 这是「工作流输入 item → 本脚本节点哪些输入口」的显式绑定声明：同一份
+// 工作流输入（如 genome_list）可以被不同脚本用不同的句柄消费（genome /
+// genome_file），因此该关系必须写在节点上，而不能固化在全局 parse_analysis_result
+// 的键名里。
+func scatterNames(node map[string]any) []string {
+	if !isScatterEachNode(node) {
+		return nil
+	}
+	raw, ok := asMap(node["scatter"])["names"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(raw))
+	for _, item := range raw {
+		name := strings.TrimSpace(fmt.Sprintf("%v", firstNonNil(item, "")))
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// scatterBindMap 返回 scatter.bind：脚本输入句柄 → item 内字段名。
+//
+// 仅用于「句柄需要的不是整条 item，而是 item 的某个字段」的高级场景，例如
+// {"names":["genome_file"],"bind":{"genome_file":"path"}}。值为 "self" 或缺省
+// 表示绑定整条 item。
+func scatterBindMap(node map[string]any) map[string]string {
+	if !isScatterEachNode(node) {
+		return nil
+	}
+	raw, ok := asMap(node["scatter"])["bind"].(map[string]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(raw))
+	for handle, source := range raw {
+		handle = strings.TrimSpace(handle)
+		sourceName := strings.TrimSpace(fmt.Sprintf("%v", firstNonNil(source, "")))
+		if handle == "" || sourceName == "" {
+			continue
+		}
+		out[handle] = sourceName
+	}
+	return out
+}
+
+// dagInputColumns 返回工作流级 inputs[name].columns（有 columns 的多列表单）。
+func dagInputColumns(dag map[string]any, field string) []string {
+	field = strings.TrimSpace(field)
+	if field == "" {
+		return nil
+	}
+	for _, input := range asMapSlice(dag["inputs"]) {
+		name := strings.TrimSpace(fmt.Sprintf("%v", firstNonNil(input["name"], "")))
+		if name != field {
+			continue
+		}
+		raw, ok := input["columns"].([]any)
+		if !ok {
+			return nil
+		}
+		columns := make([]string, 0, len(raw))
+		for _, column := range raw {
+			if name := strings.TrimSpace(fmt.Sprintf("%v", firstNonNil(column, ""))); name != "" {
+				columns = append(columns, name)
+			}
+		}
+		return columns
+	}
+	return nil
+}
+
+// scatterBoundValue 计算散列(each)节点上 inputHandle 应绑定的值。
+//
+// 只有在 sample 没有直接以 inputHandle 为键时才会调用（直接命中由 sampleValue 处理）。
+// 绑定优先级：
+//  1. scatter.bind[handle]：显式指定取 item 的哪个字段（"self"/缺省 = 整条 item）；
+//  2. scatter.names 命中且输入声明了 columns：按位置取 columns[i] 对应的值，
+//     从而允许脚本句柄名与列名不同（names 只负责 targetHandle）；
+//  3. scatter.names 命中：整条 item 作为该句柄的值（FileSelect multiple 等无
+//     columns 的场景，见 genome_list → genome / genome_file）；
+//  4. 旧定义回退：scatter.field 与句柄按复数/单数归一匹配（scatterMatchesInputHandle）。
+func scatterBoundValue(dag map[string]any, node map[string]any, sample map[string]any, inputHandle string) (any, bool) {
+	if len(sample) == 0 {
+		return nil, false
+	}
+	if source, ok := scatterBindMap(node)[inputHandle]; ok {
+		if !strings.EqualFold(source, "self") {
+			if value := sampleValue(sample, source); value != nil {
+				return value, true
+			}
+		}
+		return cloneMap(sample), true
+	}
+	for i, name := range scatterNames(node) {
+		if name != inputHandle {
+			continue
+		}
+		if columns := dagInputColumns(dag, scatterField(node)); i < len(columns) {
+			if value := sampleValue(sample, columns[i]); value != nil {
+				return value, true
+			}
+		}
+		if value := sampleValue(sample, name); value != nil {
+			return value, true
+		}
+		return cloneMap(sample), true
+	}
+	if scatterMatchesInputHandle(scatterField(node), inputHandle) {
+		return cloneMap(sample), true
+	}
+	return nil, false
+}
+
 func edgeValue(edge map[string]any, camel string, snake string) string {
 	return strings.TrimSpace(fmt.Sprintf("%v", firstNonNil(edge[camel], edge[snake], "")))
 }

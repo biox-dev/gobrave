@@ -142,17 +142,29 @@ func (s *workflowService) GetWorkflowVisByWorkflow(ctx context.Context, findWork
 			continue
 		}
 
-		scriptID, _ := node["script_id"].(string)
-		scriptNode, exists := scriptNodeMap[scriptID]
 		var merged map[string]any
-		if exists {
-			merged = cloneAnyMap(scriptNode)
-			for k, v := range node {
-				merged[k] = v
+		if isInputDagNode(node) {
+			// 输入节点是 DAG 里的真实节点（node_type=input），不再从顶层 inputs 合成：
+			// 原样保留节点结构，只补上画布需要的显示字段（name / component_type）。
+			merged = cloneAnyMap(node)
+			merged["component_type"] = "input"
+			if name := inputDagNodeDisplayName(node); name != "" {
+				merged["name"] = name
 			}
 		} else {
-			merged = cloneAnyMap(node)
-			merged["name"] = "unknown"
+			scriptID, _ := node["script_id"].(string)
+			scriptNode, exists := scriptNodeMap[scriptID]
+			if exists {
+				merged = cloneAnyMap(scriptNode)
+				for k, v := range node {
+					merged[k] = v
+				}
+			} else {
+				merged = cloneAnyMap(node)
+				if strings.TrimSpace(visString(merged["name"])) == "" {
+					merged["name"] = "unknown"
+				}
+			}
 		}
 
 		// 节点标识统一收敛为合并后的 id / node_id：
@@ -174,217 +186,38 @@ func (s *workflowService) GetWorkflowVisByWorkflow(ctx context.Context, findWork
 
 // GetWorkflowVisForEditor 返回面向画布编辑器的可视化 DAG。
 //
-// 与 GetWorkflowVisByWorkflow 的区别：在前者基础上补充仅用于展示的
-// 工作流输入节点与输入边（dag_definition.inputs.columns 与脚本输入/scatter.names 的连线），
-// 并为缺失 id 的 edge 派生稳定 id。这些补充内容只存在于接口响应中，
-// 不会写回 dag_definition（utils.WriteWorkflowDagDefinition 也会剔除带标记的虚拟节点/边）。
-// 运行时编译（recovery / preview）仍使用 GetWorkflowVisByWorkflow / ...ID 的原始结构，
-// 避免虚拟输入节点被当成可执行节点。
+// 输入节点与输入边现在都是 dag_definition 的真实结构（node_type=input + edges），
+// 这里不再合成虚拟输入节点/边，只补齐 edge id 后直接返回。
 func (s *workflowService) GetWorkflowVisForEditor(ctx context.Context, findWorkflow *types.Workflow) (map[string]any, error) {
 	vis, err := s.GetWorkflowVisByWorkflow(ctx, findWorkflow)
 	if err != nil {
 		return nil, err
 	}
-	enrichWorkflowVisInputs(vis)
+	if edges, ok := vis["edges"].([]any); ok {
+		ensureVisEdgeIDs(edges)
+	}
 	return vis, nil
 }
 
-// workflowInputNodePrefix 是可视化视图注入的工作流输入节点 id 前缀。
-// 与 utils.WorkflowInputNodePrefix 保持同一来源：保存侧据此识别并剔除虚拟节点/边。
-const workflowInputNodePrefix = utils.WorkflowInputNodePrefix
+// isInputDagNode 报告节点是否为工作流输入节点（node_type=input）。
+func isInputDagNode(node map[string]any) bool {
+	return strings.EqualFold(strings.TrimSpace(visString(node["node_type"])), "input")
+}
 
-// enrichWorkflowVisInputs 在可视化 DAG 上补充工作流输入节点与输入边。
-//
-// 规则：
-//   - 每个 dag_definition.inputs 项生成一个虚拟输入节点，输出端口为 columns（无 columns 时为 name）；
-//   - 节点 scatter.names 按位置与 scatter.field 对应输入的 columns 一一连线；
-//   - 其余脚本输入名若命中 columns（或无 columns 时的 name），也从输入节点连线；
-//   - 已经存在真实边的 (target, targetHandle) 不重复连线；
-//   - 所有边缺少 id 时按 source/sourceHandle/target/targetHandle 派生，落盘时可省略 id。
-func enrichWorkflowVisInputs(vis map[string]any) {
-	if len(vis) == 0 {
-		return
+// inputDagNodeDisplayName 取输入节点在画布上的标题：
+// node.name 优先，其次 input.label / input.name，最后回退 node_id。
+func inputDagNodeDisplayName(node map[string]any) string {
+	if name := strings.TrimSpace(visString(node["name"])); name != "" {
+		return name
 	}
-
-	nodes, _ := vis["nodes"].([]any)
-	edges, _ := vis["edges"].([]any)
-
-	ensureVisEdgeIDs(edges)
-
-	existingNodeIDs := make(map[string]struct{}, len(nodes))
-	for _, nodeAny := range nodes {
-		if node, ok := nodeAny.(map[string]any); ok {
-			if id := visNodeID(node); id != "" {
-				existingNodeIDs[id] = struct{}{}
-			}
-		}
+	spec, _ := node["input"].(map[string]any)
+	if label := strings.TrimSpace(visString(spec["label"])); label != "" {
+		return label
 	}
-
-	// 已有真实连接（含方向与端口），虚拟边不覆盖。
-	connectedTargets := make(map[string]struct{}, len(edges))
-	for _, edgeAny := range edges {
-		if edge, ok := edgeAny.(map[string]any); ok {
-			connectedTargets[visEdgeTargetKey(edge)] = struct{}{}
-		}
+	if name := strings.TrimSpace(visString(spec["name"])); name != "" {
+		return name
 	}
-
-	inputs, _ := vis["inputs"].([]any)
-	if len(inputs) == 0 {
-		vis["edges"] = edges
-		return
-	}
-
-	minX, minY := visNodeMinPosition(nodes)
-
-	inputNodeIDs := make(map[string]struct{}, len(inputs))
-	// handle → 虚拟输入节点 id：columns 的每一项，或没有 columns 时该 input 的 name。
-	handleSourceNode := make(map[string]string)
-	columnsByField := make(map[string][]string)
-
-	extraNodes := make([]any, 0, len(inputs))
-	extraEdges := make([]any, 0)
-
-	for index, inputAny := range inputs {
-		input, ok := inputAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		name := strings.TrimSpace(visString(input["name"]))
-		if name == "" {
-			continue
-		}
-		columns := visStringSlice(input["columns"])
-		columnsByField[name] = columns
-
-		nodeID := workflowInputNodePrefix + name
-		if _, exists := existingNodeIDs[nodeID]; exists {
-			continue
-		}
-		inputNodeIDs[nodeID] = struct{}{}
-
-		label := strings.TrimSpace(visString(input["label"]))
-		if label == "" {
-			label = name
-		}
-		portType := strings.TrimSpace(visString(input["input_type"]))
-		if portType == "" {
-			portType = "file"
-		}
-
-		ports := make(map[string]any, len(columns))
-		if len(columns) == 0 {
-			ports[name] = map[string]any{"type": portType}
-			handleSourceNode[name] = nodeID
-		} else {
-			for _, column := range columns {
-				if column == "" {
-					continue
-				}
-				ports[column] = map[string]any{"type": portType}
-				handleSourceNode[column] = nodeID
-			}
-		}
-
-		extraNodes = append(extraNodes, map[string]any{
-			"id":                nodeID,
-			"node_id":           nodeID,
-			"name":              label,
-			"component_type":    "input",
-			"is_workflow_input": true,
-			"virtual":           true,
-			"position": map[string]any{
-				"x": minX - 320,
-				"y": minY + float64(index)*140,
-			},
-			"inputs":  map[string]any{},
-			"outputs": ports,
-			"columns": columns,
-		})
-	}
-
-	addEdge := func(source, sourceHandle, target, targetHandle string) {
-		if source == "" || target == "" || strings.TrimSpace(targetHandle) == "" {
-			return
-		}
-		key := target + "\x00" + targetHandle
-		if _, exists := connectedTargets[key]; exists {
-			return
-		}
-		connectedTargets[key] = struct{}{}
-		edge := map[string]any{
-			"source":       source,
-			"sourceHandle": sourceHandle,
-			"target":       target,
-			"targetHandle": targetHandle,
-			"virtual":      true,
-		}
-		ensureVisEdgeIDs([]any{edge})
-		extraEdges = append(extraEdges, edge)
-	}
-
-	// 1) scatter：scatter.names 与 scatter.field 对应输入的 columns 按位置配对。
-	for _, nodeAny := range nodes {
-		node, ok := nodeAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		target := visNodeID(node)
-		if target == "" {
-			continue
-		}
-		scatter, _ := node["scatter"].(map[string]any)
-		if scatter == nil {
-			continue
-		}
-		field := strings.TrimSpace(visString(scatter["field"]))
-		// scatter.field 通常是工作流输入名；也允许直接写成某个输出列名。
-		source := workflowInputNodePrefix + field
-		if _, ok := inputNodeIDs[source]; !ok {
-			mapped, ok := handleSourceNode[field]
-			if !ok {
-				continue
-			}
-			source = mapped
-		}
-		columns := columnsByField[field]
-		names := visStringSlice(scatter["names"])
-		for i, name := range names {
-			sourceHandle := name
-			if i < len(columns) && columns[i] != "" {
-				sourceHandle = columns[i]
-			}
-			addEdge(source, sourceHandle, target, name)
-		}
-	}
-
-	// 2) 普通脚本输入：输入名命中 columns（或无 columns 时的 input.name）即连线。
-	for _, nodeAny := range nodes {
-		node, ok := nodeAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		target := visNodeID(node)
-		if target == "" {
-			continue
-		}
-		inputsMap, _ := node["inputs"].(map[string]any)
-		for handle := range inputsMap {
-			source, exists := handleSourceNode[handle]
-			if !exists {
-				continue
-			}
-			addEdge(source, handle, target, handle)
-		}
-	}
-
-	if len(extraNodes) > 0 {
-		vis["nodes"] = append(extraNodes, nodes...)
-	}
-	if len(extraEdges) > 0 {
-		vis["edges"] = append(edges, extraEdges...)
-	} else {
-		vis["edges"] = edges
-	}
+	return ""
 }
 
 // ensureVisEdgeIDs 为缺少 id 的边按 source/sourceHandle/target/targetHandle 派生稳定 id。
@@ -404,60 +237,6 @@ func ensureVisEdgeIDs(edges []any) {
 	}
 }
 
-func visNodeID(node map[string]any) string {
-	return firstNonEmptyString(visString(node["id"]), visString(node["node_id"]))
-}
-
-func visEdgeTargetKey(edge map[string]any) string {
-	return visString(edge["target"]) + "\x00" + visString(edge["targetHandle"])
-}
-
-func visNodeMinPosition(nodes []any) (float64, float64) {
-	minX, minY := 0.0, 0.0
-	found := false
-	for _, nodeAny := range nodes {
-		node, ok := nodeAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		position, _ := node["position"].(map[string]any)
-		if position == nil {
-			continue
-		}
-		x, okX := visFloat(position["x"])
-		y, okY := visFloat(position["y"])
-		if !okX || !okY {
-			continue
-		}
-		if !found || x < minX {
-			minX = x
-		}
-		if !found || y < minY {
-			minY = y
-		}
-		found = true
-	}
-	return minX, minY
-}
-
-func visFloat(v any) (float64, bool) {
-	switch value := v.(type) {
-	case float64:
-		return value, true
-	case float32:
-		return float64(value), true
-	case int:
-		return float64(value), true
-	case int64:
-		return float64(value), true
-	case json.Number:
-		f, err := value.Float64()
-		return f, err == nil
-	default:
-		return 0, false
-	}
-}
-
 // visString 把 JSON 标量转成字符串，nil 返回空串（不返回 "<nil>"）。
 func visString(v any) string {
 	switch value := v.(type) {
@@ -467,23 +246,6 @@ func visString(v any) string {
 		return value
 	default:
 		return fmt.Sprintf("%v", value)
-	}
-}
-
-func visStringSlice(raw any) []string {
-	switch value := raw.(type) {
-	case []string:
-		return value
-	case []any:
-		result := make([]string, 0, len(value))
-		for _, item := range value {
-			if s := strings.TrimSpace(visString(item)); s != "" {
-				result = append(result, s)
-			}
-		}
-		return result
-	default:
-		return nil
 	}
 }
 
