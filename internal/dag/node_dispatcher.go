@@ -72,21 +72,15 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	// preparing the node a second time. Missing digests would only cost a rerun.
 	d.persistArtifactFingerprint(ctx, node)
 
-	node, err = d.runtime.MarkNodeRunning(ctx, node.ID)
-	if err != nil {
-		return err
-	}
-	d.publish(RuntimeEvent{
-		Name:           EventNodeRunning,
-		AnalysisID:     analysisID,
-		AnalysisNodeID: node.ID,
-		NodeID:         node.NodeID,
-		OccurredAt:     time.Now().UTC(),
-	})
+	// 容器节点不在这里置 running：容器执行器只把创建请求写入 outbox 就返回
+	// （result.Deferred），此时节点应保持 submitted，表示「已提交、排队等待容器」；
+	// 真正的 running 由 NodeCompletionCoordinator 收到 ContainerStarted 事件后迁移。
+	// 只有同步执行器（非 deferred）在同一调用里跑完，才在这里补一次 running。
 	// TODO 这里都走到docker了，真正的runtime在 CreateByTemplateWithOptions
 	ex := d.factory.Resolve(node.Executor)
 	result, execErr := ex.Execute(ctx, node)
 	if execErr != nil {
+		// submitted -> failed 是状态机允许的迁移。
 		_, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, execErr.Error(), nil, nil)
 		d.runCleanup(ctx, node)
 		d.publish(RuntimeEvent{
@@ -106,19 +100,22 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 		result = &executor.Result{Status: StatusDone, ExitCode: 0}
 	}
 	if result.Deferred {
-		// d.publish(RuntimeEvent{
-		// 	Name:           EventNodeStateChange,
-		// 	AnalysisID:     analysisID,
-		// 	AnalysisNodeID: node.ID,
-		// 	NodeID:         node.NodeID,
-		// 	OccurredAt:     time.Now().UTC(),
-		// 	Payload: map[string]any{
-		// 		"status":   StatusRunning,
-		// 		"deferred": true,
-		// 	},
-		// })
+		// 创建请求已入 outbox，节点保持 submitted；running 等容器启动事件驱动。
 		return nil
 	}
+
+	// 同步执行器：执行已经结束，补落 running + started_at 后直接完成。
+	node, err = d.runtime.MarkNodeRunning(ctx, node.ID)
+	if err != nil {
+		return err
+	}
+	d.publish(RuntimeEvent{
+		Name:           EventNodeRunning,
+		AnalysisID:     analysisID,
+		AnalysisNodeID: node.ID,
+		NodeID:         node.NodeID,
+		OccurredAt:     time.Now().UTC(),
+	})
 	status := result.Status
 	if status == "" {
 		status = StatusDone

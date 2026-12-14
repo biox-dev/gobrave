@@ -189,9 +189,57 @@ func (c *NodeCompletionCoordinator) Handle(evt event.Event) {
 
 	eventName := strings.TrimSpace(ce.Event)
 	switch eventName {
+	case "ContainerStarted":
+		c.markNodeRunningFromContainer(context.Background(), ce.ContainerInstanceID, eventName)
 	case "ContainerStopped", "ContainerFailed", "ContainerDeleted":
 		c.reconcileContainerByID(context.Background(), ce.ContainerInstanceID, eventName)
 	default:
+	}
+}
+
+// markNodeRunningFromContainer 是「容器真正启动」驱动的 submitted -> running 迁移。
+//
+// 容器执行器在 Dispatch 阶段只把创建请求写入 outbox，节点保持 submitted 排队等额度；
+// 容器启动后运行时上报 ContainerStarted（经 outbox 事件总线转发到这里），
+// 这里再把节点迁到 running，使 running 数量始终等于真正有容器在跑的节点数。
+func (c *NodeCompletionCoordinator) markNodeRunningFromContainer(ctx context.Context, containerInstanceID int64, source string) {
+	if c == nil || c.containerRepo == nil || c.runtime == nil {
+		return
+	}
+	inst, err := c.containerRepo.GetContainerInstanceByID(ctx, containerInstanceID)
+	if err != nil || inst == nil {
+		return
+	}
+	if inst.OwnerType != types.ContainerOwnerDagNode || inst.OwnerID <= 0 {
+		return
+	}
+	node, err := c.analysisRepo.GetAnalysisNodeByID(ctx, inst.OwnerID)
+	if err != nil || node == nil {
+		return
+	}
+	// 只接 submitted：ready 表示还没 dispatch，running/终态表示已经处理过，
+	// 迟到或重放的事件都不应该改写节点状态。
+	if strings.TrimSpace(strings.ToLower(node.Status)) != StatusSubmitted {
+		return
+	}
+	if _, err := c.runtime.MarkNodeRunning(ctx, node.ID); err != nil {
+		logger.Warnf(ctx, "[NodeCompletionCoordinator] mark node running from container start failed, source=%s analysis_id=%d node_id=%s instance_id=%d err=%v",
+			source, node.AnalysisID, node.NodeID, inst.ID, err)
+		return
+	}
+	logger.Infof(ctx, "[NodeCompletionCoordinator] node running from container start, source=%s analysis_id=%d node_id=%s instance_id=%d",
+		source, node.AnalysisID, node.NodeID, inst.ID)
+	if c.bus != nil {
+		c.bus.Publish(RuntimeEvent{
+			Name:           EventNodeRunning,
+			AnalysisID:     node.AnalysisID,
+			AnalysisNodeID: node.ID,
+			NodeID:         node.NodeID,
+			OccurredAt:     time.Now().UTC(),
+			Payload: map[string]any{
+				"container_instance_id": inst.ID,
+			},
+		})
 	}
 }
 
@@ -368,6 +416,16 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 	var outputFileIDs map[string]string
 	if len(outputErrors) == 0 {
 		outputFileIDs = c.recordNodeOutputFiles(ctx, node, outputs)
+	}
+
+	// 容器已到终态但节点仍停在 submitted（ContainerStarted 事件丢失，或容器秒退）：
+	// 先把节点迁到 running，否则状态机不允许 submitted -> done。
+	if nodeStatus == StatusSubmitted {
+		if _, err := c.runtime.MarkNodeRunning(ctx, node.ID); err != nil {
+			logger.Warnf(ctx, "[NodeCompletionCoordinator] mark node running before completion failed, source=%s analysis_id=%d node_id=%s err=%v",
+				source, node.AnalysisID, node.NodeID, err)
+			return
+		}
 	}
 
 	if _, err := c.runtime.CompleteNode(ctx, node.ID, finalStatus, outputs, exitCode, errorMessage, outputErrors, outputFileIDs); err != nil {
