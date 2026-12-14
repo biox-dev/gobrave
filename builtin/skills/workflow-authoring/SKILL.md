@@ -257,6 +257,14 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 
 ### 4.1 写法
 
+和 `scatter` 一样，句柄已经由 `edges` 表达，所以**简写即可**：
+
+```json
+"gather": "list"
+```
+
+聚合句柄由指向该节点的入边 `targetHandle` 推导。需要显式指定时用完整写法：
+
 ```json
 "gather": {
   "field": "bam_list",
@@ -266,8 +274,25 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 
 | 字段 | 说明 |
 | --- | --- |
-| `field` | **下游脚本的输入句柄名**，必须与指向该句柄的 `edges[].targetHandle` 一致。 |
-| `mode` | 固定 `list`：把上游所有样本实例在该句柄上的输出收成一个数组。 |
+| `field` | **下游脚本的输入句柄名**，必须与指向该句柄的 `edges[].targetHandle` 一致；简写形式可省略，由入边推导。 |
+| `mode` | 固定 `list`：把上游所有样本实例在该句柄上的输出收成一个数组。简写 `"list"` 即 mode=`list`。 |
+
+两种写法三处位置都支持，**优先写进脚本的 `io_schema.json`**：
+
+1. 脚本级（推荐）：`io_schema.json` 顶层加 `"gather": "list"`（或完整写法）。
+   后端把脚本 io_schema 合并进可视化 DAG 时会自动带给每个脚本节点，画布保存也不会丢；
+2. 节点级：在 `dag_definition.json` 的脚本节点上写 `"gather": "list"`，仅对该工作流生效。
+
+编译期会校验 `gather`：模式必须是 `list`、句柄必须命中某条入边的 `targetHandle`
+且是脚本声明的输入句柄、不能与 `scatter` 同时声明，否则直接报错并指出 `node_id`。
+简写形式下如果入边指向**多个不同句柄**，视为歧义——此时改用完整写法显式写 `field`。
+`gather.field` 写错时节点静默退化成“一个空列表”的老行为已不再允许。
+
+> 值形态提示：`gather.field` 是 `FileSelect` 输入（脚本 io_schema 里 `type: "FileSelect"`，
+> 包括 `multiple: true`）时，运行期会把多条入边的 `output_file_ids` 折成「表单多选值」
+> 再走统一解析，`params.<field>` 与「单独运行该脚本节点、在表单里勾选同样文件」完全一致
+> （文件记录数组/对象，脚本按 `item["path"]` 读取），**下游脚本不需要兼容路径字符串数组**。
+> 只有非 FileSelect 的 gather 字段才拿到上游 `outputs.json` 的原始值。
 
 ### 4.2 运行语义
 
@@ -311,7 +336,7 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
       "node_id": "merge_1",
       "node_type": "script",
       "script_id": "<merge-script-id>",
-      "gather": { "field": "bam_list", "mode": "list" }
+      "gather": "list"
     }
   ],
   "edges": [

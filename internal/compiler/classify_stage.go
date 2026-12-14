@@ -18,7 +18,14 @@ func (s *ClassifyStage) Run(ctx *CompileContext) error {
 			ctx.NodeKind[nid] = "input"
 			continue
 		}
-		if gatherField(node) != "" {
+		// gather 声明写错（field 与边上 targetHandle 不一致 / 与 scatter 冲突）时
+		// 直接报错：否则节点会静默退化成单实例并拿到一个空列表，问题被推迟到运行期。
+		gatherTarget, err := resolveGatherTarget(nid, node, ctx.Incoming[nid])
+		if err != nil {
+			return err
+		}
+		if gatherTarget != "" {
+			ctx.GatherTarget[nid] = gatherTarget
 			ctx.NodeKind[nid] = "aggregate"
 			continue
 		}

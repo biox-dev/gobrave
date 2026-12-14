@@ -80,12 +80,20 @@ func (o *dataflowDagOrchestratorV3) buildGraphSpec(analysisID int64, dagDefiniti
 
 	nodeByID := map[string]*DataflowProcessSpec{}
 	nodes := dynamicToMapSlice(dagDefinition["nodes"])
+	// 入边 targetHandle："gather": "list" 简写时用它推导聚合句柄（与编译器同一口径）。
+	incomingHandles := map[string][]string{}
+	for _, ch := range spec.Channels {
+		if ch.ToNodeID == "" || ch.ToPort == "" {
+			continue
+		}
+		incomingHandles[ch.ToNodeID] = appendUniqueString(incomingHandles[ch.ToNodeID], ch.ToPort)
+	}
 	for _, node := range nodes {
 		nodeID := strings.TrimSpace(dynamicToString(node["id"]))
 		if nodeID == "" {
 			continue
 		}
-		opType, scatterField, scatterMode, gatherField, gatherMode := resolveDataflowOperatorConfig(node)
+		opType, scatterField, scatterMode, gatherField, gatherMode := resolveDataflowOperatorConfig(node, incomingHandles[nodeID])
 		inputKeys := extractNodeInputKeys(node)
 		if _, exists := nodeByID[nodeID]; !exists {
 			nodeName := strings.TrimSpace(dynamicToString(resolveNodeField(node, "node_name")))
@@ -142,12 +150,23 @@ func (o *dataflowDagOrchestratorV3) logFrameworkPhase(ctx context.Context, spec 
 	)
 }
 
-func resolveDataflowOperatorConfig(node map[string]any) (operatorType string, scatterField string, scatterMode string, gatherField string, gatherMode string) {
-	gather := dynamicToMap(node["gather"])
-	gatherMode = strings.ToLower(strings.TrimSpace(dynamicToString(gather["mode"])))
-	gatherField = strings.TrimSpace(dynamicToString(gather["field"]))
-	if gatherMode == "list" && gatherField != "" {
-		return string(dataflowOperatorTypeGather), "", "", gatherField, gatherMode
+// resolveDataflowOperatorConfig 解析节点声明的算子（gather / scatter / 普通）。
+//
+// gather 支持两种写法，与编译器保持一致：
+//   - "gather": "list"：聚合句柄由入边 targetHandle 推导（incomingHandles）；
+//   - "gather": {"field": "<句柄>", "mode": "list"}：显式指定句柄。
+//
+// 简写形式下若入边指向多个不同句柄，视为歧义，不启用 gather（与编译器的报错口径
+// 对应：完整写法里显式写 field 即可）。
+func resolveDataflowOperatorConfig(node map[string]any, incomingHandles []string) (operatorType string, scatterField string, scatterMode string, gatherField string, gatherMode string) {
+	gatherMode, gatherField = resolveDataflowGatherConfig(node["gather"])
+	if gatherMode == "list" {
+		if gatherField == "" && len(incomingHandles) == 1 {
+			gatherField = strings.TrimSpace(incomingHandles[0])
+		}
+		if gatherField != "" {
+			return string(dataflowOperatorTypeGather), "", "", gatherField, gatherMode
+		}
 	}
 
 	scatter := dynamicToMap(node["scatter"])
@@ -158,4 +177,17 @@ func resolveDataflowOperatorConfig(node map[string]any) (operatorType string, sc
 	}
 
 	return string(dataflowOperatorTypeInput), "", "", "", ""
+}
+
+// resolveDataflowGatherConfig 把节点的 gather 声明归一成 (mode, field)，支持
+// "gather": "list" 简写与 {"field": ..., "mode": "list"} 完整写法；简写时 field 为空。
+func resolveDataflowGatherConfig(raw any) (mode string, field string) {
+	switch v := raw.(type) {
+	case string:
+		return strings.ToLower(strings.TrimSpace(v)), ""
+	case map[string]any:
+		return strings.ToLower(strings.TrimSpace(dynamicToString(v["mode"]))), strings.TrimSpace(dynamicToString(v["field"]))
+	default:
+		return "", ""
+	}
 }

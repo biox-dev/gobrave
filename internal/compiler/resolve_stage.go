@@ -155,10 +155,12 @@ type SingletonResolveStrategy struct{}
 func (s *SingletonResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeState) error {
 	incoming := ctx.Incoming[state.OriginalNodeID]
 	isAggregate := state.Kind == "aggregate"
-	gather := gatherField(state.Node)
+	// 聚合句柄在 ClassifyStage 已解析（显式 gather.field 或由入边 targetHandle 推导）。
+	gather := ctx.GatherTarget[state.OriginalNodeID]
 
 	for _, inputHandle := range sortedMapKeys(state.Inputs) {
 		inputSchema := asMap(state.Inputs[inputHandle])
+		isList := isAggregate && gather != "" && inputHandle == gather
 		values := make([]any, 0)
 		for _, inEdge := range incoming {
 			if edgeValue(inEdge, "targetHandle", "target_handle") != inputHandle {
@@ -170,9 +172,19 @@ func (s *SingletonResolveStrategy) Resolve(ctx *CompileContext, state *NodeRunti
 
 			if isInputNode(sourceNode) {
 				// 输入边：从 params[input.name] 里取 sourceHandle 端口的值。
-				if value := resolveInputParamValue(ctx.Params[inputNodeParamsKey(sourceNode)], sourceHandle); value != nil {
-					values = append(values, value)
+				value := resolveInputParamValue(ctx.Params[inputNodeParamsKey(sourceNode)], sourceHandle)
+				if value == nil {
+					continue
 				}
+				// gather 句柄收的就是列表：输入节点的多行本身已经是列表，这里必须
+				// 把行摊平，否则会得到 [[record1, record2]] 这种多包一层的结构。
+				if isList {
+					if rows, ok := value.([]any); ok {
+						values = append(values, rows...)
+						continue
+					}
+				}
+				values = append(values, value)
 				continue
 			}
 
@@ -202,7 +214,6 @@ func (s *SingletonResolveStrategy) Resolve(ctx *CompileContext, state *NodeRunti
 			}
 		}
 
-		isList := isAggregate && gather != "" && inputHandle == gather
 		if isList {
 			state.ResolvedInputs[inputHandle] = filtered
 			state.InputErrors = append(state.InputErrors, collectRequiredInputErrors(inputHandle, inputSchema, filtered)...)
