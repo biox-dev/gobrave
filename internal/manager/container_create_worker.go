@@ -185,6 +185,14 @@ func (w *ContainerCreateWorker) handleCreateRequest(ctx context.Context, req Out
 			_ = w.repo.MarkOutboxEventSent(ctx, req.OutboxID)
 			return
 		}
+		// 并发额度不足是正常的排队行为：事件回到 pending，下一轮轮询再试。
+		// 排队期间每个请求每秒都会走到这里，打 Error 会刷屏，因此只记 Debug。
+		if errors.Is(err, errWorkerConcurrencyLimit) {
+			logger.Debugf(ctx, "[ContainerCreateWorker] create request queued, concurrency limit reached, outbox_id=%d instance_id=%d err=%v",
+				req.OutboxID, payload.ContainerInstanceID, err)
+			_ = w.repo.MarkOutboxEventPending(ctx, req.OutboxID)
+			return
+		}
 		logger.Errorf(ctx, "[ContainerCreateWorker] execute create failed, instance_id=%d err=%v", payload.ContainerInstanceID, err)
 		_ = w.repo.MarkOutboxEventPending(ctx, req.OutboxID)
 		return

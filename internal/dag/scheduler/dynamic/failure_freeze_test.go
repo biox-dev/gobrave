@@ -230,7 +230,7 @@ func TestPumpReadyQueueDoesNotClaimAfterFreeze(t *testing.T) {
 	runtimeEngine := dagruntime.NewRuntimeEngine(repo)
 	pool := dagruntime.NewWorkerPool(nil, 1, 4)
 
-	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, &dynamicExecutionPlan{aborted: true}, pool); err != nil {
+	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, &dynamicExecutionPlan{aborted: true}, pool, 0); err != nil {
 		t.Fatalf("frozen pump failed: %v", err)
 	}
 	if repo.claims != 0 {
@@ -239,7 +239,7 @@ func TestPumpReadyQueueDoesNotClaimAfterFreeze(t *testing.T) {
 
 	// Control: the same call without the freeze does reach the claim query, so the
 	// assertion above is about the freeze and not about a pump that never claims.
-	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, &dynamicExecutionPlan{}, pool); err != nil {
+	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, &dynamicExecutionPlan{}, pool, 0); err != nil {
 		t.Fatalf("control pump failed: %v", err)
 	}
 	if repo.claims != 1 {

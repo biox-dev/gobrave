@@ -252,7 +252,7 @@ func (o *dynamicDagOrchestratorV2) startAsyncV2(ctx context.Context, analysisID 
 		AnalysisID:     analysisID,
 		TaskName:       "dag-v2-run-" + fmt.Sprint(analysisID),
 		MaxConcurrency: 1,
-		QueueSize:      64,
+		QueueSize:      analysis.EffectiveQueueSize(),
 		PollIntervalMs: 500,
 		Status:         types.AnalysisStatusRunning,
 		Cancel:         runCancel,
@@ -388,7 +388,8 @@ func (o *dynamicDagOrchestratorV2) runDynamicLoop(ctx context.Context, analysisI
 	if err := o.reconcilePlan(ctx, analysis, plan); err != nil {
 		return err
 	}
-	if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool); err != nil {
+	flowLimit := analysis.EffectiveQueueSize()
+	if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool, flowLimit); err != nil {
 		return err
 	}
 
@@ -418,7 +419,7 @@ func (o *dynamicDagOrchestratorV2) runDynamicLoop(ctx context.Context, analysisI
 			if err := o.reconcilePlan(ctx, analysis, plan); err != nil {
 				return err
 			}
-			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool); err != nil {
+			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool, flowLimit); err != nil {
 				return err
 			}
 		case evt := <-sink.Events():
@@ -443,7 +444,7 @@ func (o *dynamicDagOrchestratorV2) runDynamicLoop(ctx context.Context, analysisI
 			}
 			// 第二段负责“把可以跑的节点真正送去执行”：把数据库里当前可执行的 ready 节点
 			// “领取（claim）并直接推入 worker pool 队列”，交给 worker 实际执行。
-			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool); err != nil {
+			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool, flowLimit); err != nil {
 				return err
 			}
 		case <-sink.Wake():
@@ -452,7 +453,7 @@ func (o *dynamicDagOrchestratorV2) runDynamicLoop(ctx context.Context, analysisI
 			if err := o.reconcilePlan(ctx, analysis, plan); err != nil {
 				return err
 			}
-			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool); err != nil {
+			if err := o.pumpReadyQueue(ctx, runtime, analysisID, plan, pool, flowLimit); err != nil {
 				return err
 			}
 		}
@@ -613,6 +614,17 @@ func (o *dynamicDagOrchestratorV2) checkDynamicCompletion(
 	return false, nil
 }
 
+// countFlowInflightNodes 统计本流程当前占用流程队列额度的节点数：
+// submitted（已提交，等容器或等启动）+ running（容器已启动）+ stopping（容器尚未退出）。
+func countFlowInflightNodes(snapshot *dagruntime.RuntimeSnapshot) int {
+	if snapshot == nil {
+		return 0
+	}
+	return snapshot.StatusCount[dagruntime.StatusSubmitted] +
+		snapshot.StatusCount[dagruntime.StatusRunning] +
+		snapshot.StatusCount[dagruntime.StatusStopping]
+}
+
 // pumpReadyQueue claims ready nodes and hands them straight to the worker pool.
 //
 // There is deliberately no intermediate ready-queue goroutine: a claim is a
@@ -627,14 +639,30 @@ func (o *dynamicDagOrchestratorV2) checkDynamicCompletion(
 // plan.aborted is checked before the first claim: after the failure freeze the run
 // launches nothing else, so nodes already claimed stay in flight and everything that has
 // not started is converged by reconcilePlan instead of being handed to a worker.
-func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *dagruntime.RuntimeEngine, analysisID int64, plan *dynamicExecutionPlan, pool *dagruntime.WorkerPool) error {
+//
+// flowLimit 是本流程同时在途的节点上限（analysis.QueueSize，默认 10）：
+// submitted/running/stopping 总数达到上限后剩余节点保持 ready，等节点完成事件再补位。
+// 它只限制“单个流程一次提交多少任务”，与容器层的全局额度
+// create_queue_max_concurrency（全系统同时存在的一次性容器数）互不冲突。
+func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *dagruntime.RuntimeEngine, analysisID int64, plan *dynamicExecutionPlan, pool *dagruntime.WorkerPool, flowLimit int) error {
 	if plan != nil && plan.aborted {
 		return nil
+	}
+	inflight := 0
+	if flowLimit > 0 {
+		snapshot, err := runtime.GetSnapshot(ctx, analysisID)
+		if err != nil {
+			return err
+		}
+		inflight = countFlowInflightNodes(snapshot)
 	}
 	for claimed := 0; claimed < pool.Cap(); claimed++ {
 		// Queue saturation is the backpressure signal: stop claiming ahead and let the
 		// next node event or watchdog tick resume dispatch.
 		if pool.QueueLen() >= pool.Cap() {
+			return nil
+		}
+		if flowLimit > 0 && inflight >= flowLimit {
 			return nil
 		}
 		node, err := runtime.ClaimNextReadyNode(ctx, analysisID)
@@ -644,6 +672,8 @@ func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *
 		if node == nil {
 			return nil
 		}
+		// claim 已把节点持久化为 submitted，占用一个流程队列槽位。
+		inflight++
 		// The claim is what makes this node "this run's work": recording it here, before
 		// the handoff, is what lets the next reconcile pass tell a failure produced by this
 		// run apart from one inherited from a previous run.

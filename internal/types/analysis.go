@@ -153,9 +153,12 @@ type AnalysisWorkflow struct {
 	// ServerStatus        string `json:"server_status" gorm:"column:server_status;type:varchar(255)"`
 	// SchedulerMode 记录推进本次分析的调度器，用于进程重启后把分析交回正确的调度器恢复。
 	// 历史数据该列为空，按 legacy DAG 调度器处理（见 NormalizeSchedulerMode）。
-	SchedulerMode    string    `json:"scheduler_mode" gorm:"column:scheduler_mode;type:varchar(64);default:''"`
-	IsReport         bool      `json:"is_report" gorm:"column:is_report;default:false"`
-	CacheType        int       `json:"cache_type" gorm:"column:cache_type;default:1"`
+	SchedulerMode string `json:"scheduler_mode" gorm:"column:scheduler_mode;type:varchar(64);default:''"`
+	IsReport      bool   `json:"is_report" gorm:"column:is_report;default:false"`
+	CacheType     int    `json:"cache_type" gorm:"column:cache_type;default:1"`
+	// QueueSize 是单个分析流程同时处于 submitted/running 的节点上限。
+	// 未配置（<=0）时使用 DefaultAnalysisQueueSize（10）。
+	QueueSize        int       `json:"queue_size" gorm:"column:queue_size;default:10"`
 	Used             bool      `json:"used" gorm:"column:used;default:true"`
 	DataComponentIDs string    `json:"data_component_ids" gorm:"column:data_component_ids;type:text"`
 	ExtraProjectIDs  string    `json:"extra_project_ids" gorm:"column:extra_project_ids;type:longtext"`
@@ -326,6 +329,18 @@ const (
 // 历史数据兜底是两个不同的问题：后者的空值仍折叠为静态图调度器，保证存量
 // analysis 行在停止 / 恢复时仍交回当初推进它的调度器。
 const DefaultSchedulerMode = SchedulerModeDynamic
+
+// DefaultAnalysisQueueSize 是流程队列的默认上限：单个分析同时处于
+// submitted/running 的节点数。
+const DefaultAnalysisQueueSize = 10
+
+// EffectiveQueueSize 返回流程队列上限；未配置（<=0）时回落默认值。
+func (t *AnalysisWorkflow) EffectiveQueueSize() int {
+	if t == nil || t.QueueSize <= 0 {
+		return DefaultAnalysisQueueSize
+	}
+	return t.QueueSize
+}
 
 // NormalizeSchedulerMode 把持久化的 scheduler_mode 归一化为当前规范名。
 //
