@@ -4,6 +4,8 @@ import (
 	"context"
 	"sort"
 	"strings"
+
+	"github.com/biox-dev/gobrave/internal/analysisform"
 )
 
 func (k *dataflowKernel) bootstrapSourceProcesses(ctx context.Context) error {
@@ -43,8 +45,8 @@ func (k *dataflowKernel) submitSourceProcess(ctx context.Context, proc DataflowP
 	// Scatter source values are always driven by parse_analysis_result[scatter.field]
 	// rather than proc.InputKeys.
 	if operatorType == string(dataflowOperatorTypeScatter) && scatterField != "" {
-		raw, ok := k.params[scatterField]
-		if !ok {
+		raw := analysisform.ScopedParam(k.params, proc.NodeID, scatterField)
+		if raw == nil {
 			return k.submitSourceProcessFallback(ctx, proc)
 		}
 		values, isSlice := toAnySlice(raw)
@@ -68,8 +70,8 @@ func (k *dataflowKernel) submitSourceProcess(ctx context.Context, proc DataflowP
 		if inputKey == "" {
 			continue
 		}
-		raw, ok := k.params[inputKey]
-		if !ok {
+		raw := analysisform.ScopedParam(k.params, proc.NodeID, inputKey)
+		if raw == nil {
 			continue
 		}
 		sourceValuesByInputKey[inputKey] = []any{raw}
@@ -135,8 +137,8 @@ func (k *dataflowKernel) submitSourceProcessFallback(ctx context.Context, proc D
 		if trimmed == "" {
 			continue
 		}
-		value, ok := k.params[trimmed]
-		if !ok {
+		value := analysisform.ScopedParam(k.params, proc.NodeID, trimmed)
+		if value == nil {
 			continue
 		}
 		inputs[trimmed] = value

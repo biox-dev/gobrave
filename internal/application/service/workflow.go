@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/biox-dev/gobrave/internal/analysisform"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/exportcodec"
@@ -679,10 +680,7 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 		return formJSONWrap, nil
 	}
 
-	nodesMap := make(map[string]map[string]any)
-	inputScriptIDs := make(map[string]struct{})
 	nodeIncomingHandles := make(map[string]map[string]struct{})
-	nodeIDsByModuleID := make(map[string][]string)
 
 	edgesRaw, _ := dagDefinition["edges"].([]any)
 	for _, edgeAny := range edgesRaw {
@@ -707,16 +705,11 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 		if !ok {
 			continue
 		}
-		moduleID, _ := node["script_id"].(string)
-		if moduleID == "" {
+		if isInputDagNode(node) {
 			continue
 		}
-		nodeID, _ := node["node_id"].(string)
-
-		nodesMap[moduleID] = node
-		moduleIDs = append(moduleIDs, moduleID)
-		if nodeID != "" {
-			nodeIDsByModuleID[moduleID] = append(nodeIDsByModuleID[moduleID], nodeID)
+		if moduleID, _ := node["script_id"].(string); moduleID != "" {
+			moduleIDs = append(moduleIDs, moduleID)
 		}
 	}
 
@@ -728,48 +721,71 @@ func (s *workflowService) GetFormJSONByWorkflowID(ctx context.Context, workflowI
 	if err != nil {
 		return nil, err
 	}
-
-	// io_schema 以脚本目录下的 io_schema.json 为准，直接使用项目主键。
+	scriptsByID := make(map[string]*types.Script, len(scripts))
 	for _, script := range scripts {
-		scriptID := script.ScriptID
-		ioSchema, _ := utils.ReadScriptIOSchema(s.cfg.Storage.BaseDir, findWorkflow.ProjectID, script.ScriptID)
+		if script == nil {
+			continue
+		}
+		scriptsByID[script.ScriptID] = script
+	}
 
-		inputNames := getInputNames(ioSchema)
-		nodeIDs := nodeIDsByModuleID[scriptID]
+	// io_schema 以脚本目录下的 io_schema.json 为准，按业务 script_id 缓存
+	// （同一个脚本可能被多个节点复用，只读一次磁盘）。
+	ioSchemaByScript := make(map[string]map[string]any, len(scripts))
+
+	// 逐节点生成表单：同一个脚本可以在 DAG 里出现多次（node_id 不同），每个节点
+	// 实例未连接的输入都必须独立出表单、独立取值，否则同名输入会互相覆盖。
+	// 因此这里按 node_id 循环，而不是按 script_id 聚合。
+	for _, nodeAny := range nodesRaw {
+		node, ok := nodeAny.(map[string]any)
+		if !ok || isInputDagNode(node) {
+			continue
+		}
+		scriptID := strings.TrimSpace(visString(node["script_id"]))
+		if scriptID == "" {
+			continue
+		}
+		if _, exists := scriptsByID[scriptID]; !exists {
+			continue
+		}
+
+		ioSchema, cached := ioSchemaByScript[scriptID]
+		if !cached {
+			ioSchema, _ = utils.ReadScriptIOSchema(s.cfg.Storage.BaseDir, findWorkflow.ProjectID, scriptID)
+			ioSchemaByScript[scriptID] = ioSchema
+		}
+		if len(ioSchema) == 0 {
+			continue
+		}
+
+		nodeID := strings.TrimSpace(visString(node["node_id"]))
+		if nodeID == "" {
+			nodeID = scriptID
+		}
+		incomingHandles := nodeIncomingHandles[nodeID]
+
+		// 只有 edges 未连接的输入才需要用户填写（已连接的输入由上游节点提供）。
 		missingInputNames := make(map[string]struct{})
-		for _, nodeID := range nodeIDs {
-			incomingHandles := nodeIncomingHandles[nodeID]
-			for inputName := range inputNames {
-				if _, ok := incomingHandles[inputName]; !ok {
-					missingInputNames[inputName] = struct{}{}
-				}
+		for inputName := range getInputNames(ioSchema) {
+			if _, connected := incomingHandles[inputName]; !connected {
+				missingInputNames[inputName] = struct{}{}
 			}
 		}
-		if len(missingInputNames) > 0 {
-			inputScriptIDs[scriptID] = struct{}{}
+		if len(missingInputNames) == 0 {
+			continue
 		}
 
-		if _, isInputScript := inputScriptIDs[scriptID]; isInputScript && len(ioSchema) > 0 {
-			merged := make(map[string]any, len(ioSchema)+4)
-			for k, v := range ioSchema {
-				merged[k] = v
-			}
-			if node, exists := nodesMap[scriptID]; exists {
-				for k, v := range node {
-					merged[k] = v
-				}
-			}
-			buildInputScriptFormJSON(merged, &formJSONWrap, missingInputNames, workflowOwnedNames)
+		// 与旧逻辑一致：节点字段覆盖 io_schema（节点可以覆盖表单展示属性）。
+		merged := make(map[string]any, len(ioSchema)+len(node))
+		for k, v := range ioSchema {
+			merged[k] = v
+		}
+		for k, v := range node {
+			merged[k] = v
 		}
 
-		// if script.Content != "" {
-		// 	var content map[string]any
-		// 	if err := json.Unmarshal([]byte(script.Content), &content); err == nil {
-		// 		if contentFormJSON, ok := content["formJson"].([]any); ok {
-		// 			formJSONWrap = append(formJSONWrap, contentFormJSON...)
-		// 		}
-		// 	}
-		// }
+		buildInputScriptFormJSON(merged, &formJSONWrap, missingInputNames, workflowOwnedNames,
+			nodeID, strings.TrimSpace(visString(node["name"])))
 	}
 
 	return formJSONWrap, nil
@@ -870,14 +886,25 @@ func filterInputs(items []any, inputNames, skipNames map[string]struct{}) []any 
 //   - 只保留 edges 未连接的 inputs（inputNames）；
 //   - 工作流级 dag_definition.inputs 已声明的 name / columns 不再重复出表单（skipNames）；
 //   - scatter.mode=each 时剔除 scatter.names（散列维度由工作流级 inputs 提供）。
-func buildInputScriptFormJSON(scriptIOSchema map[string]any, formJSONWrap *[]any, inputNames, skipNames map[string]struct{}) {
+//
+// 生成的每个字段都标记为节点实例作用域（scope=node + owner_id=nodeID），前端据此把
+// 表单路径组装成 nodes.<node_id>.<name>，同名输入在不同节点之间互不影响。
+func buildInputScriptFormJSON(scriptIOSchema map[string]any, formJSONWrap *[]any, inputNames, skipNames map[string]struct{}, nodeID, nodeName string) {
 	inputs, _ := scriptIOSchema["inputs"].([]any)
 	if scatter, ok := scriptIOSchema["scatter"].(map[string]any); ok {
 		if mode, _ := scatter["mode"].(string); mode == "each" {
 			inputs = excludeInputNames(inputs, scatter["names"])
 		}
 	}
-	*formJSONWrap = append(*formJSONWrap, filterInputs(inputs, inputNames, skipNames)...)
+	for _, item := range filterInputs(inputs, inputNames, skipNames) {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		scoped := cloneAnyMap(itemMap)
+		analysisform.MarkNodeScoped(scoped, nodeID, nodeName)
+		*formJSONWrap = append(*formJSONWrap, scoped)
+	}
 }
 
 // workflowFormInputs 取出 DAG 中 node_type=input 的输入节点，转成表单条目，
@@ -904,6 +931,9 @@ func workflowFormInputs(dagDefinition map[string]any) ([]any, map[string]struct{
 		if name == "" {
 			continue
 		}
+		// 输入节点声明的是全流程共享的工作流级参数，显式打上 workflow 作用域，
+		// 前端据此保持顶层字段名（不带 nodes.<node_id> 前缀）。
+		analysisform.MarkWorkflowScoped(formItem)
 		// DatasetSelect 的 columns 是保序的列声明；缺失时用 outputs 键（排序）兜底。
 		if strings.EqualFold(strings.TrimSpace(visString(formItem["type"])), "DatasetSelect") &&
 			len(visStringList(formItem["columns"])) == 0 {

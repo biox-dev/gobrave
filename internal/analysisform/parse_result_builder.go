@@ -27,24 +27,37 @@ func BuildParseAnalysisResult(
 	formJSONWrap []interface{},
 	nodeName string,
 ) (map[string]interface{}, error) {
-	queryNameDict := getQueryDBField(formJSONWrap)
-	queryNames := make([]string, 0, len(queryNameDict))
-	for _, item := range formJSONWrap {
-		formItem, ok := item.(map[string]interface{})
-		if !ok {
+	formItems := copyFormItems(formJSONWrap)
+
+	// 先把所有表单项的原始请求值按作用域写回（节点级 → nodes.<node_id>.<name>，
+	// 工作流级 → 顶层 <name>）：文本 / 数字 / 开关等不做数据库解析的参数原样保留，
+	// 文件 / 数据集输入随后会被解析结果覆盖。
+	// 未声明为表单项的 __ 前缀扁平参数（脚本级隐藏参数）保持顶层。
+	result := make(map[string]interface{}, len(formItems)+6)
+	formNames := make(map[string]struct{}, len(formItems))
+	for _, formItem := range formItems {
+		if FormItemName(formItem) == "" {
 			continue
 		}
-		name, _ := formItem["name"].(string)
-		if name == "" {
+		if anyToString(formItem["type"]) == "Divider" {
 			continue
 		}
-		if _, ok := queryNameDict[name]; ok {
-			queryNames = append(queryNames, name)
+		formNames[FormValueKey(formItem)] = struct{}{}
+		if value, exists := LookupFormValue(requestParam, formItem); exists {
+			SetFormValue(result, formItem, value)
+		}
+	}
+	for key, value := range requestParam {
+		if _, ok := formNames[key]; ok {
+			continue
+		}
+		if strings.HasPrefix(key, "__") {
+			result[key] = value
 		}
 	}
 
-	analysisDict, err := buildAnalysisDictFromDB(ctx, dataService, requestParam, queryNames, queryNameDict)
-	if err != nil {
+	queryItems := queryDBFormItems(formItems)
+	if err := buildAnalysisDictFromDB(ctx, dataService, requestParam, queryItems, result); err != nil {
 		return nil, err
 	}
 
@@ -54,10 +67,16 @@ func BuildParseAnalysisResult(
 	// groupKeys 是脚本实际遍历的 inputs：普通表单项就是自身的 name，
 	// 而 DatasetSelect 是「一个表单项展开成多列」（name=reads，columns=["reads1","reads2"]），
 	// 因此要按列展开，groups / groups_name / colors 才与脚本读取的键一致。
-	groupKeys := make([]string, 0, len(queryNames))
-	for _, key := range queryNames {
-		value, exists := requestParam[key]
-		formItem := queryNameDict[key]
+	//
+	// 这里只处理工作流级表单项：节点级输入的 groups / colors 由脚本自己的表单
+	// （运行期 ParseRequestParam）解析生成，若在这里汇总，不同节点的同名输入会互相覆盖。
+	groupKeys := make([]string, 0, len(queryItems))
+	for _, formItem := range queryItems {
+		if FormItemNodeID(formItem) != "" {
+			continue
+		}
+		name := FormItemName(formItem)
+		value, exists := LookupFormValue(requestParam, formItem)
 		if anyToString(formItem["type"]) == DatasetSelect {
 			if !exists {
 				continue
@@ -73,46 +92,12 @@ func BuildParseAnalysisResult(
 		if !exists {
 			continue
 		}
-		groupKeys = append(groupKeys, key)
-		groupsName[key] = getGroupName(value)
-		reGroupsName[key] = getReGroupName(value)
-		colors[key] = getColor(value)
+		groupKeys = append(groupKeys, name)
+		groupsName[name] = getGroupName(value)
+		reGroupsName[name] = getReGroupName(value)
+		colors[name] = getColor(value)
 	}
 
-	formNames := make(map[string]struct{})
-	for _, item := range formJSONWrap {
-		formItem, ok := item.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if itemType, _ := formItem["type"].(string); itemType == "Divider" {
-			continue
-		}
-		name, _ := formItem["name"].(string)
-		if name == "" {
-			continue
-		}
-		formNames[name] = struct{}{}
-	}
-
-	extraDict := make(map[string]interface{})
-	for key, value := range requestParam {
-		if _, ok := formNames[key]; ok {
-			extraDict[key] = value
-			continue
-		}
-		if strings.HasPrefix(key, "__") {
-			extraDict[key] = value
-		}
-	}
-
-	result := make(map[string]interface{}, len(extraDict)+len(analysisDict)+6)
-	for k, v := range extraDict {
-		result[k] = v
-	}
-	for k, v := range analysisDict {
-		result[k] = v
-	}
 	result["analysis_name"] = strings.TrimSpace(nodeName)
 	result["colors"] = colors
 	result["groups_name"] = groupsName
@@ -127,30 +112,31 @@ func buildAnalysisDictFromDB(
 	ctx context.Context,
 	dataService interfaces.DataService,
 	requestParam map[string]interface{},
-	queryNames []string,
-	queryNameDict map[string]map[string]interface{},
-) (map[string]interface{}, error) {
-	result := make(map[string]interface{})
-
-	for _, key := range queryNames {
-		formItem := queryNameDict[key]
+	items []map[string]interface{},
+	result map[string]interface{},
+) error {
+	for _, formItem := range items {
+		name := FormItemName(formItem)
+		if name == "" {
+			continue
+		}
 
 		// DatasetSelect：一个表单项（name=reads）用通配模式从所选数据集里挑出
 		// 成对文件（reads1 / reads2 ...），按样本展开成数组，每行一个样本。
 		// 它不依赖 input_type=file，因此在类型判断前先处理。
 		if anyToString(formItem["type"]) == DatasetSelect {
-			rawValue, exists := requestParam[key]
+			rawValue, exists := LookupFormValue(requestParam, formItem)
 			if !exists {
 				continue
 			}
 			resolved, err := resolveDatasetSelectValue(ctx, dataService, formItem, rawValue)
 			if err != nil {
-				return nil, fmt.Errorf("resolve dataset select %s failed: %w", key, err)
+				return fmt.Errorf("resolve dataset select %s failed: %w", name, err)
 			}
 			if resolved == nil {
 				continue
 			}
-			result[key] = resolved
+			SetFormValue(result, formItem, resolved)
 			continue
 		}
 
@@ -159,7 +145,7 @@ func buildAnalysisDictFromDB(
 			continue
 		}
 
-		rawValue, exists := requestParam[key]
+		rawValue, exists := LookupFormValue(requestParam, formItem)
 		if !exists {
 			continue
 		}
@@ -173,12 +159,12 @@ func buildAnalysisDictFromDB(
 		if formType == FileSelect {
 			resolved, err := resolveFileSelectValue(ctx, dataService, rawValue, toInterfaceSlice(formItem["columns"]))
 			if err != nil {
-				return nil, fmt.Errorf("resolve %s ids failed: %w", key, err)
+				return fmt.Errorf("resolve %s ids failed: %w", name, err)
 			}
 			if resolved == nil {
 				continue
 			}
-			result[key] = wrapFileSelectPort(formItem, resolved)
+			SetFormValue(result, formItem, wrapFileSelectPort(formItem, resolved))
 			continue
 		}
 
@@ -187,9 +173,9 @@ func buildAnalysisDictFromDB(
 			continue
 		}
 
-		items, err := findCompatAnalysisResultByIDs(ctx, dataService, ids)
+		files, err := findCompatAnalysisResultByIDs(ctx, dataService, ids)
 		if err != nil {
-			return nil, fmt.Errorf("resolve %s ids failed: %w", key, err)
+			return fmt.Errorf("resolve %s ids failed: %w", name, err)
 		}
 
 		selectedGroupName := getGroupName(rawValue)
@@ -197,18 +183,18 @@ func buildAnalysisDictFromDB(
 		extraByID := extractRequestExtrasByID(rawValue)
 
 		if isSingle {
-			one := copyAnyMap(items[0])
+			one := copyAnyMap(files[0])
 			mergeMissingMapFields(one, extraByID[anyToString(one["id"])])
 			one["form_type"] = formType
 			one["selcted_group_name"] = selectedGroupName
 			one["re_groups_name"] = reGroupName
-			result[key] = one
+			SetFormValue(result, formItem, one)
 			continue
 		}
 
-		list := make([]interface{}, 0, len(items))
-		itemByID := make(map[string]map[string]interface{}, len(items))
-		for _, item := range items {
+		list := make([]interface{}, 0, len(files))
+		itemByID := make(map[string]map[string]interface{}, len(files))
+		for _, item := range files {
 			itemByID[anyToString(item["id"])] = item
 		}
 		if rawList, ok := rawValue.([]interface{}); ok {
@@ -244,10 +230,10 @@ func buildAnalysisDictFromDB(
 				list = append(list, e)
 			}
 		}
-		result[key] = list
+		SetFormValue(result, formItem, list)
 	}
 
-	return result, nil
+	return nil
 }
 
 // resolveFileSelectValue 把 FileSelect 的 request_param 值解析成「每个文件一条」
@@ -777,12 +763,11 @@ func toInterfaceSlice(v interface{}) []interface{} {
 	return []interface{}{}
 }
 
-func getQueryDBField(formJSONWrap []interface{}) map[string]map[string]interface{} {
-	items := copyFormItems(formJSONWrap)
-	result := make(map[string]map[string]interface{})
+// queryDBFormItems 返回需要走数据库解析的表单项（db:true 或 DatasetSelect），保持声明顺序。
+func queryDBFormItems(items []map[string]interface{}) []map[string]interface{} {
+	result := make([]map[string]interface{}, 0, len(items))
 	for _, item := range items {
-		name, _ := item["name"].(string)
-		if name == "" {
+		if FormItemName(item) == "" {
 			continue
 		}
 		dbFlag := false
@@ -794,7 +779,7 @@ func getQueryDBField(formJSONWrap []interface{}) map[string]map[string]interface
 		if !dbFlag && anyToString(item["type"]) != DatasetSelect {
 			continue
 		}
-		result[name] = item
+		result = append(result, item)
 	}
 	return result
 }

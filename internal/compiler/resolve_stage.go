@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/biox-dev/gobrave/internal/analysisform"
 )
 
 type ResolveStage struct {
@@ -94,6 +96,12 @@ func (s *SampleResolveStrategy) Resolve(ctx *CompileContext, state *NodeRuntimeS
 			if bound, ok := legacyScatterBoundValue(state.Node, state.Sample, inputHandle); ok {
 				direct = bound
 			}
+		}
+		if direct == nil && !isScatterEachNode(state.Node) {
+			// 节点级参数（params.nodes.<node_id>）作为兜底：旧扁平模型里它们位于
+			// params 顶层，会随 state.Sample 一起命中；现在收敛到 nodes 分组后，
+			// 非散列的下游节点需要显式取本节点的值。
+			direct = analysisform.ScopedParam(ctx.Params, state.OriginalNodeID, inputHandle)
 		}
 		if direct != nil {
 			// 散列(each)节点里，按句柄名命中的 item 值属于「原始请求值」，应写进节点的
@@ -226,6 +234,11 @@ func (s *SingletonResolveStrategy) Resolve(ctx *CompileContext, state *NodeRunti
 		}
 
 		direct := ctx.Params[inputHandle]
+		if direct == nil {
+			// 节点级参数（request_param.nodes.<node_id> 解析后的值）：旧扁平模型里它们
+			// 位于 params 顶层，现在收敛到 nodes 分组，这里保持同样的取值语义。
+			direct = analysisform.ScopedParam(ctx.Params, state.OriginalNodeID, inputHandle)
+		}
 		if direct != nil {
 			direct = projectInputValueBySchema(direct, inputSchema)
 			state.ResolvedInputs[inputHandle] = direct

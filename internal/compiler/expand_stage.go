@@ -1,6 +1,10 @@
 package compiler
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/biox-dev/gobrave/internal/analysisform"
+)
 
 type ExpandStage struct {
 	sampleStrategy    NodeExpandStrategy
@@ -88,7 +92,7 @@ func (s *SampleExpandStrategy) Expand(ctx *CompileContext, nid string, node map[
 		if len(upstreamLabels) > 0 {
 			nodeSampleLabels = append(nodeSampleLabels, upstreamLabels...)
 			for _, label := range nodeSampleLabels {
-				samplePayload := cloneMap(ctx.Params)
+				samplePayload := analysisform.WorkflowParams(ctx.Params)
 				for _, inEdge := range ctx.Incoming[nid] {
 					src := fmt.Sprintf("%v", firstNonNil(inEdge["source"], ""))
 					if ctx.NodeKind[src] != "sample" {
@@ -108,7 +112,7 @@ func (s *SampleExpandStrategy) Expand(ctx *CompileContext, nid string, node map[
 				nodeSamples = append(nodeSamples, samplePayload)
 			}
 		} else {
-			nodeSamples = append(nodeSamples, cloneMap(ctx.Params))
+			nodeSamples = append(nodeSamples, analysisform.WorkflowParams(ctx.Params))
 			analysisName := fmt.Sprintf("%v", firstNonNil(ctx.Params["analysis_name"], ""))
 			nodeSampleLabels = append(nodeSampleLabels, analysisName)
 		}
@@ -178,7 +182,7 @@ func (s *SingletonExpandStrategy) Expand(ctx *CompileContext, nid string, node m
 		NodeName:       buildNodeName(name, instanceLabel),
 		ScriptID:       script,
 		SampleLabel:    instanceLabel,
-		Sample:         cloneMap(ctx.Params),
+		Sample:         analysisform.WorkflowParams(ctx.Params),
 		Inputs:         cloneMap(inputs),
 		Outputs:        cloneMap(outputs),
 		ResolvedInputs: cloneMap(nodeParamsDefaults),

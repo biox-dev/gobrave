@@ -343,8 +343,10 @@ func (k *dataflowKernel) buildAnalysisNodePersistParams(ctx context.Context, req
 		resolvedInputs[trimmed] = value
 	}
 
-	// request_param 与 V2/compiler 同口径：analysis.request_param 按本节点输入句柄过滤。
-	requestParam := compiler.FilterRequestParamByHandles(k.analysisRequestParam, proc.Inputs)
+	// request_param 与 V2/compiler 同口径：analysis.request_param 先取本节点实例的
+	// 原始参数（顶层工作流级输入 + request_param.nodes.<node_id>），再按本节点输入
+	// 句柄过滤，避免同名输入在不同节点之间串值。
+	requestParam := compiler.FilterRequestParamForNode(k.analysisRequestParam, nodeID, proc.Inputs)
 	// 再把 select-assay 输入重写成原始形态 {"files": "<id>"} 并用解析结果覆盖
 	// resolved_inputs（V3 的 req.Inputs 已经带了上游运行期原始值，所以这里只做 select-assay
 	// 重写，不重复合并上游产物）。

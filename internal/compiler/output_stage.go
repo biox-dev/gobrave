@@ -22,11 +22,12 @@ func (s *OutputStage) Run(ctx *CompileContext) error {
 }
 
 func (b *RuntimeNodeBuilder) Build(ctx *CompileContext, state *NodeRuntimeState) map[string]any {
-	// request_param 与 inputs_patterns 的填充口径一致：先按节点输入 name 过滤 analysis
-	// 请求，再叠加 state.RequestParam（散列 each 节点按句柄名命中的原始 item 值），
-	// 最后为 FileSelect 输入回填该实例实际使用的文件（散列实例的文件来自样本行，
+	// request_param 与 inputs_patterns 的填充口径一致：先从 analysis 请求里取出该节点
+	// 自己的原始参数（工作流级输入 + request_param.nodes.<node_id>），再按节点输入
+	// name 过滤，最后叠加 state.RequestParam（散列 each 节点按句柄名命中的原始 item 值），
+	// 并为 FileSelect 输入回填该实例实际使用的文件（散列实例的文件来自样本行，
 	// 不在 analysis 请求里）。
-	requestParam := FilterRequestParamByHandles(ctx.RequestParam, state.Inputs)
+	requestParam := FilterRequestParamByHandles(ctx.LocalRequestParam(state.OriginalNodeID), state.Inputs)
 	for key, value := range state.RequestParam {
 		requestParam[key] = value
 	}

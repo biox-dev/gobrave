@@ -1,6 +1,10 @@
 package compiler
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestBuildRuntimeTasks_ScatterEachMapsPluralFieldToSingularInput(t *testing.T) {
 	runtimeDAG, err := BuildRuntimeTasks(1, map[string]any{
@@ -182,7 +186,9 @@ func TestBuildRuntimeTasks_DownstreamSampleNodeKeepsGlobalMetadata(t *testing.T)
 
 	var rocNode map[string]any
 	for _, node := range nodes {
-		if node["script_id"] == "node-roc" {
+		// 节点的 runtime 身份是 node_id（scatter 实例会拼上样本标签），脚本 id 在本
+		// 用例里没有显式声明，script_id 会回退到节点名，因此按 node_id 前缀匹配。
+		if strings.HasPrefix(fmt.Sprintf("%v", node["node_id"]), "node-roc") {
 			rocNode = node
 			break
 		}

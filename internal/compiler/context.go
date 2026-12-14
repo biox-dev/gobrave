@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/biox-dev/gobrave/internal/analysisform"
 )
 
 type Stage interface {
@@ -71,6 +73,11 @@ type CompileContext struct {
 
 	AnalysisNodes []map[string]any
 	AnalysisEdges []map[string]any
+
+	// localRequestParams 缓存每个节点的「原始参数视图」（顶层工作流级参数 +
+	// request_param.nodes.<node_id>）。编译期 request_param 不可变，散列(each)节点
+	// 会按样本多次构建输出，缓存后每个节点只合并一次。值只读，调用方不得修改。
+	localRequestParams map[string]map[string]any
 }
 
 func NewCompileContext(analysisID int64, params map[string]any, requestParam map[string]any, dagDefinition map[string]any) *CompileContext {
@@ -156,6 +163,34 @@ func FilterRequestParamByHandles(requestParam map[string]any, inputs map[string]
 		}
 	}
 	return out
+}
+
+// FilterRequestParamForNode 按节点实例生成 analysis_node.request_param。
+//
+// 工作流表单把脚本节点的参数存在 request_param.nodes.<node_id> 下（见
+// analysisform 的作用域约定），工作流级输入仍在顶层。这里先把「顶层 + 本节点」
+// 合并成节点自己的原始参数视图，再按该节点的输入句柄过滤，因此同一个脚本被多个
+// 节点复用时，同名输入不会互相串值。
+//
+// 旧的扁平 request_param（单脚本运行 / 单元测试）没有 nodes 分组，合并后即原样
+// 过滤，行为与 FilterRequestParamByHandles 完全一致。
+func FilterRequestParamForNode(requestParam map[string]any, nodeID string, inputs map[string]any) map[string]any {
+	return FilterRequestParamByHandles(analysisform.NodeParams(requestParam, nodeID), inputs)
+}
+
+// LocalRequestParam 返回节点自己的原始参数视图（带编译期缓存）。
+// 返回的 map 只读：需要修改时（如叠加散列行值 / 回填文件）请先复制成新 map。
+func (ctx *CompileContext) LocalRequestParam(nodeID string) map[string]any {
+	nodeID = strings.TrimSpace(nodeID)
+	if cached, ok := ctx.localRequestParams[nodeID]; ok {
+		return cached
+	}
+	merged := analysisform.NodeParams(ctx.RequestParam, nodeID)
+	if ctx.localRequestParams == nil {
+		ctx.localRequestParams = make(map[string]map[string]any)
+	}
+	ctx.localRequestParams[nodeID] = merged
+	return merged
 }
 
 // backfillFileSelectRequestParams 为 FileSelect 输入回填该实例实际使用的文件。
