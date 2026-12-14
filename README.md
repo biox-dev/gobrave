@@ -34,7 +34,7 @@
 
 ![Analysis Dashboard](assets/workflow2.png)
 
-**AI Copilot** — natural-language script authoring and container execution.
+**AI** — natural-language script authoring and container execution.
 
 ![AI Copilot](assets/agent.png)
 
@@ -251,17 +251,6 @@ kubectl version --client
 ```
 
 
-## 📖 Documentation
-
-Full documentation at **[gobrave.dev](https://gobrave.dev)**
-
-- [Getting Started](https://gobrave.dev/docs/getting-started)
-- [DAG Pipeline Guide](https://gobrave.dev/docs/dag)
-- [Container Workspaces](https://gobrave.dev/docs/containers)
-- [AI Copilot](https://gobrave.dev/docs/copilot)
-- [API Reference](https://gobrave.dev/docs/api)
-
----
 
 
 
@@ -272,5 +261,5 @@ gobrave is open-source under the [MIT License](LICENSE).
 ---
 
 <p align="center">
-  <sub>Built with ❤️ by the <a href="https://github.com/gobravedev">gobrave team</a> · Powered by Go</sub>
+  <sub>Built with ❤️ by the <a href="https://github.com/biox-dev/gobrave">gobrave team</a> · Powered by Go</sub>
 </p>
