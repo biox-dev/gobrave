@@ -18,18 +18,25 @@
 
 ## 🧬 What is gobrave?
 
-**gobrave** is a high-performance bioinformatics platform that bridges the gap between **pipeline engineering** and **scientific discovery**. Built from the ground up in Go, it delivers unparalleled speed, a single-binary deployment, and a modern architecture designed for scale.
+**gobrave** is a bioinformatics platform built in Go that unifies **pipeline engineering** and **scientific discovery** — fast, single-binary, and built to scale.
 
 > 🚀 One binary. Zero friction. From raw data to publication-ready insights.
 
-```mermaid
-graph LR
-    A[🧪 Upload Data] --> B[📊 Build DAG Pipeline]
-    B --> C[🐳 Containerized Execution]
-    C --> D[📈 Interactive Visualization]
-    D --> E[🤖 AI Copilot Assistance]
-    C --> F[🌐 Real-time Streaming]
-```
+---
+
+## 📸 Screenshots
+
+**Visual DAG Editor** — drag-and-drop pipelines with live node I/O.
+
+![Workflow Editor](assets/workflow.png)
+
+**Analysis Dashboard** — runtime DAG, batch status, and node list at a glance.
+
+![Analysis Dashboard](assets/workflow2.png)
+
+**AI Copilot** — natural-language script authoring and container execution.
+
+![AI Copilot](assets/agent.png)
 
 ---
 
@@ -45,72 +52,7 @@ graph LR
 
 ---
 
-## 🎯 Core Capabilities
 
-### ⚙️ Visual DAG Workflow Engine
-Design complex bioinformatics pipelines as **directed acyclic graphs** — no code required.
-
-- 🎨 Drag-and-drop node composition (R, Python, Shell)
-- 🔄 Automatic upstream → downstream data propagation
-- 💾 Smart caching: skip unchanged nodes, re-run only what's needed
-- 🧩 Scatter/gather patterns for parallel sample processing
-- ♻️ Crash recovery with heartbeat-based lease locking
-
-### 🐳 Containerized Analysis Workspaces
-Launch full analysis environments **on demand**, right from your pipeline.
-
-- **RStudio Server** · **JupyterLab** · **VS Code Server** — one-click launch
-- Docker & Kubernetes runtime support
-- Auto-provisioned reverse proxy (Traefik / K8s Ingress / built-in gateway)
-- User-namespaced, isolated containers with host UID mapping
-
-
-
-### 🌐 Real-time Collaboration
-Stay in sync with every event in the system.
-
-- **WebSocket + SSE** dual-transport realtime hub
-- Per-user connection pooling with automatic eviction
-- Live DAG execution progress, node status, and container events
-- Frontend actions bridged via unified event bus
-
-### 📁 Data Management
-Organize your research artifacts with project-scoped CRUD.
-
-- Datasets, Samples, Files — hierarchical, cross-referenced
-- Role-based file annotation (e.g. FASTQ_R1, FASTQ_R2)
-- Bulk import & project-level listing
-- Transactional integrity with cascading cleanup
-
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                     Frontend (SPA)                       │
-├─────────────────────────────────────────────────────────┤
-│  REST API  │  WebSocket  │  SSE  │  Reverse Proxy       │
-├─────────────────────────────────────────────────────────┤
-│  ┌─────────┬──────────┬──────────┬──────────────────┐   │
-│  │   Auth   │ Project  │   Data   │    Analysis      │   │
-│  ├─────────┼──────────┼──────────┼──────────────────┤   │
-│  │ Container│ Workflow │ Realtime │    LLM Bridge    │   │
-│  └─────────┴──────────┴──────────┴──────────────────┘   │
-├─────────────────────────────────────────────────────────┤
-│                  DAG Orchestrator                        │
-│  ┌──────────┬──────────┬──────────┬────────────────┐    │
-│  │ Scheduler│Dispatcher│WorkerPool│ State Machine  │    │
-│  └──────────┴──────────┴──────────┴────────────────┘    │
-├─────────────────────────────────────────────────────────┤
-│              Container Runtime (Docker / K8s)            │
-├─────────────────────────────────────────────────────────┤
-│              Route Registry (Traefik / Gateway)          │
-└─────────────────────────────────────────────────────────┘
-```
-
----
 
 ## 🚀 Quick Start
 
@@ -321,11 +263,7 @@ Full documentation at **[gobrave.dev](https://gobrave.dev)**
 
 ---
 
-## 🤝 Contributing
 
-We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
----
 
 ## 📄 License
 
