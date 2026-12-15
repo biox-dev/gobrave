@@ -25,8 +25,6 @@ type AnalysisQuey struct {
 
 	ServerStatus string `json:"server_status,omitempty"`
 
-	IsReport *bool `json:"is_report,omitempty"`
-
 	CacheType *int `json:"cache_type,omitempty"`
 
 	SortBy string `json:"sort_by,omitempty"`

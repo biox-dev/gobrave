@@ -23,7 +23,6 @@ type ListProjectAnalysesWorkflowInput struct {
 	WorkflowID string `json:"workflow_id,omitempty"` // 工作流主键（字符串以保精度），只列该工作流的运行
 	JobStatus  string `json:"job_status,omitempty"`  // 运行状态，如 running / finished / failed
 	CacheType  int    `json:"cache_type,omitempty"`  // 缓存策略 1~4，0 表示不过滤
-	IsReport   *bool  `json:"is_report,omitempty"`   // 是否只列报告类分析，nil 表示不过滤
 	Limit      int    `json:"limit,omitempty"`       // 返回条数上限，留空取默认值
 }
 
@@ -73,7 +72,6 @@ func listProjectAnalysesWorkflowDescription() string {
 - **workflow_id**：只列某个工作流的运行；
 - **job_status**：按状态过滤（如只列 failed）；
 - **cache_type**：按缓存策略过滤；
-- **is_report**：只列（或排除）报告类分析；
 - **limit**：返回条数上限（默认 50，最大 200）。
 
 ## 后续工具
@@ -99,7 +97,6 @@ func ListProjectAnalysesWorkflow(browser runtimecontext.AnalysisBrowser) tool.To
 			"workflow_id": tool.StringProperty("只列该工作流（pipeline_components_relation.id）下的运行，字符串以保精度；留空不过滤。"),
 			"job_status":  tool.StringProperty("按运行状态过滤：created / running / stopping / stopped / finished / failed；留空不过滤。"),
 			"cache_type":  tool.IntegerProperty("按缓存策略过滤：1 全量重跑，2 复用已有节点，3 脚本未变则复用，4 脚本与参数都未变才复用；0 表示不过滤。"),
-			"is_report":   tool.BooleanProperty("只列（true）或排除（false）报告类分析；留空不过滤。"),
 			"limit":       tool.IntegerProperty("返回条数上限，留空默认 50，最大 200。"),
 		}),
 		func(ctx context.Context, in ListProjectAnalysesWorkflowInput) (ListProjectAnalysesWorkflowOutput, error) {
@@ -128,7 +125,6 @@ func ListProjectAnalysesWorkflow(browser runtimecontext.AnalysisBrowser) tool.To
 				WorkflowID: workflowID,
 				JobStatus:  in.JobStatus,
 				CacheType:  in.CacheType,
-				IsReport:   in.IsReport,
 				Limit:      limit,
 			})
 			if listErr != nil {

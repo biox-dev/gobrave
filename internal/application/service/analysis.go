@@ -127,7 +127,6 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 			cacheType = types.CacheTypeRerunAll
 		}
 	}
-	dataComponentIDs := toString(input.RequestParam["data_component_ids"])
 
 	var saved *types.AnalysisWorkflow
 	saveErr := s.analysisRepo.WithTransaction(ctx, func(tx interfaces.AnalysisRepository) error {
@@ -181,9 +180,7 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				"cache_type":    cacheType,
 				"workflow_id":   workflowID,
 				// "analysis_type": analysisType,
-				// "is_report":          input.IsReport,
-				"data_component_ids": dataComponentIDs,
-				"updated_at":         time.Now().UTC(),
+				"updated_at": time.Now().UTC(),
 			}
 			if strings.TrimSpace(existing.JobStatus) != "running" {
 				updateValues["job_status"] = "updated"
@@ -207,9 +204,7 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				RequestParam: string(requestParamJSON),
 				JobStatus:    "created",
 				// ServerStatus:     "",
-				CacheType:        cacheType,
-				DataComponentIDs: dataComponentIDs,
-				Used:             true,
+				CacheType: cacheType,
 				// 未显式声明时落为 legacy，保证恢复入口能确定归属。
 				SchedulerMode: types.NormalizeSchedulerMode(input.SchedulerMode),
 			}

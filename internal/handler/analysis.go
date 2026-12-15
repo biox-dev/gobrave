@@ -53,7 +53,6 @@ type AnalysisHandler struct {
 
 type EditParamsV2Response struct {
 	Name           string                 `json:"name"`
-	IsReport       bool                   `json:"is_report"`
 	CacheType      int                    `json:"cache_type"`
 	AnalysisID     string                 `json:"analysis_id"`
 	WorkflowID     int64                  `json:"workflow_id,string"`
@@ -70,7 +69,6 @@ type EditNodeParamsResponse struct {
 	// Name 是节点自身的名称（analysis_nodes.node_name）。
 	Name           string                 `json:"name"`
 	ScriptID       int64                  `json:"script_id,string"`
-	IsReport       bool                   `json:"is_report"`
 	CacheType      int                    `json:"cache_type"`
 	AnalysisID     int64                  `json:"analysis_id,string"`
 	AnalysisNodeID string                 `json:"analysis_node_id"`
@@ -225,7 +223,6 @@ type analysisControllerRequest struct {
 	Scheduler string `json:"scheduler"`
 	Save      bool   `json:"save"`
 	IsSubmit  bool   `json:"is_submit"`
-	IsReport  bool   `json:"is_report"`
 }
 
 // compileParams 返回编译期参数：request_param 原样 + 分析名称。
@@ -449,7 +446,6 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		RequestParam:        req.RequestParam,
 		ParseAnalysisResult: parseAnalysisResult,
 		IsRunNode:           req.IsSubmit,
-		IsReport:            req.IsReport,
 		Project:             project,
 		SchedulerMode:       orchestrator.Name(),
 		AnalysisID:          analysisID,
@@ -1170,61 +1166,6 @@ func (h *AnalysisHandler) DeleteAnalysis(c *gin.Context) {
 	})
 }
 
-// ToggleAnalysisReport godoc
-// @Summary      切换分析任务的 is_report 状态
-// @Description  按 analysisId 切换 is_report 字段的 true/false 值
-// @Tags         分析
-// @Produce      json
-// @Param        analysisId  path      string             true  "分析 ID"
-// @Success      200         {object}  map[string]interface{}
-// @Failure      400         {object}  errors.AppError
-// @Failure      401         {object}  errors.AppError
-// @Failure      404         {object}  errors.AppError
-// @Failure      500         {object}  errors.AppError
-// @Security     Bearer
-// @Router       /analysis/toggle-report/{analysisId} [post]
-func (h *AnalysisHandler) ToggleAnalysisReport(c *gin.Context) {
-	if _, ok := getCurrentUserID(c); !ok {
-		return
-	}
-
-	analysisIDParam := strings.TrimSpace(c.Param("analysisId"))
-	if analysisIDParam == "" {
-		c.Error(errors.NewValidationError("analysisId is required"))
-		return
-	}
-
-	analysisID, err := strconv.ParseInt(analysisIDParam, 10, 64)
-	if err != nil || analysisID <= 0 {
-		c.Error(errors.NewValidationError("analysisId must be a positive integer"))
-		return
-	}
-
-	analysis, err := h.analysisService.GetAnalysisByID(c.Request.Context(), analysisID)
-	if err != nil {
-		if stderrs.Is(err, gorm.ErrRecordNotFound) {
-			c.Error(errors.NewNotFoundError("analysis not found"))
-			return
-		}
-		c.Error(errors.NewInternalServerError("failed to get analysis").WithDetails(err.Error()))
-		return
-	}
-
-	newValue := !analysis.IsReport
-	if err := h.analysisService.UpdateAnalysisByID(c.Request.Context(), analysisID, map[string]any{
-		"is_report": newValue,
-	}); err != nil {
-		c.Error(errors.NewInternalServerError("failed to update is_report").WithDetails(err.Error()))
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"analysis_id": analysisID,
-		"is_report":   newValue,
-		"message":     "is_report toggled successfully",
-	})
-}
-
 // PageAnalysisByProject godoc
 // @Summary      按当前项目分页查询分析任务
 // @Description  默认按当前用户 active project 的 project_id 过滤，支持可选 query 条件
@@ -1418,7 +1359,6 @@ func (h *AnalysisHandler) EditParamsV2(c *gin.Context) {
 
 	c.JSON(http.StatusOK, EditParamsV2Response{
 		Name:       analysisItem.Name,
-		IsReport:   analysisItem.IsReport,
 		CacheType:  analysisItem.CacheType,
 		AnalysisID: analysisItem.AnalysisID,
 		WorkflowID: analysisItem.WorkflowID,
@@ -1488,7 +1428,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 		}
 	}
 	analysisName := analysisNode.Name
-	isReport := false
 	cacheType := types.CacheTypeRerunAll
 	analysisIDValue := analysisNode.AnalysisID
 	serverStatus := analysisNode.ServerStatus
@@ -1503,7 +1442,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 		if strings.TrimSpace(analysisItem.Name) != "" {
 			analysisName = analysisItem.Name
 		}
-		isReport = analysisItem.IsReport
 		cacheType = analysisItem.CacheType
 		analysisIDValue = analysisItem.ID
 		// if strings.TrimSpace(analysisItem.ServerStatus) != "" {
@@ -1561,7 +1499,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			AnalysisName:   analysisName,
 			Name:           analysisNode.Name,
 			ScriptID:       script.ID,
-			IsReport:       isReport,
 			CacheType:      cacheType,
 			AnalysisResult: analysisResult,
 			AnalysisID:     analysisIDValue,
@@ -1598,7 +1535,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			AnalysisName:   analysisName,
 			Name:           analysisNode.Name,
 			ScriptID:       script.ID,
-			IsReport:       isReport,
 			CacheType:      cacheType,
 			AnalysisID:     analysisIDValue,
 			AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),

@@ -757,8 +757,6 @@ type AnalysisListFilters struct {
 	JobStatus string
 	// CacheType 是缓存策略（1 全量重跑，2 复用已有节点，3 脚本未变则复用，4 脚本与参数都未变才复用）。
 	CacheType int
-	// IsReport 非 nil 时按「是否为报告」过滤。
-	IsReport *bool
 	// Limit 是返回条数上限（<=0 时取后端默认值，超出后端上限会被截断）。
 	Limit int
 }

@@ -41,7 +41,7 @@ func (b *projectResourceBrowser) ListAnalysesByProject(ctx context.Context, proj
 	}
 
 	limit := normalizeBrowserLimit(filters.Limit)
-	query, err := analysisQueryFromFilters(filters.WorkflowID, filters.JobStatus, filters.CacheType, filters.IsReport)
+	query, err := analysisQueryFromFilters(filters.WorkflowID, filters.JobStatus, filters.CacheType)
 	if err != nil {
 		return nil, fmt.Errorf("list_project_analysis_workflow: %w", err)
 	}
@@ -278,7 +278,7 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 }
 
 // analysisQueryFromFilters 把工具层过滤条件转成仓储查询（ID 字符串 → int64）。
-func analysisQueryFromFilters(workflowIDRaw, jobStatus string, cacheType int, isReport *bool) (*types.AnalysisQuey, error) {
+func analysisQueryFromFilters(workflowIDRaw, jobStatus string, cacheType int) (*types.AnalysisQuey, error) {
 	query := &types.AnalysisQuey{}
 	if workflowID, err := parseOptionalID(workflowIDRaw); err != nil {
 		return nil, fmt.Errorf("invalid workflow_id: %w", err)
@@ -291,10 +291,6 @@ func analysisQueryFromFilters(workflowIDRaw, jobStatus string, cacheType int, is
 	if cacheType > 0 {
 		value := cacheType
 		query.CacheType = &value
-	}
-	if isReport != nil {
-		value := *isReport
-		query.IsReport = &value
 	}
 	return query, nil
 }

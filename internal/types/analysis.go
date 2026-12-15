@@ -129,40 +129,27 @@ type AnalysisWorkflow struct {
 	// ProjectID   string `json:"project" gorm:"column:project;type:varchar(255)"`
 	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
 	// SessionID 是创建这条分析运行的 Agent 会话；手动创建时为 0。
-	SessionID   int64  `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
-	AnalysisID  string `json:"analysis_id" gorm:"column:analysis_id;type:varchar(255)"`
-	ComponentID string `json:"component_id" gorm:"column:component_id;type:varchar(255)"`
+	SessionID  int64  `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
+	AnalysisID string `json:"analysis_id" gorm:"column:analysis_id;type:varchar(255)"`
 	// WorkflowID 是工作流主键（pipeline_components_relation.id），不再是 relation_id UUID。
 	// 列名 workflow_id（历史列名为 relation_id，迁移见 migrations/2026-09-21-analysis-workflow-id）。
 	WorkflowID int64 `json:"workflow_id,string" gorm:"column:workflow_id;type:bigint;index:idx_nextflow_workflow_id"`
 	// AnalysisType        string    `json:"analysis_type" gorm:"column:analysis_type;type:varchar(255)"`
 	// Name 是分析名称，落库到列 analysis_name（列名保持不变以免迁移存量数据）。
-	Name                string `json:"name" gorm:"column:analysis_name;type:varchar(255)"`
-	InputFile           string `json:"input_file" gorm:"column:input_file;type:varchar(255)"`
-	AnalysisMethod      string `json:"analysis_method" gorm:"column:analysis_method;type:varchar(255)"`
-	RequestParam        string `json:"request_param" gorm:"column:request_param;type:longtext"`
-	OutputFormat        string `json:"output_format" gorm:"column:output_format;type:longtext"`
-	PipelineScript      string `json:"pipeline_script" gorm:"column:pipeline_script;type:varchar(255)"`
-	ParseAnalysisModule string `json:"parse_analysis_module" gorm:"column:parse_analysis_module;type:varchar(255)"`
-	ProcessID           string `json:"process_id" gorm:"column:process_id;type:varchar(255)"`
-	ScriptConfigFile    string `json:"script_config_file" gorm:"column:script_config_file;type:varchar(255)"`
-	Ports               string `json:"ports" gorm:"column:ports;type:varchar(255)"`
-	URL                 string `json:"url" gorm:"column:url;type:varchar(255)"`
-	JobStatus           string `json:"job_status" gorm:"column:job_status;type:varchar(255)"`
+	Name         string `json:"name" gorm:"column:analysis_name;type:varchar(255)"`
+	RequestParam string `json:"request_param" gorm:"column:request_param;type:longtext"`
+	URL          string `json:"url" gorm:"column:url;type:varchar(255)"`
+	JobStatus    string `json:"job_status" gorm:"column:job_status;type:varchar(255)"`
 	// ServerStatus        string `json:"server_status" gorm:"column:server_status;type:varchar(255)"`
 	// SchedulerMode 记录推进本次分析的调度器，用于进程重启后把分析交回正确的调度器恢复。
 	// 历史数据该列为空，按 legacy DAG 调度器处理（见 NormalizeSchedulerMode）。
 	SchedulerMode string `json:"scheduler_mode" gorm:"column:scheduler_mode;type:varchar(64);default:''"`
-	IsReport      bool   `json:"is_report" gorm:"column:is_report;default:false"`
 	CacheType     int    `json:"cache_type" gorm:"column:cache_type;default:1"`
 	// QueueSize 是单个分析流程同时处于 submitted/running 的节点上限。
 	// 未配置（<=0）时使用 DefaultAnalysisQueueSize（10）。
-	QueueSize        int       `json:"queue_size" gorm:"column:queue_size;default:10"`
-	Used             bool      `json:"used" gorm:"column:used;default:true"`
-	DataComponentIDs string    `json:"data_component_ids" gorm:"column:data_component_ids;type:text"`
-	ExtraProjectIDs  string    `json:"extra_project_ids" gorm:"column:extra_project_ids;type:longtext"`
-	CreatedAt        time.Time `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt        time.Time `json:"updated_at" gorm:"column:updated_at"`
+	QueueSize int       `json:"queue_size" gorm:"column:queue_size;default:10"`
+	CreatedAt time.Time `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt time.Time `json:"updated_at" gorm:"column:updated_at"`
 
 	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
 	// 在读取时注入；所有目录都由它 + 本行的自身字段推导（见 Dir），
@@ -710,7 +697,6 @@ type AnalysisControllerSaveInput struct {
 	DagRuntime          map[string]any
 	Project             *Project
 	IsRunNode           bool
-	IsReport            bool
 	// AnalysisID 为空时由服务层生成新主键。
 	AnalysisID int64
 	// SessionID 是创建这条分析运行的 Agent 会话；手动创建时为 0。
