@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
@@ -27,7 +28,7 @@ import (
 //
 // 与创建脚本一样，更新不做 git 提交：脚本目录中的版本提交仍由用户通过发布入口触发。
 
-// UpdateScriptInfo 更新脚本的 name / description / container_template_id，返回更新后的关键信息。
+// UpdateScriptInfo 更新脚本的 name / description / container_template_id / script_type，返回更新后的关键信息。
 func (c *scriptCreator) UpdateScriptInfo(ctx context.Context, in runtimecontext.ScriptUpdateInput) (runtimecontext.ScriptUpdateResult, error) {
 	if in.ProjectID <= 0 {
 		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: project_id is required")
@@ -36,14 +37,22 @@ func (c *scriptCreator) UpdateScriptInfo(ctx context.Context, in runtimecontext.
 		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: required services are not configured")
 	}
 	fileEdit := in.ResourceFileEdit()
-	if in.Name == nil && in.Description == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
-		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: at least one of name / description / container_template_id / file edit is required")
+	if in.Name == nil && in.Description == nil && in.ContainerTemplateID == nil && in.ScriptType == nil && fileEdit.IsZero() {
+		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: at least one of name / description / container_template_id / script_type / file edit is required")
 	}
 	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: name must not be empty")
 	}
 	if in.ContainerTemplateID != nil && *in.ContainerTemplateID <= 0 {
 		return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: container_template_id must be a positive integer")
+	}
+	var scriptType *string
+	if in.ScriptType != nil {
+		normalized, err := normalizeUpdateScriptType(*in.ScriptType)
+		if err != nil {
+			return runtimecontext.ScriptUpdateResult{}, err
+		}
+		scriptType = &normalized
 	}
 
 	// 1) 定位脚本：按主键定位，并与当前激活项目校验。
@@ -87,7 +96,21 @@ func (c *scriptCreator) UpdateScriptInfo(ctx context.Context, in runtimecontext.
 	}
 
 	baseDir := c.storageBaseDir()
-	// 2.1) 文件编辑（script_file / io_schema / readme）：字段覆盖或唯一文本替换。
+	// 2.1) 脚本类型变更：更新类型并迁移主文件名（如 main.R → main.py）。
+	if scriptType != nil {
+		newType := *scriptType
+		if newType != script.ScriptType {
+			if baseDir != "" {
+				if err := migrateScriptMainFile(baseDir, script, newType); err != nil {
+					return runtimecontext.ScriptUpdateResult{}, err
+				}
+			}
+			changed = append(changed, "script_type")
+		}
+		script.ScriptType = newType
+	}
+
+	// 2.2) 文件编辑（script_file / io_schema / readme）：字段覆盖或唯一文本替换。
 	if !fileEdit.IsZero() {
 		if baseDir == "" {
 			return runtimecontext.ScriptUpdateResult{}, fmt.Errorf("update_script: storage.base_dir is empty")
@@ -120,6 +143,52 @@ func (c *scriptCreator) UpdateScriptInfo(ctx context.Context, in runtimecontext.
 		result.IOSchemaPath = script.IOSchemaFile(baseDir)
 	}
 	return result, nil
+}
+
+// normalizeUpdateScriptType 规范化并校验脚本类型（r / python / shell / jupyter / qmd）。
+func normalizeUpdateScriptType(raw string) (string, error) {
+	scriptType := strings.ToLower(strings.TrimSpace(raw))
+	if scriptType == "" {
+		return "", fmt.Errorf("update_script: script_type must not be empty")
+	}
+	switch scriptType {
+	case "r", "python", "shell", "jupyter", "qmd":
+		return scriptType, nil
+	default:
+		return "", fmt.Errorf("update_script: unsupported script_type %q (expected r / python / shell / jupyter / qmd)", strings.TrimSpace(raw))
+	}
+}
+
+// migrateScriptMainFile 在脚本类型变更时把旧主文件迁移到新类型对应的主文件名。
+//
+// 主文件名由脚本类型决定（main.R / main.py / main.sh / main.ipynb / main.qmd），
+// 类型变更后若不迁移，脚本运行期会找不到 main 文件。旧文件不存在时跳过；
+// 目标文件已存在时保留新文件、不覆盖，避免丢失已有内容。
+func migrateScriptMainFile(baseDir string, script *types.Script, newScriptType string) error {
+	oldPath := utils.ScriptMainFilePath(baseDir, script.ProjectID, script.ScriptType, script.ScriptID)
+	newPath := utils.ScriptMainFilePath(baseDir, script.ProjectID, newScriptType, script.ScriptID)
+	if oldPath == newPath {
+		return nil
+	}
+	if _, err := os.Stat(oldPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("update_script: failed to inspect script file: %w", err)
+	}
+	if _, err := os.Stat(newPath); err == nil {
+		// 目标主文件已存在：保留新文件，不覆盖。
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("update_script: failed to inspect target script file: %w", err)
+	}
+	if err := os.MkdirAll(script.Dir(baseDir), 0o755); err != nil {
+		return fmt.Errorf("update_script: failed to prepare script dir: %w", err)
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		return fmt.Errorf("update_script: failed to migrate script file: %w", err)
+	}
+	return nil
 }
 
 // ensureContainerTemplateExists 校验容器模板存在；未注入 containerRepo 时跳过校验。

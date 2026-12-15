@@ -16,7 +16,7 @@ const UpdateScriptToolName = "update_script"
 // UpdateScriptInput 是 update_script 工具的入参。
 //
 // 三类修改可在同一次调用中完成：
-//   - 元数据：name / description / container_template_id（空串表示不修改）；
+//   - 元数据：name / description / container_template_id / script_type（空串表示不修改）；
 //   - 文件：file（script_file / io_schema / readme）+ content（整体覆盖）
 //     或 old_string → new_string（唯一文本替换）。
 //
@@ -27,11 +27,13 @@ type UpdateScriptInput struct {
 	Description string `json:"description"` // 新脚本描述，留空表示不修改
 	// ContainerTemplateID 是新容器模板 ID（支持 "@container:<id>" 形式），
 	// 留空表示不修改；给出时必须是已存在的容器模板。
-	ContainerTemplateID string  `json:"container_template_id"`
-	File                string  `json:"file"`       // script_file / io_schema / readme，留空表示不改文件
-	Content             *string `json:"content"`    // 整体覆盖正文；nil 表示不覆盖
-	OldString           string  `json:"old_string"` // 文本替换的原文（必须唯一出现）
-	NewString           string  `json:"new_string"` // 文本替换后的内容
+	ContainerTemplateID string `json:"container_template_id"`
+	// ScriptType 是新脚本类型（r / python / shell / jupyter / qmd），留空表示不修改。
+	ScriptType string  `json:"script_type"`
+	File       string  `json:"file"`       // script_file / io_schema / readme，留空表示不改文件
+	Content    *string `json:"content"`    // 整体覆盖正文；nil 表示不覆盖
+	OldString  string  `json:"old_string"` // 文本替换的原文（必须唯一出现）
+	NewString  string  `json:"new_string"` // 文本替换后的内容
 }
 
 // UpdateScriptOutput 是 update_script 工具返回给模型的结果。
@@ -48,17 +50,18 @@ type UpdateScriptOutput struct {
 	// （未修改时回传原绑定值）。
 	ContainerTemplateID   int64  `json:"container_template_id,string,omitempty"`
 	ContainerTemplateName string `json:"container_template_name,omitempty"`
-	// Changed 列出本次实际被修改的字段（name / description / container_template_id）。
+	// Changed 列出本次实际被修改的字段（name / description / container_template_id / script_type）。
 	Changed []string `json:"changed,omitempty"`
 	Error   string   `json:"error,omitempty"`
 }
 
-// UpdateScript 返回一个「更新脚本 name / description / container_template_id」工具。
+// UpdateScript 返回一个「更新脚本 name / description / container_template_id / script_type」工具。
 //
 // 行为：
 //   - script_id 为必填，缺省直接报错；
 //   - 只覆盖本次给出的字段，未给出的字段保持数据库原值；
 //   - container_template_id 给出时必须是已存在的容器模板（正整数）；
+//   - script_type 给出时必须是 r / python / shell / jupyter / qmd 之一（切换类型会迁移主文件名）；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），脚本必须属于当前激活项目，否则报错；
 //   - 回传更新后的名称 / 描述 / 容器模板与脚本主文件、io_schema.json 路径。
 //
@@ -66,12 +69,13 @@ type UpdateScriptOutput struct {
 func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.ScriptBrowser) tool.Tool {
 	return tool.NewFunc(
 		UpdateScriptToolName,
-		"更新已有分析脚本。script_id 必填。可同时修改元数据（name / description / container_template_id）与脚本文件：file 取 script_file / io_schema / readme，配合 content（整体覆盖）或 old_string → new_string（唯一文本替换）直接编辑文件正文，无需再用 write / edit / bash。container_template_id 用于替换脚本绑定的容器模板（必须是已存在的模板；用户消息里的 @container:<id> 直接用冒号后的 ID），无需新建脚本或节点，已创建脚本节点运行时会沿用新模板。未给出的字段保持原值；返回更新后的名称、描述、容器模板与脚本文件路径。",
+		"更新已有分析脚本。script_id 必填。可同时修改元数据（name / description / container_template_id / script_type）与脚本文件：file 取 script_file / io_schema / readme，配合 content（整体覆盖）或 old_string → new_string（唯一文本替换）直接编辑文件正文，无需再用 write / edit / bash。container_template_id 用于替换脚本绑定的容器模板（必须是已存在的模板；用户消息里的 @container:<id> 直接用冒号后的 ID），无需新建脚本或节点，已创建脚本节点运行时会沿用新模板。script_type 可选（r / python / shell / jupyter / qmd），切换类型时会把脚本主文件重命名为对应后缀。未给出的字段保持原值；返回更新后的名称、描述、容器模板、脚本类型与脚本文件路径。",
 		tool.Schema("更新脚本的入参", map[string]any{
 			"script_id":             tool.StringProperty("脚本主键 ID（必填，整数，字符串以保精度）。"),
 			"name":                  tool.StringProperty("新的脚本名称。留空表示不修改名称。"),
 			"description":           tool.StringProperty("新的脚本描述。留空表示不修改描述。"),
 			"container_template_id": tool.StringProperty("新的容器模板 ID（整数，字符串以保精度），留空表示不修改；给出时必须是已存在的容器模板，可直接使用用户消息里的 @container:<id>（冒号后的 ID）。不确定模板时先用 list_container_templates / get_container_template。"),
+			"script_type":           tool.StringProperty("新的脚本类型：r / python / shell / jupyter / qmd。留空表示不修改；切换类型会把脚本主文件迁移为对应后缀（如 main.R → main.py）。"),
 			"file":                  tool.StringProperty("要编辑的脚本文件：script_file / io_schema / readme。留空表示不改文件。"),
 			"content":               tool.StringProperty("整体覆盖该文件正文；与 old_string/new_string 二选一。"),
 			"old_string":            tool.StringProperty("文本替换模式：要替换的原文，必须在文件中唯一出现。"),
@@ -85,6 +89,11 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 
 			name := strings.TrimSpace(in.Name)
 			description := strings.TrimSpace(in.Description)
+
+			scriptType, err := parseUpdateScriptType(in.ScriptType)
+			if err != nil {
+				return UpdateScriptOutput{}, err
+			}
 
 			var containerTemplateID *int64
 			if strings.TrimSpace(in.ContainerTemplateID) != "" {
@@ -107,8 +116,8 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 			if err != nil {
 				return UpdateScriptOutput{}, err
 			}
-			if name == "" && description == "" && containerTemplateID == nil && edit.IsZero() {
-				return UpdateScriptOutput{}, fmt.Errorf("update_script: at least one of name / description / container_template_id / file edit must be provided")
+			if name == "" && description == "" && containerTemplateID == nil && scriptType == nil && edit.IsZero() {
+				return UpdateScriptOutput{}, fmt.Errorf("update_script: at least one of name / description / container_template_id / script_type / file edit must be provided")
 			}
 
 			if updater == nil {
@@ -148,6 +157,7 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 				ProjectID:           projectID,
 				ScriptID:            scriptID,
 				ContainerTemplateID: containerTemplateID,
+				ScriptType:          scriptType,
 				File:                edit.File,
 				Content:             edit.Content,
 				OldString:           edit.OldString,
@@ -178,6 +188,20 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 			}, nil
 		},
 	)
+}
+
+// parseUpdateScriptType 规范化并校验可选的 script_type；空串表示不修改。
+func parseUpdateScriptType(raw string) (*string, error) {
+	scriptType := strings.ToLower(strings.TrimSpace(raw))
+	if scriptType == "" {
+		return nil, nil
+	}
+	switch scriptType {
+	case "r", "python", "shell", "jupyter", "qmd":
+		return &scriptType, nil
+	default:
+		return nil, fmt.Errorf("update_script: unsupported script_type %q (expected r / python / shell / jupyter / qmd)", strings.TrimSpace(raw))
+	}
 }
 
 // parseScriptID 解析必填的脚本 ID：为空或非法时返回错误。
