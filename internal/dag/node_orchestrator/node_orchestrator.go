@@ -228,16 +228,16 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 	// )
 
 	if _, execErr := o.dispatcher.Stop(context.Background(), node); execErr != nil {
+		bgCtx := context.Background()
 		now := time.Now().UTC()
 		durationSeconds := int64(0)
-		if node.StartedAt != nil && now.After(*node.StartedAt) {
-			durationSeconds = int64(now.Sub(*node.StartedAt) / time.Second)
+		if inst := o.latestNodeContainerInstance(bgCtx, node.ID); inst != nil {
+			durationSeconds = inst.RunDurationSeconds()
 		}
-		_ = o.repo.UpdateAnalysisNodeByAnalysisNodeID(context.Background(), node.AnalysisNodeID, map[string]any{
+		_ = o.repo.UpdateAnalysisNodeByAnalysisNodeID(bgCtx, node.AnalysisNodeID, map[string]any{
 			"status":           dagruntime.StatusFailed,
 			"server_status":    "stopped",
 			"error_message":    fmt.Sprintf("node stop failed: %v", execErr),
-			"finished_at":      now,
 			"duration_seconds": durationSeconds,
 			"updated_at":       now,
 		})
@@ -245,4 +245,26 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 	}
 
 	return nil
+}
+
+// latestNodeContainerInstance 返回节点最新的容器实例（用于取容器真实运行时长）。
+func (o *nodeOrchestrator) latestNodeContainerInstance(ctx context.Context, nodeID int64) *types.ContainerInstance {
+	if o == nil || o.containerService == nil || nodeID <= 0 {
+		return nil
+	}
+	instances, err := o.containerService.ListContainerInstanceByOwnerTypeAndOwnerIDs(ctx, types.ContainerOwnerDagNode, []int64{nodeID})
+	if err != nil {
+		logger.Warnf(ctx, "[NodeOrchestrator] list container instances failed, analysis_node_db_id=%d err=%v", nodeID, err)
+		return nil
+	}
+	var latest *types.ContainerInstance
+	for _, inst := range instances {
+		if inst == nil || inst.OwnerType != types.ContainerOwnerDagNode || inst.OwnerID != nodeID {
+			continue
+		}
+		if latest == nil || inst.ID > latest.ID {
+			latest = inst
+		}
+	}
+	return latest
 }

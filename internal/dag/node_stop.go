@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/logger"
+	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
 
@@ -28,8 +29,9 @@ const defaultNodeStopTimeout = 30 * time.Second
 // It is stateless apart from its timeout, so one instance can be shared across
 // concurrent runs of different analyses.
 type NodeStopSweeper struct {
-	repo       interfaces.AnalysisRepository
-	dispatcher *NodeDispatcher
+	repo          interfaces.AnalysisRepository
+	dispatcher    *NodeDispatcher
+	containerRepo interfaces.ContainerRepository
 	// timeout limits a single sweep. It is a field instead of a constant so tests
 	// (and a future config knob) can shorten it.
 	timeout time.Duration
@@ -37,8 +39,8 @@ type NodeStopSweeper struct {
 
 // NewNodeStopSweeper builds the shared stop helper. A nil dispatcher is tolerated:
 // the sweep then only latches node state instead of failing every call.
-func NewNodeStopSweeper(repo interfaces.AnalysisRepository, dispatcher *NodeDispatcher) *NodeStopSweeper {
-	return &NodeStopSweeper{repo: repo, dispatcher: dispatcher, timeout: defaultNodeStopTimeout}
+func NewNodeStopSweeper(repo interfaces.AnalysisRepository, dispatcher *NodeDispatcher, containerRepo interfaces.ContainerRepository) *NodeStopSweeper {
+	return &NodeStopSweeper{repo: repo, dispatcher: dispatcher, containerRepo: containerRepo, timeout: defaultNodeStopTimeout}
 }
 
 // StopActiveNodes stops every node of the analysis that is still in flight: it first
@@ -118,7 +120,7 @@ func (s *NodeStopSweeper) MarkNodesStopped(ctx context.Context, analysisID int64
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	instancesByOwner := s.latestContainerInstancesByNode(ctx, nodes)
 	for _, node := range nodes {
 		if node == nil || strings.TrimSpace(node.AnalysisNodeID) == "" {
 			continue
@@ -127,18 +129,48 @@ func (s *NodeStopSweeper) MarkNodesStopped(ctx context.Context, analysisID int64
 			continue
 		}
 		durationSeconds := int64(0)
-		if node.StartedAt != nil && now.After(*node.StartedAt) {
-			durationSeconds = int64(now.Sub(*node.StartedAt) / time.Second)
+		if inst := instancesByOwner[int64(node.ID)]; inst != nil {
+			durationSeconds = inst.RunDurationSeconds()
 		}
 		if err := s.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 			"status":           StatusStopped,
 			"server_status":    "stopped",
 			"error_message":    reason,
-			"finished_at":      now,
 			"duration_seconds": durationSeconds,
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// latestContainerInstancesByNode 返回每个节点最新的容器实例，用于取容器真实运行时长。
+func (s *NodeStopSweeper) latestContainerInstancesByNode(ctx context.Context, nodes []*types.AnalysisNode) map[int64]*types.ContainerInstance {
+	result := map[int64]*types.ContainerInstance{}
+	if s == nil || s.containerRepo == nil || len(nodes) == 0 {
+		return result
+	}
+	ownerIDs := make([]int64, 0, len(nodes))
+	for _, node := range nodes {
+		if node != nil && node.ID > 0 {
+			ownerIDs = append(ownerIDs, int64(node.ID))
+		}
+	}
+	if len(ownerIDs) == 0 {
+		return result
+	}
+	instances, err := s.containerRepo.ListContainerInstanceByOwnerTypeAndOwnerIDs(ctx, types.ContainerOwnerDagNode, ownerIDs)
+	if err != nil {
+		logger.Warnf(ctx, "[NodeStopSweeper] list container instances failed, nodes=%d err=%v", len(ownerIDs), err)
+		return result
+	}
+	for _, inst := range instances {
+		if inst == nil || inst.OwnerType != types.ContainerOwnerDagNode || inst.OwnerID <= 0 {
+			continue
+		}
+		if existing := result[inst.OwnerID]; existing == nil || inst.ID > existing.ID {
+			result[inst.OwnerID] = inst
+		}
+	}
+	return result
 }

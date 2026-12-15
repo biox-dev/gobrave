@@ -37,6 +37,7 @@ type dataflowDagOrchestratorV3 struct {
 	workflowRepo    interfaces.WorkflowRepository
 	workflowService interfaces.WorkflowService
 	projectRepo     interfaces.ProjectRepository
+	containerRepo   interfaces.ContainerRepository
 	containerMgr    *manager.ContainerManager
 	dispatcher      *dagruntime.NodeDispatcher
 	// nodeStopper 是所有调度器共享的「停止节点」实现（闩锁 stopping + 停容器 + 兜底收敛）。
@@ -67,6 +68,7 @@ func NewDataflowDagOrchestratorV3(
 	repo interfaces.AnalysisRepository,
 	workflowRepo interfaces.WorkflowRepository,
 	workflowService interfaces.WorkflowService,
+	containerRepo interfaces.ContainerRepository,
 	containerMgr *manager.ContainerManager,
 	projectRepo interfaces.ProjectRepository,
 	dispatcher *dagruntime.NodeDispatcher,
@@ -84,7 +86,8 @@ func NewDataflowDagOrchestratorV3(
 		workflowRepo:    workflowRepo,
 		workflowService: workflowService,
 		dispatcher:      dispatcher,
-		nodeStopper:     dagruntime.NewNodeStopSweeper(repo, dispatcher),
+		nodeStopper:     dagruntime.NewNodeStopSweeper(repo, dispatcher, containerRepo),
+		containerRepo:   containerRepo,
 		containerMgr:    containerMgr,
 		projectRepo:     projectRepo,
 		// runScriptBuilders: runScriptBuilders,

@@ -618,6 +618,19 @@ func (t *ContainerInstance) NormalizedKind() ContainerInstanceKind {
 	}
 }
 
+// RunDurationSeconds 返回容器实例的真实运行时长（秒）。
+// 缺少开始或结束时间时返回 0。
+func (t *ContainerInstance) RunDurationSeconds() int64 {
+	if t == nil || t.StartedAt == nil || t.FinishedAt == nil {
+		return 0
+	}
+	d := t.FinishedAt.Sub(*t.StartedAt)
+	if d <= 0 {
+		return 0
+	}
+	return int64(d / time.Second)
+}
+
 // NormalizeContainerInstanceKind 校验并归一化容器运行形态；空值或未知取值返回 ""。
 func NormalizeContainerInstanceKind(raw string) ContainerInstanceKind {
 	switch ContainerInstanceKind(strings.ToLower(strings.TrimSpace(raw))) {

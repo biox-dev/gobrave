@@ -834,8 +834,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 			"rerun_reason":             "node rerun requested by user",
 			"error_message":            "",
 			"exit_code":                0,
-			"started_at":               nil,
-			"finished_at":              nil,
 			"output_validation_errors": types.JSONSlice{},
 			"updated_at":               time.Now().UTC(),
 		}); err != nil {
@@ -861,8 +859,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 		"rerun_reason":             "node rerun requested by user",
 		"error_message":            "",
 		"exit_code":                0,
-		"started_at":               nil,
-		"finished_at":              nil,
 		"inputs_patterns":          types.JSONMap(utils.FormatIOSchemaItems(scriptIOSchema["inputs"])),
 		"output_patterns":          types.JSONMap(utils.FormatIOSchemaItems(scriptIOSchema["outputs"])),
 		"output_validation_errors": types.JSONSlice{},
@@ -2847,7 +2843,39 @@ func (h *AnalysisHandler) attachRuntimeDagDefinition(ctx context.Context, analys
 		logger.Warnf(ctx, "[RuntimeSnapshot] list analysis nodes failed, analysis_id=%d err=%v", analysis.ID, err)
 		return
 	}
-	annotateWorkflowVisRuntime(dag, nodes)
+	instancesByOwner := h.latestNodeContainerInstances(ctx, nodes)
+	annotateWorkflowVisRuntime(dag, nodes, instancesByOwner)
+}
+
+// latestNodeContainerInstances 返回每个节点最新的容器实例，供快照展示容器的起止时间。
+func (h *AnalysisHandler) latestNodeContainerInstances(ctx context.Context, nodes []*types.AnalysisNode) map[int64]*types.ContainerInstance {
+	result := map[int64]*types.ContainerInstance{}
+	if h == nil || h.containerRepo == nil || len(nodes) == 0 {
+		return result
+	}
+	ownerIDs := make([]int64, 0, len(nodes))
+	for _, node := range nodes {
+		if node != nil && node.ID > 0 {
+			ownerIDs = append(ownerIDs, int64(node.ID))
+		}
+	}
+	if len(ownerIDs) == 0 {
+		return result
+	}
+	instances, err := h.containerRepo.ListContainerInstanceByOwnerTypeAndOwnerIDs(ctx, types.ContainerOwnerDagNode, ownerIDs)
+	if err != nil {
+		logger.Warnf(ctx, "[RuntimeSnapshot] list container instances failed, nodes=%d err=%v", len(ownerIDs), err)
+		return result
+	}
+	for _, inst := range instances {
+		if inst == nil || inst.OwnerType != types.ContainerOwnerDagNode || inst.OwnerID <= 0 {
+			continue
+		}
+		if existing := result[inst.OwnerID]; existing == nil || inst.ID > existing.ID {
+			result[inst.OwnerID] = inst
+		}
+	}
+	return result
 }
 
 // // resolveAnalysisByIDParam 兼容前端传数字主键或 analysis_id(UUID) 两种形式。
@@ -2937,7 +2965,7 @@ func runtimeVisNodeID(node map[string]any) string {
 // annotateWorkflowVisRuntime 把 analysis_nodes 的运行时状态按节点 id 聚合后写回
 // 可视化 DAG 的每个节点（node["runtime"]）。scatter 展开的节点 id 形如
 // "<dagNodeID>_<sample>"，这里按「最长 id 前缀」匹配，避免 id 互为前缀时误判。
-func annotateWorkflowVisRuntime(dag map[string]any, nodes []*types.AnalysisNode) {
+func annotateWorkflowVisRuntime(dag map[string]any, nodes []*types.AnalysisNode, instancesByOwner map[int64]*types.ContainerInstance) {
 	if len(dag) == 0 || len(nodes) == 0 {
 		return
 	}
@@ -2994,14 +3022,14 @@ func annotateWorkflowVisRuntime(dag map[string]any, nodes []*types.AnalysisNode)
 		if len(jobs) == 0 {
 			continue
 		}
-		entry.node["runtime"] = buildWorkflowNodeRuntime(jobs)
+		entry.node["runtime"] = buildWorkflowNodeRuntime(jobs, instancesByOwner)
 	}
 	dag["nodes"] = dagNodes
 }
 
 // buildWorkflowNodeRuntime 把一个 DAG 节点下的多个运行时 job 聚合成画布需要的
 // 状态摘要：总数、正在运行 / 已完成 / 失败计数以及 job 明细。
-func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode) workflowNodeRuntime {
+func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode, instancesByOwner map[int64]*types.ContainerInstance) workflowNodeRuntime {
 	runtime := workflowNodeRuntime{
 		StatusCount: make(map[string]int, len(nodes)),
 		Jobs:        make([]workflowNodeRuntimeJob, 0, len(nodes)),
@@ -3024,6 +3052,11 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode) workflowNodeRuntime {
 		case dagruntime.StatusFailed, dagruntime.StatusStopped:
 			runtime.FailedCount++
 		}
+		var startedAt, finishedAt *time.Time
+		if inst := instancesByOwner[int64(node.ID)]; inst != nil {
+			startedAt = inst.StartedAt
+			finishedAt = inst.FinishedAt
+		}
 		runtime.Jobs = append(runtime.Jobs, workflowNodeRuntimeJob{
 			AnalysisNodeID: node.AnalysisNodeID,
 			ID:             strconv.FormatInt(node.ID, 10),
@@ -3034,8 +3067,8 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode) workflowNodeRuntime {
 			CacheHit:       node.CacheHit,
 			ExitCode:       node.ExitCode,
 			ErrorMessage:   node.ErrorMessage,
-			StartedAt:      node.StartedAt,
-			FinishedAt:     node.FinishedAt,
+			StartedAt:      startedAt,
+			FinishedAt:     finishedAt,
 		})
 	}
 	runtime.Status = aggregateWorkflowNodeStatus(runtime.StatusCount, runtime.Total)

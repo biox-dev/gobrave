@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -143,12 +142,6 @@ func Materialize(req MaterializeRequest) (*types.AnalysisNode, error) {
 		inputHash = InstanceInputHash(req.Spec.NodeID, resolvedInputs)
 	}
 
-	var finishedAt *time.Time
-	if strings.EqualFold(strings.TrimSpace(req.Status), dagruntime.StatusSkipped) {
-		now := time.Now().UTC()
-		finishedAt = &now
-	}
-
 	creationSource := strings.TrimSpace(req.CreationSource)
 	if creationSource == "" {
 		creationSource = CreationSourceScheduler
@@ -185,7 +178,6 @@ func Materialize(req MaterializeRequest) (*types.AnalysisNode, error) {
 		ErrorMessage:           req.ErrorMessage,
 		RerunReason:            req.Spec.RerunReason,
 		CreationSource:         creationSource,
-		FinishedAt:             finishedAt,
 	}
 	node.SetBaseDir(req.Analysis.BaseDir())
 	// Only create the tree when a directory can be derived; an analysis without a

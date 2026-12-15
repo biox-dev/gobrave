@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -147,7 +146,6 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 				canRun = false
 				_ = e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 					"status":           StatusSkipped,
-					"finished_at":      time.Now().UTC(),
 					"duration_seconds": 0,
 					"error_message":    fmt.Sprintf("upstream node %s ended with status %s", upstream.NodeID, upstreamStatus),
 				})
@@ -183,22 +181,19 @@ func (e *RuntimeEngine) MarkNodeRunning(ctx context.Context, analysisNodeID int6
 	if err := EnsureTransition(node.Status, StatusRunning); err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
 	if err := e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":     StatusRunning,
-		"started_at": &now,
+		"status": StatusRunning,
 	}); err != nil {
 		return nil, err
 	}
 	node.Status = StatusRunning
-	node.StartedAt = &now
 	return node, nil
 }
 
 // CompleteNode 把节点收敛到终态。
 //
-// durationSeconds 是调用方测得的本次运行耗时（秒），<=0 时按节点的
-// started_at 到现在自动计算；节点从未开始运行（started_at 为空）时记为 0。
+// durationSeconds 是调用方按容器实例起止时间测得的运行耗时（秒），
+// <=0 时按 0 记录。
 func (e *RuntimeEngine) CompleteNode(
 	ctx context.Context,
 	analysisNodeID int64,
@@ -222,17 +217,12 @@ func (e *RuntimeEngine) CompleteNode(
 		return nil, err
 	}
 
-	now := time.Now().UTC()
-	if durationSeconds <= 0 && node.StartedAt != nil {
-		durationSeconds = nodeRunDurationSeconds(*node.StartedAt, now)
-	}
 	if durationSeconds < 0 {
 		durationSeconds = 0
 	}
 	updates := map[string]any{
 		"status":           status,
 		"exit_code":        exitCode,
-		"finished_at":      now,
 		"duration_seconds": durationSeconds,
 		"error_message":    nil,
 	}

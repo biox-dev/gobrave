@@ -360,8 +360,6 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 		"rerun_reason":             reason,
 		"error_message":            "",
 		"exit_code":                0,
-		"started_at":               nil,
-		"finished_at":              nil,
 		"duration_seconds":         0,
 		"output_validation_errors": types.JSONSlice{},
 	}
@@ -390,8 +388,6 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 		"cache_hit":        false,
 		"error_message":    "",
 		"exit_code":        0,
-		"started_at":       nil,
-		"finished_at":      nil,
 		"duration_seconds": 0,
 		"rerun_reason":     retryReason(attempt, node.MaxRetry),
 	}); err != nil {
@@ -402,8 +398,6 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 	node.Status = dagruntime.StatusReady
 	node.CacheHit = false
 	node.ErrorMessage = ""
-	node.StartedAt = nil
-	node.FinishedAt = nil
 	node.DurationSeconds = 0
 	delete(r.settled, node.NodeID)
 	return nil
@@ -426,8 +420,6 @@ func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, r
 	existing.RerunReason = reason
 	existing.ErrorMessage = ""
 	existing.ExitCode = 0
-	existing.StartedAt = nil
-	existing.FinishedAt = nil
 	existing.DurationSeconds = 0
 	existing.OutputValidationErrors = types.JSONSlice{}
 }

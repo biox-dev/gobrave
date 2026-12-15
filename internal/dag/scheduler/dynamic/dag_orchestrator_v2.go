@@ -138,7 +138,7 @@ func NewDynamicDagOrchestratorV2(
 		workflowService: workflowService,
 		containerRepo:   containerRepo,
 		dispatcher:      dispatcher,
-		nodeStopper:     dagruntime.NewNodeStopSweeper(repo, dispatcher),
+		nodeStopper:     dagruntime.NewNodeStopSweeper(repo, dispatcher, containerRepo),
 		fingerprinter:   fingerprinter,
 		cachePolicies:   dagruntime.NewCachePolicyRegistry(),
 		bus:             bus,
@@ -889,8 +889,6 @@ func (o *dynamicDagOrchestratorV2) markNodeAborted(ctx context.Context, node *ty
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 		"status":           dagruntime.StatusSkipped,
 		"error_message":    dynamicAbortReason,
-		"started_at":       nil,
-		"finished_at":      time.Now().UTC(),
 		"duration_seconds": 0,
 		"exit_code":        0,
 	}); err != nil {
@@ -953,8 +951,6 @@ func (o *dynamicDagOrchestratorV2) demoteNodeToPending(ctx context.Context, node
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 		"status":           dagruntime.StatusPending,
-		"started_at":       nil,
-		"finished_at":      nil,
 		"duration_seconds": 0,
 		"error_message":    "",
 		"exit_code":        0,
@@ -1054,8 +1050,6 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		"rerun_reason":             rerunReason,
 		"error_message":            "",
 		"exit_code":                0,
-		"started_at":               nil,
-		"finished_at":              nil,
 		"duration_seconds":         0,
 		"output_validation_errors": types.JSONSlice{},
 	}); err != nil {
@@ -1088,8 +1082,6 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.RerunReason = reason
 	node.ErrorMessage = ""
 	node.ExitCode = 0
-	node.StartedAt = nil
-	node.FinishedAt = nil
 	node.DurationSeconds = 0
 	node.OutputValidationErrors = types.JSONSlice{}
 	node.CacheHit = false

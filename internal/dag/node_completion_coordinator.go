@@ -428,9 +428,9 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 		}
 	}
 
-	// 运行耗时优先取容器实例的起止时间（容器真实运行时长），缺失时回落到节点
-	// started_at -> now；容器秒退/事件丢失导致 started_at 未落库时也不会记为 0。
-	durationSeconds := nodeRunDurationSecondsForContainer(node, inst, time.Now().UTC())
+	// 运行耗时只取容器实例的起止时间（容器真实运行时长）；没有容器实例
+	// 或起止时间时记为 0。
+	durationSeconds := inst.RunDurationSeconds()
 	if _, err := c.runtime.CompleteNode(ctx, node.ID, finalStatus, outputs, exitCode, errorMessage, outputErrors, outputFileIDs, durationSeconds); err != nil {
 		latest, latestErr := c.analysisRepo.GetAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID)
 		if latestErr == nil && latest != nil && IsTerminalStatus(latest.Status) {
@@ -855,29 +855,6 @@ func (c *NodeCompletionCoordinator) upsertNodeOutputFile(ctx context.Context, no
 	default:
 		return "", err
 	}
-}
-
-// nodeRunDurationSecondsForContainer 返回节点本次运行耗时（秒）。
-//
-// 容器实例记录了起止时间时以容器真实运行时长为准；否则退回节点 started_at -> now。
-// 两者都没有时返回 0（例如事件丢失、节点从未真正运行）。
-func nodeRunDurationSecondsForContainer(node *types.AnalysisNode, inst *types.ContainerInstance, now time.Time) int64 {
-	if inst != nil && inst.StartedAt != nil && inst.FinishedAt != nil {
-		return nodeRunDurationSeconds(*inst.StartedAt, *inst.FinishedAt)
-	}
-	if node != nil && node.StartedAt != nil {
-		return nodeRunDurationSeconds(*node.StartedAt, now)
-	}
-	return 0
-}
-
-// nodeRunDurationSeconds 把起止时间换算成非负的秒数。
-func nodeRunDurationSeconds(start, finish time.Time) int64 {
-	d := finish.Sub(start)
-	if d <= 0 {
-		return 0
-	}
-	return int64(d / time.Second)
 }
 
 func containerInstanceID(inst *types.ContainerInstance) int64 {

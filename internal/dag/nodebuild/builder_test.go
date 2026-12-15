@@ -141,21 +141,6 @@ func TestMaterializeAccumulatesFanInInputs(t *testing.T) {
 	}
 }
 
-func TestMaterializeSkipsGetFinishedAt(t *testing.T) {
-	node, err := Materialize(MaterializeRequest{
-		Analysis:     testAnalysis(t),
-		Spec:         &Spec{NodeID: "blocked"},
-		Status:       dagruntime.StatusSkipped,
-		ErrorMessage: "blocked by failed upstream dependency",
-	})
-	if err != nil {
-		t.Fatalf("Materialize failed: %v", err)
-	}
-	if node.FinishedAt == nil {
-		t.Fatal("skipped node should be finished at materialization")
-	}
-}
-
 func TestProbeKeepsIdentityAndRefreshsTemplate(t *testing.T) {
 	existing := &types.AnalysisNode{
 		ID:             5,

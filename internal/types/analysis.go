@@ -442,13 +442,11 @@ type AnalysisNode struct {
 	ParamsMD5              string    `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
 	CreationSource         string    `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
 	// DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：
-	// 有容器起止时间时优先取容器真实运行时长，否则取 started_at -> finished_at。
-	// 未运行/未结束以及历史数据为 0。
-	DurationSeconds int64      `json:"duration_seconds" gorm:"column:duration_seconds;type:bigint;default:0"`
-	StartedAt       *time.Time `json:"started_at" gorm:"column:started_at"`
-	FinishedAt      *time.Time `json:"finished_at" gorm:"column:finished_at"`
-	CreatedAt       time.Time  `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt       time.Time  `json:"updated_at" gorm:"column:updated_at"`
+	// 只取容器实例的 started_at -> finished_at（真实运行时长），
+	// 没有容器实例或起止时间时记为 0。
+	DurationSeconds int64     `json:"duration_seconds" gorm:"column:duration_seconds;type:bigint;default:0"`
+	CreatedAt       time.Time `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt       time.Time `json:"updated_at" gorm:"column:updated_at"`
 
 	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
 	// 在读取时注入；节点目录由它 + 本行的自身字段推导（见 Dir），

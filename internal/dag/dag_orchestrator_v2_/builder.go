@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/google/uuid"
@@ -61,12 +59,6 @@ func (b *NodeBuilder) Materialize(req MaterializeRequest) (*types.AnalysisNode, 
 	resolvedInputs := cloneJSONMap(req.Spec.ResolvedInputs)
 	mergeUpstreamInputs(req.Spec, resolvedInputs, req.Incoming, req.Upstream)
 
-	var finishedAt *time.Time
-	if req.Status == dagruntime.StatusSkipped {
-		now := time.Now().UTC()
-		finishedAt = &now
-	}
-
 	node := &types.AnalysisNode{
 		ID:                     nodeID,
 		AnalysisNodeID:         fallbackString(strings.TrimSpace(req.Spec.AnalysisNodeID), "node-"+uuid.NewString()),
@@ -91,7 +83,6 @@ func (b *NodeBuilder) Materialize(req MaterializeRequest) (*types.AnalysisNode, 
 		ErrorMessage:           req.ErrorMessage,
 		RerunReason:            req.Spec.RerunReason,
 		CreationSource:         creationSourceScheduler,
-		FinishedAt:             finishedAt,
 	}
 	// 节点目录由 base_dir + 项目 + 节点主键推导（见 types.AnalysisNode.Dir）。
 	node.SetBaseDir(req.Analysis.BaseDir())

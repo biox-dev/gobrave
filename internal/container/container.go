@@ -1147,7 +1147,7 @@ func newSchedulerRegistry(
 		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser, completionHub,
 	))
 	registry.Register(schedulerdataflow.NewDataflowDagOrchestratorV3(
-		repo, workflowRepo, workflowService, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser, completionHub,
+		repo, workflowRepo, workflowService, containerRepo, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser, completionHub,
 	))
 
 	return registry

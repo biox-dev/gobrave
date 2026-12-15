@@ -657,8 +657,8 @@ type AnalysisNodeListFilters struct {
 // 分析运行」的执行事实与运行状态，使模型无需再逐个 get_analysis_workflow 就能对账：
 //   - AnalysisRunID / AnalysisKey / AnalysisName / JobStatus 来自 nextflow 行；
 //   - NodeID 是 DAG 内的节点标识（analysis_nodes.node_id），SampleID 是样本标识；
-//   - ScriptName 是按 script_id join 取到的脚本名，Status / StartedAt / FinishedAt
-//     是节点的运行状态与起止时间。
+//   - ScriptName 是按 script_id join 取到的脚本名，Status 是节点运行状态，
+//     StartedAt / FinishedAt 取自节点对应容器实例的起止时间。
 type AnalysisNodeSummary struct {
 	AnalysisNodeBrief
 	// AnalysisNodeKey 是 analysis_nodes.analysis_node_id（对外 UUID），Agent 命令节点的

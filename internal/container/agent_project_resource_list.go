@@ -210,6 +210,7 @@ func (b *projectResourceBrowser) ListAnalysisNodesByProject(ctx context.Context,
 func (b *projectResourceBrowser) analysisNodeSummaries(ctx context.Context, projectID int64, nodes []*types.AnalysisNode, limit int) []runtimecontext.AnalysisNodeSummary {
 	out := make([]runtimecontext.AnalysisNodeSummary, 0, minInt(len(nodes), limit))
 	analysisCache := make(map[int64]*types.AnalysisWorkflow)
+	instancesByOwner := b.latestContainerInstancesByNode(ctx, nodes)
 	for _, node := range nodes {
 		if node == nil || node.ProjectID != projectID {
 			continue
@@ -217,13 +218,43 @@ func (b *projectResourceBrowser) analysisNodeSummaries(ctx context.Context, proj
 		if len(out) >= limit {
 			break
 		}
-		out = append(out, b.analysisNodeSummary(ctx, analysisCache, node))
+		out = append(out, b.analysisNodeSummary(ctx, analysisCache, node, instancesByOwner[int64(node.ID)]))
 	}
 	return out
 }
 
+// latestContainerInstancesByNode 返回每个节点最新的容器实例，供摘要展示容器起止时间。
+func (b *projectResourceBrowser) latestContainerInstancesByNode(ctx context.Context, nodes []*types.AnalysisNode) map[int64]*types.ContainerInstance {
+	result := map[int64]*types.ContainerInstance{}
+	if b == nil || b.containerSvc == nil || len(nodes) == 0 {
+		return result
+	}
+	ownerIDs := make([]int64, 0, len(nodes))
+	for _, node := range nodes {
+		if node != nil && node.ID > 0 {
+			ownerIDs = append(ownerIDs, int64(node.ID))
+		}
+	}
+	if len(ownerIDs) == 0 {
+		return result
+	}
+	instances, err := b.containerSvc.ListContainerInstanceByOwnerTypeAndOwnerIDs(ctx, types.ContainerOwnerDagNode, ownerIDs)
+	if err != nil {
+		return result
+	}
+	for _, inst := range instances {
+		if inst == nil || inst.OwnerType != types.ContainerOwnerDagNode || inst.OwnerID <= 0 {
+			continue
+		}
+		if existing := result[inst.OwnerID]; existing == nil || inst.ID > existing.ID {
+			result[inst.OwnerID] = inst
+		}
+	}
+	return result
+}
+
 // analysisNodeSummary 组装单个节点的列表摘要（节点自身 + 所属分析运行）。
-func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache map[int64]*types.AnalysisWorkflow, node *types.AnalysisNode) runtimecontext.AnalysisNodeSummary {
+func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache map[int64]*types.AnalysisWorkflow, node *types.AnalysisNode, inst *types.ContainerInstance) runtimecontext.AnalysisNodeSummary {
 	brief := runtimecontext.AnalysisNodeBrief{
 		AnalysisNodeID:      node.ID,
 		Name:                node.Name,
@@ -243,6 +274,11 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 		brief.ScriptPath = node.ScriptFile()
 	}
 
+	var startedAt, finishedAt string
+	if inst != nil {
+		startedAt = formatTimePtr(inst.StartedAt)
+		finishedAt = formatTimePtr(inst.FinishedAt)
+	}
 	summary := runtimecontext.AnalysisNodeSummary{
 		AnalysisNodeBrief: brief,
 		AnalysisNodeKey:   node.AnalysisNodeID,
@@ -252,8 +288,8 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 		AnalysisRunID:     node.AnalysisID,
 		Status:            node.Status,
 		ExitCode:          node.ExitCode,
-		StartedAt:         formatTimePtr(node.StartedAt),
-		FinishedAt:        formatTimePtr(node.FinishedAt),
+		StartedAt:         startedAt,
+		FinishedAt:        finishedAt,
 	}
 
 	if node.AnalysisID <= 0 {

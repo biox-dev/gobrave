@@ -273,8 +273,6 @@ func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.Analys
 		"rerun_reason":  "node rerun requested by agent tool",
 		"error_message": "",
 		"exit_code":     0,
-		"started_at":    nil,
-		"finished_at":   nil,
 		"updated_at":    time.Now().UTC(),
 	}); err != nil {
 		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, fmt.Errorf("failed to reset analysis node status: %w", err)

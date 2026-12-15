@@ -20,7 +20,7 @@ func TestAnnotateWorkflowVisRuntimeMatchesScatterNodes(t *testing.T) {
 		{NodeID: "align", Status: dagruntime.StatusFailed},
 	}
 
-	annotateWorkflowVisRuntime(dag, nodes)
+	annotateWorkflowVisRuntime(dag, nodes, nil)
 
 	dagNodes, _ := dag["nodes"].([]any)
 	if len(dagNodes) != 2 {
@@ -61,7 +61,7 @@ func TestBuildWorkflowNodeRuntimeAggregatesCached(t *testing.T) {
 	runtime := buildWorkflowNodeRuntime([]*types.AnalysisNode{
 		{NodeID: "a", Status: dagruntime.StatusCached},
 		{NodeID: "b", Status: dagruntime.StatusCached},
-	})
+	}, nil)
 	if runtime.Status != dagruntime.StatusCached {
 		t.Fatalf("status = %q, want cached", runtime.Status)
 	}
