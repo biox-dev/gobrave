@@ -80,6 +80,8 @@ type Deps struct {
 	StoreBrowser runtimecontext.StoreBrowser
 	// StorePublisher 把本地脚本 / 工作流发布到 store（publish_workflow / publish_script）。
 	StorePublisher runtimecontext.StoreComponentPublisher
+	// StoreRemotePublisher 把 store 推送到远程 git 仓库（publish_store_remote）。
+	StoreRemotePublisher runtimecontext.StoreRemotePublisher
 	// StoreInstaller 从 store 安装脚本 / 工作流（install_workflow / install_script）。
 	StoreInstaller runtimecontext.StoreComponentInstaller
 

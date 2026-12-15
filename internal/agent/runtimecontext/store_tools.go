@@ -13,6 +13,7 @@ import "context"
 //
 //   - StoreBrowser            —— 分页查询 store（page_store）；
 //   - StoreComponentPublisher —— 把本地脚本 / 工作流发布到 store（publish_workflow / publish_script）；
+//   - StoreRemotePublisher    —— 把 store 推送到远程 git 仓库（publish_store_remote）；
 //   - StoreComponentInstaller —— 从 store 安装脚本 / 工作流（install_workflow / install_script）。
 //
 // 由 container 的 storeTools 实现，并在构造 builtin.Deps 时注入。
@@ -108,6 +109,44 @@ type StorePublishResult struct {
 type StoreComponentPublisher interface {
 	PublishWorkflow(ctx context.Context, in StorePublishWorkflowInput) (StorePublishResult, error)
 	PublishScript(ctx context.Context, in StorePublishScriptInput) (StorePublishResult, error)
+}
+
+// StorePublishRemoteInput 是把 store 发布到远程 git 仓库的入参。
+//
+// StoreID 是 store 表主键；URL 是完整远程仓库地址（github / gitee / gitlab ...），
+// 必须是 "<owner>/<repo>" 形态。地址只写入 store 裸仓库的 git remote，不落库。
+type StorePublishRemoteInput struct {
+	StoreID int64
+	URL     string
+}
+
+// StoreGitRemote 是 store 裸仓库上配置的一个 git remote（名称 + 地址列表）。
+type StoreGitRemote struct {
+	Name string   `json:"name"`
+	URLs []string `json:"urls"`
+}
+
+// StorePublishRemoteResult 是把 store 推送到远程仓库的结果。
+//
+// RemoteAdded 表示本次是否新增了 remote（同一个 URL 已配置过时为 false，但仍会执行 push）；
+// Pushed 为 true 表示本次真的推了新提交；UpToDate 为 true 表示远端已与本地一致；
+// Remotes 是 store 仓库当前的 remote 列表，便于展示已配置的远程仓库。
+type StorePublishRemoteResult struct {
+	StoreID     int64            `json:"store_id,string"`
+	URL         string           `json:"url"`
+	Remote      string           `json:"remote"`
+	RemoteAdded bool             `json:"remote_added"`
+	Branch      string           `json:"branch"`
+	Published   bool             `json:"published"`
+	Pushed      bool             `json:"pushed"`
+	UpToDate    bool             `json:"up_to_date"`
+	Message     string           `json:"message,omitempty"`
+	Remotes     []StoreGitRemote `json:"remotes,omitempty"`
+}
+
+// StoreRemotePublisher 抽象「把 store 发布到远程 git 仓库」的写能力。
+type StoreRemotePublisher interface {
+	PublishStoreRemote(ctx context.Context, in StorePublishRemoteInput) (StorePublishRemoteResult, error)
 }
 
 // StoreInstallWorkflowInput 是从 store 安装工作流的入参。

@@ -243,3 +243,78 @@ func TestInstallWorkflowRequiresProject(t *testing.T) {
 		t.Fatalf("expected error when active project is missing")
 	}
 }
+
+// fakeStoreRemotePublisher 是最小的 StoreRemotePublisher 实现。
+type fakeStoreRemotePublisher struct {
+	in     *runtimecontext.StorePublishRemoteInput
+	result runtimecontext.StorePublishRemoteResult
+	err    error
+}
+
+func (f *fakeStoreRemotePublisher) PublishStoreRemote(_ context.Context, in runtimecontext.StorePublishRemoteInput) (runtimecontext.StorePublishRemoteResult, error) {
+	f.in = &in
+	if f.err != nil {
+		return runtimecontext.StorePublishRemoteResult{}, f.err
+	}
+	return f.result, nil
+}
+
+func TestPublishStoreRemoteParsesStoreReferenceAndURL(t *testing.T) {
+	p := &fakeStoreRemotePublisher{result: runtimecontext.StorePublishRemoteResult{
+		StoreID:     12,
+		URL:         "https://github.com/biox-dev/demo.git",
+		Remote:      "github",
+		RemoteAdded: true,
+		Branch:      "main",
+		Published:   true,
+		Pushed:      true,
+		Message:     "remote added and store pushed",
+		Remotes:     []runtimecontext.StoreGitRemote{{Name: "github", URLs: []string{"https://github.com/biox-dev/demo.git"}}},
+	}}
+
+	out, err := PublishStoreRemote(p).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12","url":"  https://github.com/biox-dev/demo.git  "}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	res := out.(PublishStoreRemoteOutput)
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %s", res.Error)
+	}
+	if p.in == nil || p.in.StoreID != 12 || p.in.URL != "https://github.com/biox-dev/demo.git" {
+		t.Fatalf("publish remote input = %+v", p.in)
+	}
+	if res.StoreID != 12 || res.Remote != "github" || !res.RemoteAdded || !res.Published || !res.Pushed {
+		t.Fatalf("output = %+v", res)
+	}
+	if len(res.Remotes) != 1 || res.Remotes[0].Name != "github" {
+		t.Fatalf("remotes = %+v", res.Remotes)
+	}
+}
+
+func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
+	p := &fakeStoreRemotePublisher{}
+	cases := []string{
+		`{"store_id":"abc","url":"https://github.com/biox-dev/demo.git"}`,
+		`{"store_id":"12"}`,
+		`{"store_id":"12","url":"   "}`,
+	}
+	for _, body := range cases {
+		if _, err := PublishStoreRemote(p).Execute(context.Background(), json.RawMessage(body)); err == nil {
+			t.Fatalf("expected error for body %s", body)
+		}
+	}
+	if p.in != nil {
+		t.Fatalf("publisher should not be called for invalid input: %+v", p.in)
+	}
+}
+
+func TestPublishStoreRemoteReturnsPublisherErrorInOutput(t *testing.T) {
+	p := &fakeStoreRemotePublisher{err: errors.New("store git repository not found, publish the component first")}
+	out, err := PublishStoreRemote(p).Execute(context.Background(), json.RawMessage(`{"store_id":"12","url":"https://github.com/biox-dev/demo.git"}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if res := out.(PublishStoreRemoteOutput); res.Error == "" {
+		t.Fatalf("expected error in output")
+	}
+}

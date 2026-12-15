@@ -234,7 +234,8 @@ type agentToolDeps struct {
 	Browser         *projectResourceBrowser
 	// ReportWriter 创建 / 更新项目报告（create_report / update_report）。
 	ReportWriter *projectReportWriter
-	// StoreTools 组件仓库（store）查询 / 发布 / 安装（page_store / publish_* / install_*）。
+	// StoreTools 组件仓库（store）查询 / 发布 / 安装 / 发布到远程（page_store / publish_* /
+	// publish_store_remote / install_*）。
 	StoreTools *storeTools
 	// AppSessions 按容器模板创建 Web / 终端应用会话
 	// （create_web_app_session / create_terminal_app_session）。
@@ -298,10 +299,11 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		DatasetListWriter: in.Browser,
 		ReportBrowser:     in.Browser,
 		ReportWriter:      in.ReportWriter,
-		// 组件仓库（store）：分页查询 / 发布 / 安装（page_store / publish_* / install_*）。
-		StoreBrowser:   in.StoreTools,
-		StorePublisher: in.StoreTools,
-		StoreInstaller: in.StoreTools,
+		// 组件仓库（store）：分页查询 / 发布 / 发布到远程 / 安装（page_store / publish_* / install_*）。
+		StoreBrowser:         in.StoreTools,
+		StorePublisher:       in.StoreTools,
+		StoreRemotePublisher: in.StoreTools,
+		StoreInstaller:       in.StoreTools,
 		// 容器模板写能力：共享运行配置与「运行配置 × 镜像」绑定行。
 		ContainerTemplateSpecWriter:       in.Browser,
 		ContainerTemplateDefinitionWriter: in.Browser,

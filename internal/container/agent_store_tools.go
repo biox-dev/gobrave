@@ -21,11 +21,13 @@ import (
 )
 
 // 本文件实现「组件仓库（store）」的 Agent 能力，供内置工具
-// page_store / publish_workflow / publish_script / install_workflow / install_script 使用。
+// page_store / publish_workflow / publish_script / publish_store_remote /
+// install_workflow / install_script 使用。
 //
 // 口径与 handler 对应端点保持一致（internal/handler/store.go 的 PageStore、
 // internal/handler/workflow_publish.go 的 PublishWorkflow / PublishScript /
-// InstallWorkflow / InstallScript）：
+// InstallWorkflow / InstallScript、internal/handler/store_remote.go 的
+// PublishStoreRemote）：
 //
 //   - store 是裸仓库：读取 workflow.json / script.json 必须走 git 对象
 //     （utils.FindFileInGitRepo + utils.ReadFileFromGitRepo），不能用 os.ReadFile；
@@ -36,7 +38,7 @@ import (
 // 直接暴露成工具端口，避免工具层重新拼装 service 调用。
 
 // storeTools 同时实现 runtimecontext 的 StoreBrowser / StoreComponentPublisher /
-// StoreComponentInstaller，由 container 单点装配到 builtin.Deps。
+// StoreRemotePublisher / StoreComponentInstaller，由 container 单点装配到 builtin.Deps。
 type storeTools struct {
 	storeSvc    interfaces.StoreService
 	workflowSvc interfaces.WorkflowService
@@ -386,6 +388,97 @@ func (s *storeTools) PublishScript(ctx context.Context, in runtimecontext.StoreP
 		Pushed:      pushed,
 		UpToDate:    !pushed,
 		ComponentID: script.ScriptID,
+	}, nil
+}
+
+// PublishStoreRemote 把 store 裸仓库发布到远程仓库（与 handler.PublishStoreRemote 同口径）。
+func (s *storeTools) PublishStoreRemote(ctx context.Context, in runtimecontext.StorePublishRemoteInput) (runtimecontext.StorePublishRemoteResult, error) {
+	if in.StoreID <= 0 {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store_id is required")
+	}
+	remoteURL := strings.TrimSpace(in.URL)
+	if remoteURL == "" {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: url is required")
+	}
+	// 与 handler 同口径：只做「地址形态必须是 <owner>/<repo>」的校验，不参与 store 目录命名。
+	if _, err := utils.RepoPathFromGitURL(remoteURL); err != nil {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: invalid git url: %w", err)
+	}
+	if s.storeSvc == nil {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: required services are not configured")
+	}
+	if s.storageBaseDir() == "" {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: storage.base_dir is empty")
+	}
+
+	store, err := s.storeSvc.GetStoreByID(ctx, in.StoreID)
+	if err != nil {
+		if stderrs.Is(err, gorm.ErrRecordNotFound) {
+			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store %d not found", in.StoreID)
+		}
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to get store %d: %w", in.StoreID, err)
+	}
+	if store == nil || store.ID == 0 {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store %d not found", in.StoreID)
+	}
+
+	// store 目录是一个裸仓库，remote 配置就写在仓库自身的 config 里。
+	storeDir := s.storeDir(store)
+	if storeDir == "" {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store path is not configured")
+	}
+	if _, statErr := os.Stat(storeDir); statErr != nil {
+		if os.IsNotExist(statErr) {
+			// 还没有发布过（目录 / 裸仓库不存在），先发布组件再配置远程。
+			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store git repository not found, publish the component first")
+		}
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to inspect store directory: %w", statErr)
+	}
+
+	remote, added, err := utils.EnsureGitRemote(storeDir, remoteURL)
+	if err != nil {
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to configure store remote: %w", err)
+	}
+
+	// 把 store 裸仓库的当前分支推送到该 remote。同一个 url 已配置过（added=false）时
+	// 仍然要 push：那正是「组件改完再发布一次」的主路径。
+	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, remote.Name)
+	if pushErr != nil {
+		if stderrs.Is(pushErr, utils.ErrGitRepoHasNoCommit) {
+			// store 裸仓库还没有任何提交（只建了 store、没发布过组件），没有内容可推送。
+			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store git repository has no commit, publish the component first")
+		}
+		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to push store to remote: %w", pushErr)
+	}
+
+	upToDate := !pushed
+	message := "remote added and store pushed"
+	switch {
+	case added && upToDate:
+		message = "remote added; store is already up to date on the remote"
+	case !added && upToDate:
+		message = "remote already configured and already up to date"
+	case !added:
+		message = "remote already configured, store pushed"
+	}
+
+	rawRemotes := utils.ReadGitRemotes(storeDir)
+	remotes := make([]runtimecontext.StoreGitRemote, 0, len(rawRemotes))
+	for _, item := range rawRemotes {
+		remotes = append(remotes, runtimecontext.StoreGitRemote{Name: item.Name, URLs: item.URLs})
+	}
+
+	return runtimecontext.StorePublishRemoteResult{
+		StoreID:     store.ID,
+		URL:         remoteURL,
+		Remote:      remote.Name,
+		RemoteAdded: added,
+		Branch:      branch,
+		Published:   true,
+		Pushed:      pushed,
+		UpToDate:    upToDate,
+		Message:     message,
+		Remotes:     remotes,
 	}, nil
 }
 

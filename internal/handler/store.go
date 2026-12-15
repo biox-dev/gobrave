@@ -6,7 +6,6 @@ import (
 	stderrs "errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -591,51 +590,7 @@ func pullStoreRepo(ctx context.Context, repo *git.Repository, repoPath, remoteNa
 // 以及下载 store 的默认展示名），不再用来给 store 目录命名：
 // 目录名统一走 utils.GenerateStorePathName（见 types.Store.PathName 的注释）。
 func repoPathFromGitURL(rawURL string) (string, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return "", fmt.Errorf("url is empty")
-	}
-
-	pathValue := ""
-	if strings.HasPrefix(rawURL, "git@") && strings.Contains(rawURL, ":") {
-		sshParts := strings.SplitN(rawURL, ":", 2)
-		if len(sshParts) != 2 {
-			return "", fmt.Errorf("invalid ssh git url: %s", rawURL)
-		}
-		pathValue = sshParts[1]
-	} else {
-		parsed, err := url.Parse(rawURL)
-		if err != nil {
-			return "", err
-		}
-		if parsed.Path == "" {
-			return "", fmt.Errorf("invalid git url: %s", rawURL)
-		}
-		pathValue = parsed.Path
-	}
-
-	pathValue = strings.TrimSpace(strings.TrimPrefix(pathValue, "/"))
-	pathValue = strings.TrimSuffix(pathValue, ".git")
-	parts := strings.Split(pathValue, "/")
-	cleanParts := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		cleanParts = append(cleanParts, p)
-	}
-	if len(cleanParts) < 2 {
-		return "", fmt.Errorf("invalid git url: %s", rawURL)
-	}
-
-	owner := cleanParts[len(cleanParts)-2]
-	repo := cleanParts[len(cleanParts)-1]
-	if owner == "" || repo == "" {
-		return "", fmt.Errorf("invalid git url: %s", rawURL)
-	}
-
-	return filepath.Join(owner, repo), nil
+	return utils.RepoPathFromGitURL(rawURL)
 }
 
 func buildStoreTagsJSON(v any) (datatypes.JSON, error) {

@@ -806,6 +806,59 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string) e
 	return alignRepoHead(repo, branch)
 }
 
+// RepoPathFromGitURL 从 git 地址（ssh 或 http(s)）里取出 "<owner>/<repo>"。
+//
+// 只用于校验 / 派生「仓库自身」的信息（publish_urls 里的 github / gitee 地址建议、
+// 下载 store 的默认展示名、发布到远程时校验地址形态），不再用来给 store 目录命名：
+// 目录名统一走 utils.GenerateStorePathName（见 types.Store.PathName 的注释）。
+func RepoPathFromGitURL(rawURL string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return "", fmt.Errorf("url is empty")
+	}
+
+	pathValue := ""
+	if strings.HasPrefix(rawURL, "git@") && strings.Contains(rawURL, ":") {
+		sshParts := strings.SplitN(rawURL, ":", 2)
+		if len(sshParts) != 2 {
+			return "", fmt.Errorf("invalid ssh git url: %s", rawURL)
+		}
+		pathValue = sshParts[1]
+	} else {
+		parsed, err := url.Parse(rawURL)
+		if err != nil {
+			return "", err
+		}
+		if parsed.Path == "" {
+			return "", fmt.Errorf("invalid git url: %s", rawURL)
+		}
+		pathValue = parsed.Path
+	}
+
+	pathValue = strings.TrimSpace(strings.TrimPrefix(pathValue, "/"))
+	pathValue = strings.TrimSuffix(pathValue, ".git")
+	parts := strings.Split(pathValue, "/")
+	cleanParts := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		cleanParts = append(cleanParts, p)
+	}
+	if len(cleanParts) < 2 {
+		return "", fmt.Errorf("invalid git url: %s", rawURL)
+	}
+
+	owner := cleanParts[len(cleanParts)-2]
+	repo := cleanParts[len(cleanParts)-1]
+	if owner == "" || repo == "" {
+		return "", fmt.Errorf("invalid git url: %s", rawURL)
+	}
+
+	return filepath.Join(owner, repo), nil
+}
+
 // GitRemote 是仓库中配置的一个 git remote：名称 + 全部地址。
 //
 // 同一 remote 可以配置多个 URL（git 的 remote.<name>.url 可重复），因此这里用切片表达。

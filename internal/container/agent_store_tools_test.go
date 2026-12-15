@@ -182,3 +182,85 @@ func TestDecodeStoreTagsFallsBackToSprint(t *testing.T) {
 		t.Fatalf("nil tags = %+v", got)
 	}
 }
+
+// newRemoteStoreBareRepoForTest 建一个空的裸仓库目录作为远程仓库（本地路径是合法 git 地址）。
+func newRemoteStoreBareRepoForTest(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "remote.git")
+	if _, err := utils.EnsureBareGitRepo(dir); err != nil {
+		t.Fatalf("utils.EnsureBareGitRepo(remote): %v", err)
+	}
+	return dir
+}
+
+func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
+	baseDir := t.TempDir()
+	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", PathName: "remote-store"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+
+	src := t.TempDir()
+	repo, err := utils.EnsureGitRepo(src)
+	if err != nil {
+		t.Fatalf("utils.EnsureGitRepo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "README.md"), []byte("demo store"), 0o644); err != nil {
+		t.Fatalf("write README.md: %v", err)
+	}
+	if _, err := utils.CommitAll(repo, "seed store", utils.GitIdentity{Name: "test", Email: "test@example.com"}); err != nil {
+		t.Fatalf("utils.CommitAll: %v", err)
+	}
+	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
+		t.Fatalf("utils.EnsureBareGitRepo(store): %v", err)
+	}
+	if _, err := utils.PushDirToRepo(context.Background(), src, storeDir); err != nil {
+		t.Fatalf("utils.PushDirToRepo: %v", err)
+	}
+
+	remoteDir := newRemoteStoreBareRepoForTest(t)
+	svc := &fakeStoreService{stores: map[int64]*types.Store{12: store}}
+	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+
+	out, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{
+		StoreID: 12,
+		URL:     "  " + remoteDir + "  ",
+	})
+	if err != nil {
+		t.Fatalf("publish store remote: %v", err)
+	}
+	if out.URL != remoteDir || out.Remote != "remote" || !out.RemoteAdded || !out.Published || !out.Pushed || out.UpToDate {
+		t.Fatalf("output = %+v", out)
+	}
+	if out.Message == "" || len(out.Remotes) != 1 || out.Remotes[0].Name != "remote" {
+		t.Fatalf("output = %+v", out)
+	}
+	content, err := utils.ReadFileFromGitRepo(remoteDir, "README.md")
+	if err != nil {
+		t.Fatalf("read pushed file from remote: %v", err)
+	}
+	if string(content) != "demo store" {
+		t.Fatalf("remote README.md = %q, want %q", string(content), "demo store")
+	}
+
+	// 同一个 url 再次发布：复用 remote 并继续 push，已是最新属幂等成功。
+	out, err = tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: remoteDir})
+	if err != nil {
+		t.Fatalf("republish store remote: %v", err)
+	}
+	if out.RemoteAdded || out.Pushed || !out.UpToDate || len(out.Remotes) != 1 {
+		t.Fatalf("republish output = %+v", out)
+	}
+}
+
+func TestStoreToolsPublishStoreRemoteValidatesInputAndRepo(t *testing.T) {
+	svc := &fakeStoreService{stores: map[int64]*types.Store{
+		12: {ID: 12, StoreType: "script", PathName: "missing-repo"},
+	}}
+	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}})
+
+	if _, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: "not-a-git-url"}); err == nil {
+		t.Fatalf("expected invalid url error")
+	}
+	if _, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: "https://github.com/biox-dev/demo.git"}); err == nil {
+		t.Fatalf("expected missing store repository error")
+	}
+}

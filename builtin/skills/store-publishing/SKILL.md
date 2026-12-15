@@ -1,0 +1,145 @@
+---
+name: store-publishing
+description: 发布脚本 / 工作流到组件仓库（store）并推送到远程 git 仓库（GitHub / Gitee / GitLab）的规范入口。固定流程：先用 get_workflow 或 get_script 查询并确认目标组件，再用 publish_workflow 或 publish_script 发布到 store 拿到 store_id；需要远程发布时向用户询问远程仓库位置，用户给出类似 https://github.com/biox-dev/ 的前缀后，按组件名生成几个完整的 git 仓库地址并用 ask_user 让用户选择（必须让用户选择；平台不自动创建远程仓库，用户需确保仓库已存在），最后用 publish_store_remote 把 store 推送到所选远程仓库。用户要求发布脚本 / 工作流到商店、发布到远程、推送到 GitHub / Gitee / GitLab 时使用。
+---
+
+## 发布脚本 / 工作流到组件仓库与远程仓库
+
+本技能是「把当前项目里的脚本或工作流发布到组件仓库（store），再推送到远程 git 仓库」的唯一规范入口。
+
+涉及工具：`get_workflow` / `get_script`、`publish_workflow` / `publish_script`、`ask_user`、`publish_store_remote`。
+
+固定顺序：
+
+1. 查询并确认目标组件（`get_workflow` / `get_script`）；
+2. 发布到本地 store（`publish_workflow` / `publish_script`），拿到 `store_id`；
+3. 向用户确认远程仓库地址（必须让用户从生成的完整仓库路径中选择）；
+4. 推送到远程仓库（`publish_store_remote`）；
+5. 向用户汇报结果。
+
+---
+
+## 第一步：查询并确认目标组件
+
+- 用户明确给出引用时直接使用冒号后的 ID：`@script:<id>` 传给 `publish_script` 的 `script_id`，
+  `@workflow:<id>` 传给 `publish_workflow` 的 `workflow_id`。
+- 用户只说了「这个脚本 / 这个工作流」或按名称描述、没有 ID 时，先盘点当前项目：
+  - 脚本：`list_project_scripts` 找匹配项；
+  - 工作流：`list_project_workflow` 找匹配项。
+- **必须先调用 `get_script` 或 `get_workflow` 查询目标组件**，确认它的 `script_id` / `workflow_id`、
+  名称、描述与所属项目（必须是当前激活项目的组件），再进入发布步骤。不要跳过查询直接发布。
+- 无法确定用户要发布哪个组件时，用 `ask_user` 让用户选择，不要自行猜测。
+
+---
+
+## 第二步：发布到本地组件仓库（store）
+
+按组件类型调用对应工具（两个工具都会写库、重写组件目录并 push 到 store 裸仓库）：
+
+- 工作流：`publish_workflow`，参数 `workflow_id`（必填）、`message`（可选，留空自动生成提交说明）；
+- 脚本：`publish_script`，参数 `script_id`（必填）、`message`（可选）。
+
+从返回值拿到 `store_id`（后续远程发布必须用它）。
+
+- 返回 `error` 时：把错误原因告诉用户并停止后续步骤，不要继续调用 `publish_store_remote`；
+- `up_to_date=true` 表示自上次发布后没有新内容，属于幂等成功，仍然可以继续远程发布；
+- 发布后记住返回值里的组件名（`store_name`）与 `component_id`（工作流 `workflow_id` / 脚本 `script_id`），
+  下一步生成仓库候选地址时使用。
+
+---
+
+## 第三步：确定远程仓库地址（必须让用户选择）
+
+> **硬性约束**：平台**不支持自动在远程创建仓库**。用户必须自行确保目标远程仓库已经存在；
+> 仓库不存在、无权限或凭据不可用时推送会失败。不要把「已自动创建仓库」告诉用户。
+> **必须**把生成的完整 git 仓库路径交给用户选择（用 `ask_user`），不得自己挑一个直接发布。
+
+### 3.1 询问远程仓库位置
+
+- 用户尚未给出远程地址时，先用 `ask_user` 询问远程仓库位置 / 仓库前缀，并说明示例：
+  用户可能会输入类似 `https://github.com/biox-dev/` 这样的仓库前缀（owner 级地址）。
+- 用户直接给出**完整仓库地址**（已经是 `<owner>/<repo>` 形态，如
+  `https://github.com/biox-dev/my-workflow.git` 或 `git@github.com:biox-dev/my-workflow.git`）时，
+  仍需向用户确认该仓库已存在、且同意发布到该地址；如果可以确认是用户明确指定的目标，可以直接
+  进入第四步。
+- 用户给出的是前缀 / owner 地址（如 `https://github.com/biox-dev/`）或只给了平台与组织时，
+  **必须**按 3.2 生成多个完整仓库地址并让用户选择。
+
+### 3.2 根据组件生成几个完整的 git 仓库路径
+
+基于第二步得到的组件名称生成仓库名（slug）：
+
+- 取组件名（工作流名 / 脚本名），转小写；空白、下划线及非 `[a-z0-9-]` 字符替换为 `-`，
+  合并连续 `-` 并去掉首尾 `-`；
+- 若组件名是中文或无法得到有意义的英文 slug，用组件的目录标识兜底
+  （工作流用 `workflow_key`，脚本用 `script_id`）；
+- 若用户给的前缀缺少结尾 `/`（https 形态）或 `:`（ssh 形态），先按用户写法补全，再拼接候选仓库名。
+
+至少生成 3–5 个完整仓库地址供用户选择，例如：
+
+- `<前缀><slug>.git`
+- `<前缀><slug>-<组件类型>.git`（`workflow` 或 `script`）
+- `<前缀><slug>-<短ID>.git`（工作流取 `workflow_key` 前 8 位 / 脚本取 `script_id` 前 8 位）
+- `<前缀><slug>-biox.git`
+
+示例（前缀为 `https://github.com/biox-dev/`，组件名为 `RNA QC`）：
+
+- `https://github.com/biox-dev/rna-qc.git`
+- `https://github.com/biox-dev/rna-qc-workflow.git`
+- `https://github.com/biox-dev/rna-qc-60371da3.git`
+- `https://github.com/biox-dev/rna-qc-biox.git`
+
+然后**必须调用 `ask_user`**（建议 `single_choice`，并允许用户自定义输入）：
+
+- `label` 和 `value` 都写完整仓库地址；
+- 问题 / 说明中明确提醒：**远程仓库必须已经存在**（请先在 GitHub / Gitee / GitLab 等平台手动
+  创建仓库），平台不会自动创建仓库；
+- 不要预设推荐项让模型自己替用户决定；必须拿到用户明确选择（或用户输入的自定义完整地址）。
+
+---
+
+## 第四步：推送到远程仓库
+
+拿到用户选定的完整仓库地址后，调用 `publish_store_remote`：
+
+- `store_id`：第二步 `publish_workflow` / `publish_script` 返回的 `store_id`；
+- `url`：用户在第三步选定的完整仓库地址（必须是 `<owner>/<repo>` 形态）。
+
+工具行为：把 `url` 写为 store 裸仓库的 git remote（按主机名命名，如 github / gitee / gitlab，
+同名冲突追加序号），并把 store 当前分支 force push 到该 remote。同一个 `url` 再次发布会复用已有
+remote 并继续 push（适合「改了组件再发布一次」）。
+
+返回字段：`store_id`、`url`、`remote`、`remote_added`、`branch`、`published`、`pushed`、
+`up_to_date`、`message`、`remotes`。
+
+错误处理：
+
+- `store git repository not found` 或 `has no commit`：说明还没有发布过组件或 store 目录未创建，
+  回到第二步重新执行 `publish_script` / `publish_workflow`，再调用 `publish_store_remote`；
+- `invalid git url`：地址不是 `<owner>/<repo>` 形态，把错误告诉用户并让其重新提供完整仓库地址；
+- 推送 / 认证失败（仓库不存在、无权限、ssh key / token 等）：把错误信息反馈给用户，提醒用户确认
+  远程仓库已创建且有推送权限，不要反复重试同一地址；
+- 其它错误：原样汇报，不要自行改用其它远程地址。
+
+---
+
+## 第五步：向用户汇报
+
+发布成功后向用户简要汇报：
+
+- 发布到 store 的组件类型与 `store_id`；
+- 远程仓库地址 `url`、remote 名称 `remote`、分支 `branch`；
+- `pushed=true`（推了新提交）还是 `up_to_date=true`（远端已最新，幂等成功）；
+- 如果 store 仓库已配置多个 remote，可说明 `remotes` 列表。
+
+---
+
+## 约束清单
+
+- 必须先 `get_workflow` / `get_script` 查询确认组件，再 `publish_*` 发布到 store；
+- 必须先 `publish_*` 拿到 `store_id`，才能 `publish_store_remote`；
+- 远程仓库位置需要询问时，**必须**根据组件生成几个完整 git 仓库路径让用户用 `ask_user` 选择，
+  不得编造仓库地址或自行替用户选定；
+- 不要声称能自动创建远程仓库；仓库必须由用户事先在远程平台创建好；
+- 组件修改后重新发布：再次 `publish_*`（沿用同一个 store），再 `publish_store_remote`（沿用同一远程
+  地址）即可覆盖更新。
