@@ -149,8 +149,6 @@ type workflowNodeRuntimeJob struct {
 	CacheHit       bool       `json:"cache_hit"`
 	ExitCode       int        `json:"exit_code"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
-	JobID          string     `json:"job_id,omitempty"`
-	PID            int        `json:"pid,omitempty"`
 	StartedAt      *time.Time `json:"started_at,omitempty"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 }
@@ -840,8 +838,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 			"rerun_reason":             "node rerun requested by user",
 			"error_message":            "",
 			"exit_code":                0,
-			"pid":                      0,
-			"job_id":                   "",
 			"started_at":               nil,
 			"finished_at":              nil,
 			"output_validation_errors": types.JSONSlice{},
@@ -869,8 +865,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 		"rerun_reason":             "node rerun requested by user",
 		"error_message":            "",
 		"exit_code":                0,
-		"pid":                      0,
-		"job_id":                   "",
 		"started_at":               nil,
 		"finished_at":              nil,
 		"inputs_patterns":          types.JSONMap(utils.FormatIOSchemaItems(scriptIOSchema["inputs"])),
@@ -3104,8 +3098,6 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode) workflowNodeRuntime {
 			CacheHit:       node.CacheHit,
 			ExitCode:       node.ExitCode,
 			ErrorMessage:   node.ErrorMessage,
-			JobID:          node.JobID,
-			PID:            node.PID,
 			StartedAt:      node.StartedAt,
 			FinishedAt:     node.FinishedAt,
 		})

@@ -146,7 +146,6 @@ type AnalysisWorkflow struct {
 	ParseAnalysisModule string `json:"parse_analysis_module" gorm:"column:parse_analysis_module;type:varchar(255)"`
 	ProcessID           string `json:"process_id" gorm:"column:process_id;type:varchar(255)"`
 	ScriptConfigFile    string `json:"script_config_file" gorm:"column:script_config_file;type:varchar(255)"`
-	JobID               string `json:"job_id" gorm:"column:job_id;type:varchar(255)"`
 	Ports               string `json:"ports" gorm:"column:ports;type:varchar(255)"`
 	URL                 string `json:"url" gorm:"column:url;type:varchar(255)"`
 	JobStatus           string `json:"job_status" gorm:"column:job_status;type:varchar(255)"`
@@ -441,8 +440,6 @@ type AnalysisNode struct {
 	GPU                    int       `json:"gpu" gorm:"column:gpu"`
 	Status                 string    `json:"status" gorm:"column:status;type:varchar(64);index:idx_analysis_nodes_analysis_id_status,priority:2"`
 	ServerStatus           string    `json:"server_status" gorm:"column:server_status;type:varchar(64)"`
-	PID                    int       `json:"pid" gorm:"column:pid"`
-	JobID                  string    `json:"job_id" gorm:"column:job_id;type:varchar(255)"`
 	Retry                  int       `json:"retry" gorm:"column:retry;default:0"`
 	MaxRetry               int       `json:"max_retry" gorm:"column:max_retry;default:3"`
 	ExitCode               int       `json:"exit_code" gorm:"column:exit_code"`

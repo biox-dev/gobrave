@@ -273,8 +273,6 @@ func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.Analys
 		"rerun_reason":  "node rerun requested by agent tool",
 		"error_message": "",
 		"exit_code":     0,
-		"pid":           0,
-		"job_id":        "",
 		"started_at":    nil,
 		"finished_at":   nil,
 		"updated_at":    time.Now().UTC(),

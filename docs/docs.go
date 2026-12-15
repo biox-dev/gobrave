@@ -7789,7 +7789,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "按 ID 删除 File，并手动清理关联映射关系",
+                "description": "按 ID 删除 File；当目标是目录（is_dir=true）时递归删除其下所有子 File，仅删数据库记录，不删除磁盘文件",
                 "consumes": [
                     "application/json"
                 ],
@@ -12963,6 +12963,10 @@ const docTemplate = `{
                 "path": {
                     "type": "string"
                 },
+                "prefix": {
+                    "description": "Prefix 是基因组索引前缀（如 GRCh38），默认为空。索引相关路径由\nPrefixPath 统一拼接，调用方不要各自拼。",
+                    "type": "string"
+                },
                 "role": {
                     "description": "Role 是文件在分析表单 analysis_result 中发布到哪个 key（dataMap[role]），\n取值见 Role*。DAG 节点产物的角色取自其 output_patterns 条目（未声明时为\nRoleDefault，见 dag.DefaultNodeOutputRole）。",
                     "allOf": [
@@ -14110,9 +14114,6 @@ const docTemplate = `{
                 "install_key": {
                     "type": "string"
                 },
-                "io_schema": {
-                    "type": "string"
-                },
                 "message": {
                     "type": "string"
                 },
@@ -14977,6 +14978,11 @@ const docTemplate = `{
                 "completion_percent": {
                     "type": "integer"
                 },
+                "dag_definition": {
+                    "description": "DagDefinition 是工作流可视化 DAG（同 /tools/get-workflow-vis 的结构），\n并按 analysis_nodes 的运行时状态为每个节点补充 runtime 字段\n（job 列表 + 状态计数），供前端像 Galaxy 一样直接渲染运行态画布。",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "is_cache": {
                     "type": "boolean"
                 },
@@ -15006,6 +15012,13 @@ const docTemplate = `{
                 },
                 "total_nodes": {
                     "type": "integer"
+                },
+                "workflow_id": {
+                    "description": "WorkflowID / WorkflowName 便于前端把预览与工作流实体关联（概览页标题 / 跳转）。",
+                    "type": "string"
+                },
+                "workflow_name": {
+                    "type": "string"
                 }
             }
         },
@@ -16070,10 +16083,11 @@ const docTemplate = `{
                     "type": "array",
                     "items": {}
                 },
-                "error_message": {
-                    "type": "string"
+                "duration_seconds": {
+                    "description": "DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：\n有容器起止时间时优先取容器真实运行时长，否则取 started_at -\u003e finished_at。\n未运行/未结束以及历史数据为 0。",
+                    "type": "integer"
                 },
-                "executor": {
+                "error_message": {
                     "type": "string"
                 },
                 "exit_code": {
@@ -16099,9 +16113,6 @@ const docTemplate = `{
                 },
                 "inputs_patterns": {
                     "$ref": "#/definitions/types.JSONMap"
-                },
-                "job_id": {
-                    "type": "string"
                 },
                 "language": {
                     "description": "Language 是节点脚本语言（shell / R / python）：决定脚本文件名\nmain.sh / main.R / main.py，以及 run.sh 里调用的解释器。见 ScriptFile。",
@@ -16141,9 +16152,6 @@ const docTemplate = `{
                 },
                 "params_md5": {
                     "type": "string"
-                },
-                "pid": {
-                    "type": "integer"
                 },
                 "project_id": {
                     "description": "ProjectID      string ` + "`" + `json:\"project_id\" gorm:\"column:project_id;type:varchar(255);index:idx_analysis_nodes_project_id\"` + "`" + `",
@@ -16735,6 +16743,10 @@ const docTemplate = `{
                     "example": "0"
                 },
                 "path": {
+                    "type": "string"
+                },
+                "prefix": {
+                    "description": "Prefix 是基因组索引前缀（go_file.prefix），空表示未设置。",
                     "type": "string"
                 },
                 "role": {
