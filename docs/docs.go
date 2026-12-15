@@ -13137,9 +13137,6 @@ const docTemplate = `{
                     "type": "string",
                     "example": "0"
                 },
-                "server_status": {
-                    "type": "string"
-                },
                 "status": {
                     "type": "string"
                 }
@@ -13171,9 +13168,6 @@ const docTemplate = `{
                 "request_param": {
                     "type": "object",
                     "additionalProperties": true
-                },
-                "server_status": {
-                    "type": "string"
                 },
                 "status": {
                     "type": "string"
@@ -13223,9 +13217,6 @@ const docTemplate = `{
                 },
                 "result": {
                     "$ref": "#/definitions/handler.VisualizationResultResponse"
-                },
-                "server_status": {
-                    "type": "string"
                 },
                 "status": {
                     "type": "string"
@@ -14411,9 +14402,6 @@ const docTemplate = `{
                 "relation_type": {
                     "type": "string"
                 },
-                "server_status": {
-                    "type": "string"
-                },
                 "title": {
                     "type": "string"
                 },
@@ -14476,9 +14464,6 @@ const docTemplate = `{
                 "project_id": {
                     "type": "string",
                     "example": "0"
-                },
-                "server_status": {
-                    "type": "string"
                 },
                 "session_id": {
                     "description": "SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。",
@@ -14997,9 +14982,6 @@ const docTemplate = `{
                 },
                 "running_info": {
                     "$ref": "#/definitions/interfaces.DagRunningInfo"
-                },
-                "server_status": {
-                    "type": "string"
                 },
                 "status": {
                     "type": "string"
@@ -16185,9 +16167,6 @@ const docTemplate = `{
                     "description": "ScriptName 不是 analysis_nodes 的列，而是按 ScriptID join pipeline_components\n取到的脚本名称（component_name 列）。只有显式 join 的查询才会填充，\n因此用 gorm:\"-\" 排除在 schema 之外，避免其他查询误选该列。",
                     "type": "string"
                 },
-                "server_status": {
-                    "type": "string"
-                },
                 "session_id": {
                     "description": "SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。",
                     "type": "string",
@@ -16239,9 +16218,6 @@ const docTemplate = `{
                 "project_id": {
                     "type": "string",
                     "example": "0"
-                },
-                "server_status": {
-                    "type": "string"
                 },
                 "session_id": {
                     "description": "SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。",

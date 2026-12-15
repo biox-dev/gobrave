@@ -217,10 +217,6 @@ func (r *analysisRepository) ListAnalysisByProjectID(ctx context.Context, projec
 			base = base.Where("job_status = ?", jobStatus)
 		}
 
-		if serverStatus := query.GetServerStatus(); serverStatus != "" {
-			base = base.Where("server_status = ?", serverStatus)
-		}
-
 		if query.CacheType != nil {
 			base = base.Where("cache_type = ?", *query.CacheType)
 		}
@@ -282,10 +278,6 @@ func (r *analysisRepository) PageAnalysisByProjectID(ctx context.Context, pagina
 
 		if jobStatus := query.GetJobStatus(); jobStatus != "" {
 			db = db.Where("job_status = ?", jobStatus)
-		}
-
-		if serverStatus := query.GetServerStatus(); serverStatus != "" {
-			db = db.Where("server_status = ?", serverStatus)
 		}
 
 		if query.CacheType != nil {

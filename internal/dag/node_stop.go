@@ -83,7 +83,6 @@ func (s *NodeStopSweeper) StopActiveNodes(ctx context.Context, analysisID int64,
 		}
 		if err := s.repo.UpdateAnalysisNodeByAnalysisNodeID(sweepCtx, node.AnalysisNodeID, map[string]any{
 			"status":        StatusStopping,
-			"server_status": "stopping",
 			"error_message": reason,
 			"updated_at":    time.Now().UTC(),
 		}); err != nil {
@@ -134,7 +133,6 @@ func (s *NodeStopSweeper) MarkNodesStopped(ctx context.Context, analysisID int64
 		}
 		if err := s.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 			"status":           StatusStopped,
-			"server_status":    "stopped",
 			"error_message":    reason,
 			"duration_seconds": durationSeconds,
 		}); err != nil {

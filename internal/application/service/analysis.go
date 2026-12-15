@@ -203,8 +203,7 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				Name:         analysisName,
 				RequestParam: string(requestParamJSON),
 				JobStatus:    "created",
-				// ServerStatus:     "",
-				CacheType: cacheType,
+				CacheType:    cacheType,
 				// 未显式声明时落为 legacy，保证恢复入口能确定归属。
 				SchedulerMode: types.NormalizeSchedulerMode(input.SchedulerMode),
 			}

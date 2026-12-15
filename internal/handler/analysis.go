@@ -57,7 +57,6 @@ type EditParamsV2Response struct {
 	AnalysisID     string                 `json:"analysis_id"`
 	WorkflowID     int64                  `json:"workflow_id,string"`
 	Status         string                 `json:"status"`
-	ServerStatus   string                 `json:"server_status"`
 	RequestParam   map[string]interface{} `json:"request_param"`
 	AnalysisResult map[string]interface{} `json:"analysis_result"`
 	FormJSON       []interface{}          `json:"formJson"`
@@ -73,7 +72,6 @@ type EditNodeParamsResponse struct {
 	AnalysisID     int64                  `json:"analysis_id,string"`
 	AnalysisNodeID string                 `json:"analysis_node_id"`
 	Status         string                 `json:"status"`
-	ServerStatus   string                 `json:"server_status"`
 	RequestParam   map[string]interface{} `json:"request_param"`
 	AnalysisResult map[string]interface{} `json:"analysis_result"`
 	FormJSON       []interface{}          `json:"formJson"`
@@ -86,11 +84,10 @@ type VisualizationResultResponse struct {
 }
 
 type VisualizationNodeFileResponse struct {
-	Node         map[string]interface{}      `json:"node"`
-	Result       VisualizationResultResponse `json:"result"`
-	Status       string                      `json:"status"`
-	ServerStatus string                      `json:"server_status"`
-	Summaries    []*types.AISummary          `json:"summaries"`
+	Node      map[string]interface{}      `json:"node"`
+	Result    VisualizationResultResponse `json:"result"`
+	Status    string                      `json:"status"`
+	Summaries []*types.AISummary          `json:"summaries"`
 }
 
 type VisualizationNodeTreeItem struct {
@@ -125,7 +122,6 @@ type runtimeSnapshotResponse struct {
 	RunningInfo       *interfaces.DagRunningInfo `json:"running_info"`
 	Status            string                     `json:"status"`
 	IsCache           bool                       `json:"is_cache"`
-	ServerStatus      string                     `json:"server_status"`
 	// WorkflowID / WorkflowName 便于前端把预览与工作流实体关联（概览页标题 / 跳转）。
 	WorkflowID   string `json:"workflow_id"`
 	WorkflowName string `json:"workflow_name"`
@@ -143,7 +139,6 @@ type workflowNodeRuntimeJob struct {
 	Name           string     `json:"name"`
 	SampleID       string     `json:"sample_id,omitempty"`
 	Status         string     `json:"status"`
-	ServerStatus   string     `json:"server_status,omitempty"`
 	CacheHit       bool       `json:"cache_hit"`
 	ExitCode       int        `json:"exit_code"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
@@ -188,7 +183,6 @@ type listAnalysisTreeChild struct {
 	RelationName       string `json:"relation_name"`
 	RelationType       string `json:"relation_type"`
 	JobStatus          string `json:"job_status"`
-	ServerStatus       string `json:"server_status"`
 	RelationOrderIndex int    `json:"relation_order_index"`
 }
 
@@ -829,7 +823,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 		}
 		if err := h.analysisRepo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 			"status":                   dagruntime.StatusReady,
-			"server_status":            "",
 			"cache_hit":                false,
 			"rerun_reason":             "node rerun requested by user",
 			"error_message":            "",
@@ -854,7 +847,6 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 
 	if err := h.analysisRepo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 		"status":                   dagruntime.StatusReady,
-		"server_status":            "",
 		"cache_hit":                false,
 		"rerun_reason":             "node rerun requested by user",
 		"error_message":            "",
@@ -1354,12 +1346,11 @@ func (h *AnalysisHandler) EditParamsV2(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, EditParamsV2Response{
-		Name:       analysisItem.Name,
-		CacheType:  analysisItem.CacheType,
-		AnalysisID: analysisItem.AnalysisID,
-		WorkflowID: analysisItem.WorkflowID,
-		Status:     analysisItem.JobStatus,
-		// ServerStatus:   analysisItem.ServerStatus,
+		Name:           analysisItem.Name,
+		CacheType:      analysisItem.CacheType,
+		AnalysisID:     analysisItem.AnalysisID,
+		WorkflowID:     analysisItem.WorkflowID,
+		Status:         analysisItem.JobStatus,
 		RequestParam:   requestParam,
 		AnalysisResult: analysisResult,
 		FormJSON:       formJSONWrap,
@@ -1426,7 +1417,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 	analysisName := analysisNode.Name
 	cacheType := types.CacheTypeRerunAll
 	analysisIDValue := analysisNode.AnalysisID
-	serverStatus := analysisNode.ServerStatus
 
 	analysisItem, err := h.analysisService.GetAnalysisByID(c.Request.Context(), analysisNode.AnalysisID)
 	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
@@ -1440,9 +1430,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 		}
 		cacheType = analysisItem.CacheType
 		analysisIDValue = analysisItem.ID
-		// if strings.TrimSpace(analysisItem.ServerStatus) != "" {
-		// 	serverStatus = analysisItem.ServerStatus
-		// }
 		if len(requestParam) == 0 && strings.TrimSpace(analysisItem.RequestParam) != "" {
 			if err := json.Unmarshal([]byte(analysisItem.RequestParam), &requestParam); err != nil {
 				c.Error(errors.NewInternalServerError("failed to parse request_param").WithDetails(err.Error()))
@@ -1500,7 +1487,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			AnalysisID:     analysisIDValue,
 			AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
 			Status:         analysisNode.Status,
-			ServerStatus:   serverStatus,
 			RequestParam:   requestParam,
 			FormJSON:       formJSON,
 		})
@@ -1535,7 +1521,6 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			AnalysisID:     analysisIDValue,
 			AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
 			Status:         analysisNode.Status,
-			ServerStatus:   serverStatus,
 			RequestParam:   requestParam,
 			FormJSON:       formJSON,
 			AnalysisResult: analysisResult,
@@ -1629,10 +1614,9 @@ func (h *AnalysisHandler) VisualizationNodeFile(c *gin.Context) {
 	// }
 
 	c.JSON(http.StatusOK, VisualizationNodeFileResponse{
-		Node:         nodePayload,
-		Result:       result,
-		Status:       analysisNode.Status,
-		ServerStatus: analysisNode.ServerStatus,
+		Node:   nodePayload,
+		Result: result,
+		Status: analysisNode.Status,
 		// Summaries:    summaries,
 	})
 }
@@ -2084,15 +2068,14 @@ func (h *AnalysisHandler) ListAnalysisTree(c *gin.Context) {
 
 		analysisKey := fmt.Sprintf("%d", item.ID)
 		parent.Children = append(parent.Children, listAnalysisTreeChild{
-			Title:        item.Name,
-			Type:         "analysis",
-			Key:          analysisKey,
-			AnalysisID:   analysisKey,
-			RelationID:   relationID,
-			RelationName: meta.Name,
-			RelationType: meta.Type,
-			JobStatus:    item.JobStatus,
-			// ServerStatus:       item.ServerStatus,
+			Title:              item.Name,
+			Type:               "analysis",
+			Key:                analysisKey,
+			AnalysisID:         analysisKey,
+			RelationID:         relationID,
+			RelationName:       meta.Name,
+			RelationType:       meta.Type,
+			JobStatus:          item.JobStatus,
 			RelationOrderIndex: meta.OrderIndex,
 		})
 	}
@@ -2248,7 +2231,6 @@ func (h *AnalysisHandler) buildVisualizationNodePayload(c *gin.Context, analysis
 	}
 
 	nodeMap["status"] = analysisNode.Status
-	nodeMap["server_status"] = analysisNode.ServerStatus
 	// int64 主键统一转字符串，避免前端 JS 精度丢失。
 	nodeMap["analysis_id"] = strconv.FormatInt(analysisNode.AnalysisID, 10)
 	// 命令节点没有脚本，前端据此隐藏「Edit Script / Code」等依赖 script_id 的入口。
@@ -2801,7 +2783,6 @@ func (h *AnalysisHandler) RuntimeSnapshot(c *gin.Context) {
 		// RunningInfo:       h.resolveRunningInfo(c.Request.Context(), analysisItem, snapshot),
 		Status:  analysisItem.JobStatus,
 		IsCache: resolveAnalysisIsCache(analysisItem),
-		// ServerStatus: analysisItem.ServerStatus,
 	}
 
 	// 附带工作流可视化 DAG，并按 analysis_nodes 的运行态给每个节点补 runtime，
@@ -3063,7 +3044,6 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode, instancesByOwner map[
 			Name:           node.Name,
 			SampleID:       node.SampleID,
 			Status:         status,
-			ServerStatus:   node.ServerStatus,
 			CacheHit:       node.CacheHit,
 			ExitCode:       node.ExitCode,
 			ErrorMessage:   node.ErrorMessage,

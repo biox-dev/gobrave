@@ -398,8 +398,6 @@ definitions:
       script_id:
         example: "0"
         type: string
-      server_status:
-        type: string
       status:
         type: string
     type: object
@@ -422,8 +420,6 @@ definitions:
       request_param:
         additionalProperties: true
         type: object
-      server_status:
-        type: string
       status:
         type: string
       workflow_id:
@@ -464,8 +460,6 @@ definitions:
         type: object
       result:
         $ref: '#/definitions/handler.VisualizationResultResponse'
-      server_status:
-        type: string
       status:
         type: string
       summaries:
@@ -1323,8 +1317,6 @@ definitions:
         type: integer
       relation_type:
         type: string
-      server_status:
-        type: string
       title:
         type: string
       type:
@@ -1366,8 +1358,6 @@ definitions:
         type: string
       project_id:
         example: "0"
-        type: string
-      server_status:
         type: string
       session_id:
         description: SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。
@@ -1748,8 +1738,6 @@ definitions:
         type: integer
       running_info:
         $ref: '#/definitions/interfaces.DagRunningInfo'
-      server_status:
-        type: string
       status:
         type: string
       status_count:
@@ -2643,8 +2631,6 @@ definitions:
           取到的脚本名称（component_name 列）。只有显式 join 的查询才会填充，
           因此用 gorm:"-" 排除在 schema 之外，避免其他查询误选该列。
         type: string
-      server_status:
-        type: string
       session_id:
         description: SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。
         example: "0"
@@ -2680,8 +2666,6 @@ definitions:
         type: string
       project_id:
         example: "0"
-        type: string
-      server_status:
         type: string
       session_id:
         description: SessionID 只返回指定 Agent 会话创建的分析运行（0 表示不过滤）。

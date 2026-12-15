@@ -268,7 +268,6 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.AnalysisNode, timeout time.Duration) (runtimecontext.AnalysisNodeRunResult, error) {
 	if err := r.analysisSvc.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
 		"status":        dag.StatusReady,
-		"server_status": "",
 		"cache_hit":     false,
 		"rerun_reason":  "node rerun requested by agent tool",
 		"error_message": "",

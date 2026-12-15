@@ -23,8 +23,6 @@ type AnalysisQuey struct {
 
 	JobStatus string `json:"job_status,omitempty"`
 
-	ServerStatus string `json:"server_status,omitempty"`
-
 	CacheType *int `json:"cache_type,omitempty"`
 
 	SortBy string `json:"sort_by,omitempty"`
@@ -71,13 +69,6 @@ func (q *AnalysisQuey) GetJobStatus() string {
 	return strings.TrimSpace(q.JobStatus)
 }
 
-func (q *AnalysisQuey) GetServerStatus() string {
-	if q == nil {
-		return ""
-	}
-	return strings.TrimSpace(q.ServerStatus)
-}
-
 func (q *AnalysisQuey) GetSortColumn() string {
 	if q == nil {
 		return "created_at"
@@ -94,8 +85,6 @@ func (q *AnalysisQuey) GetSortColumn() string {
 		return "relation_id"
 	case "job_status":
 		return "job_status"
-	case "server_status":
-		return "server_status"
 	case "cache_type":
 		return "cache_type"
 	case "created_at":
