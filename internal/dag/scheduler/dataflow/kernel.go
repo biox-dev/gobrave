@@ -366,7 +366,6 @@ func (k *dataflowKernel) buildAnalysisNodePersistParams(ctx context.Context, req
 		ResolvedOutputs: cloneInputs(proc.ResolvedOut),
 		UpstreamIDs:     append([]string(nil), proc.UpstreamIDs...),
 		DownstreamIDs:   append([]string(nil), proc.Downstream...),
-		Executor:        strings.TrimSpace(proc.Executor),
 		Retry:           proc.Retry,
 		MaxRetry:        proc.MaxRetry,
 		RerunReason:     strings.TrimSpace(proc.RerunReason),

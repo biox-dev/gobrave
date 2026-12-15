@@ -576,9 +576,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	must(container.Provide(func(mgr *manager.ContainerManager) dagruntime.NodeContainerOperator {
 		return mgr
 	}))
-	// Register the DAG executor factory so all concrete executors
-	// (container, nextflow, local) are created once and resolved by name.
-	must(container.Provide(executor.NewFactory))
+	// Register the DAG container executor used by NodeDispatcher.
+	must(container.Provide(executor.NewContainerExecutor))
 
 	must(container.Provide(manager.NewOutboxDispatcher))
 	// Provide ContainerCreateWorker as its concrete type.

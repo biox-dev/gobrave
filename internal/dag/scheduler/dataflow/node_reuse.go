@@ -146,7 +146,6 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		"resolved_outputs": types.JSONMap{},
 		"output_file_ids":  types.JSONMap{},
 		"status":           dagruntime.StatusReady,
-		"executor":         probe.Executor,
 		"cache_hit":        false,
 		"command_md5":      probe.CommandMD5,
 		"params_md5":       probe.ParamsMD5,
@@ -167,7 +166,6 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 	existing.OutputPatterns = probe.OutputPatterns
 	existing.ResolvedOutputs = types.JSONMap{}
 	existing.OutputFileIDs = types.JSONMap{}
-	existing.Executor = probe.Executor
 	existing.CommandMD5 = probe.CommandMD5
 	existing.ParamsMD5 = probe.ParamsMD5
 	existing.RerunReason = reason

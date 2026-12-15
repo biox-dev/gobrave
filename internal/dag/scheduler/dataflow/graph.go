@@ -110,7 +110,6 @@ func (o *dataflowDagOrchestratorV3) buildGraphSpec(analysisID int64, dagDefiniti
 				Outputs:      dynamicToMap(resolveNodeField(node, "outputs")),
 				ResolvedIn:   dynamicToMap(resolveNodeField(node, "resolved_inputs")),
 				ResolvedOut:  dynamicToMap(resolveNodeField(node, "resolved_outputs")),
-				Executor:     strings.TrimSpace(dynamicToString(resolveNodeField(node, "executor"))),
 				Retry:        dynamicIntFromAny(resolveNodeField(node, "retry"), 0),
 				MaxRetry:     dynamicIntFromAny(resolveNodeField(node, "max_retry"), 3),
 				RerunReason:  strings.TrimSpace(dynamicToString(resolveNodeField(node, "rerun_reason"))),

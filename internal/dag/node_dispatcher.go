@@ -20,18 +20,18 @@ import (
 type NodeFailureCleanupFunc func(ctx context.Context, node *types.AnalysisNode)
 
 type NodeDispatcher struct {
-	runtime  *RuntimeEngine
-	repo     interfaces.AnalysisRepository
-	bus      event.Bus
-	factory  *executor.ExecuterFactory
-	cleanup  NodeFailureCleanupFunc
-	preparer prepare.NodeRuntimePreparer
+	runtime       *RuntimeEngine
+	repo          interfaces.AnalysisRepository
+	bus           event.Bus
+	containerExec *executor.ContainerExecutor
+	cleanup       NodeFailureCleanupFunc
+	preparer      prepare.NodeRuntimePreparer
 }
 
 func NewNodeDispatcher(
 	repo interfaces.AnalysisRepository,
 	bus event.Bus,
-	factory *executor.ExecuterFactory,
+	containerExec *executor.ContainerExecutor,
 	preparer prepare.NodeRuntimePreparer,
 	requestParser NodeRequestParser,
 	// cleanup NodeFailureCleanupFunc,
@@ -39,7 +39,7 @@ func NewNodeDispatcher(
 	runtime := NewRuntimeEngine(repo)
 	runtime.SetRequestParser(requestParser)
 
-	return &NodeDispatcher{runtime: runtime, repo: repo, bus: bus, factory: factory,
+	return &NodeDispatcher{runtime: runtime, repo: repo, bus: bus, containerExec: containerExec,
 		cleanup: nil, preparer: preparer}
 }
 
@@ -77,8 +77,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	// 真正的 running 由 NodeCompletionCoordinator 收到 ContainerStarted 事件后迁移。
 	// 只有同步执行器（非 deferred）在同一调用里跑完，才在这里补一次 running。
 	// TODO 这里都走到docker了，真正的runtime在 CreateByTemplateWithOptions
-	ex := d.factory.Resolve(node.Executor)
-	result, execErr := ex.Execute(ctx, node)
+	result, execErr := d.containerExec.Execute(ctx, node)
 	if execErr != nil {
 		// submitted -> failed 是状态机允许的迁移。
 		_, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, execErr.Error(), nil, nil, 0)
@@ -157,12 +156,11 @@ func (d *NodeDispatcher) Stop(ctx context.Context, node *types.AnalysisNode) (*e
 	if node == nil {
 		return nil, fmt.Errorf("analysis node is required")
 	}
-	if d.factory == nil {
-		return nil, fmt.Errorf("executor factory is required")
+	if d.containerExec == nil {
+		return nil, fmt.Errorf("container executor is required")
 	}
 	stopCtx := executor.WithAction(ctx, executor.ActionStop)
-	ex := d.factory.Resolve(node.Executor)
-	return ex.Execute(stopCtx, node)
+	return d.containerExec.Execute(stopCtx, node)
 }
 
 func (d *NodeDispatcher) publish(evt RuntimeEvent) {

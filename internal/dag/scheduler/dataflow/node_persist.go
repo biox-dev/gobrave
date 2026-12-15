@@ -296,7 +296,6 @@ func buildNodeSpec(script *types.Script, payload *DataflowAnalysisNodePersistPar
 		NodeName:        strings.TrimSpace(payload.NodeName),
 		SampleID:        strings.TrimSpace(payload.SampleID),
 		ScriptID:        scriptID,
-		Executor:        strings.TrimSpace(payload.Executor),
 		InputsPatterns:  nodebuild.ToJSONMap(payload.InputsPatterns),
 		ResolvedInputs:  nodebuild.ToJSONMap(payload.ResolvedInputs),
 		OutputPatterns:  nodebuild.ToJSONMap(payload.OutputPatterns),

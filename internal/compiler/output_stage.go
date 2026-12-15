@@ -46,7 +46,6 @@ func (b *RuntimeNodeBuilder) Build(ctx *CompileContext, state *NodeRuntimeState)
 		// 键与节点输入 name（脚本 form json 的 name）相同的项，而不是整份请求。
 		"request_param":           requestParam,
 		"input_validation_errors": state.InputErrors,
-		"executor":                fmt.Sprintf("%v", firstNonNil(ctx.Params["executor"], "")),
 		"max_retry":               state.MaxRetry,
 	}
 	if state.Kind == "sample" {

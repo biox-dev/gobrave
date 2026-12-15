@@ -1048,7 +1048,6 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		"resolved_outputs":         types.JSONMap{},
 		"output_file_ids":          types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
-		"executor":                 probe.Executor,
 		"cache_hit":                false,
 		"command_md5":              probe.CommandMD5,
 		"params_md5":               probe.ParamsMD5,
@@ -1084,7 +1083,6 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.OutputPatterns = probe.OutputPatterns
 	node.ResolvedOutputs = types.JSONMap{}
 	node.OutputFileIDs = types.JSONMap{}
-	node.Executor = probe.Executor
 	node.CommandMD5 = probe.CommandMD5
 	node.ParamsMD5 = probe.ParamsMD5
 	node.RerunReason = reason

@@ -21,7 +21,6 @@ type DataflowProcessSpec struct {
 	Outputs      map[string]any
 	ResolvedIn   map[string]any
 	ResolvedOut  map[string]any
-	Executor     string
 	Retry        int
 	MaxRetry     int
 	RerunReason  string
@@ -54,7 +53,6 @@ type DataflowAnalysisNodePersistParams struct {
 	RequestParam  map[string]any
 	UpstreamIDs   []string
 	DownstreamIDs []string
-	Executor      string
 	Retry         int
 	MaxRetry      int
 	RerunReason   string

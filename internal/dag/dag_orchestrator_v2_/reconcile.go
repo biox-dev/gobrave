@@ -354,7 +354,6 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 		"output_patterns":          probe.OutputPatterns,
 		"resolved_outputs":         types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
-		"executor":                 probe.Executor,
 		"cache_hit":                false,
 		"command_md5":              probe.CommandMD5,
 		"params_md5":               probe.ParamsMD5,
@@ -421,7 +420,6 @@ func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, r
 	existing.OutputPatterns = probe.OutputPatterns
 	existing.ResolvedOutputs = types.JSONMap{}
 	existing.Status = dagruntime.StatusReady
-	existing.Executor = probe.Executor
 	existing.CacheHit = false
 	existing.CommandMD5 = probe.CommandMD5
 	existing.ParamsMD5 = probe.ParamsMD5

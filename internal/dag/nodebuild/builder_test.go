@@ -30,7 +30,6 @@ func TestMaterializePersistsCanonicalLayout(t *testing.T) {
 		NodeID:         "align",
 		AnalysisNodeID: "node-align",
 		ScriptID:       42,
-		Executor:       "docker",
 		MaxRetry:       3,
 	}
 

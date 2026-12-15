@@ -443,7 +443,6 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 			// 避免用 "{}" 覆盖掉读取时的兼容回退。
 			RequestParam:           toJSONString(row["request_param"]),
 			Status:                 status,
-			Executor:               toString(row["executor"]),
 			Retry:                  intFromAny(row["retry"], 0),
 			MaxRetry:               intFromAny(row["max_retry"], 3),
 			CacheHit:               cacheHit,

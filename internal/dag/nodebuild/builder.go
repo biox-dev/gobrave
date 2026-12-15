@@ -37,8 +37,6 @@ type Spec struct {
 	SampleID string
 	// ScriptID is the resolved pipeline_components primary key.
 	ScriptID int64
-	// Executor selects the runtime backend (container, local, ...).
-	Executor string
 	// InputsPatterns declares input handles and their schemas.
 	InputsPatterns types.JSONMap
 	// ResolvedInputs holds the resolved input payload.
@@ -177,7 +175,6 @@ func Materialize(req MaterializeRequest) (*types.AnalysisNode, error) {
 		RequestParam:           requestParam,
 		InputHash:              inputHash,
 		Status:                 strings.TrimSpace(req.Status),
-		Executor:               req.Spec.Executor,
 		Retry:                  req.Spec.Retry,
 		MaxRetry:               req.Spec.MaxRetry,
 		CacheHit:               false,
@@ -218,7 +215,6 @@ func Probe(req ProbeRequest) (*types.AnalysisNode, error) {
 	probe := *req.Existing
 	probe.Name = req.Spec.NodeName
 	probe.SampleID = req.Spec.SampleID
-	probe.Executor = req.Spec.Executor
 	if req.Spec.ScriptID > 0 {
 		probe.ScriptID = req.Spec.ScriptID
 	}

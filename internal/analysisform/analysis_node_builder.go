@@ -45,8 +45,6 @@ type AnalysisNodeSpec struct {
 	RequestParam map[string]any
 	// Name 为空时回落到脚本名称。
 	Name string
-	// Executor 为空时为 local。
-	Executor string
 	// CreationSource 是节点来源（agent / script / scheduler），为空时按 script。
 	CreationSource string
 	// BaseDir 是存储根目录，用于推导节点工作目录（为空时用 "."）。
@@ -115,10 +113,6 @@ func NewAnalysisNodeFromScript(
 		resolvedInputs = built
 	}
 
-	executor := strings.TrimSpace(spec.Executor)
-	if executor == "" {
-		executor = "local"
-	}
 	creationSource := strings.TrimSpace(spec.CreationSource)
 	if creationSource == "" {
 		// 由脚本构建的节点默认归为 script 类型。
@@ -138,7 +132,6 @@ func NewAnalysisNodeFromScript(
 		ResolvedOutputs:        types.JSONMap{},
 		RequestParam:           "{}",
 		Status:                 nodeExecutionStatusReady,
-		Executor:               executor,
 		Retry:                  0,
 		MaxRetry:               3,
 		UpstreamIDs:            types.JSONSlice{},
@@ -191,7 +184,7 @@ type CommandNodeSpec struct {
 // NewAnalysisNodeFromCommand 由 Agent 会话的「容器模板 + 语言 + 脚本正文」构建一个尚未落库的命令节点。
 //
 // 与脚本节点共用同一套派生口径：工作目录仍为 joinNodeWorkspace(...)，其余路径由它派生，
-// 状态 ready、executor container，运行 / 停止完全复用通用节点链路。
+// 状态 ready，运行 / 停止完全复用通用节点链路。
 func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, error) {
 	if spec.ProjectID <= 0 {
 		return nil, fmt.Errorf("project id is required")
@@ -228,7 +221,6 @@ func NewAnalysisNodeFromCommand(spec CommandNodeSpec) (*types.AnalysisNode, erro
 		ResolvedOutputs:        types.JSONMap{},
 		RequestParam:           "{}",
 		Status:                 nodeExecutionStatusReady,
-		Executor:               "container",
 		Retry:                  0,
 		MaxRetry:               3,
 		UpstreamIDs:            types.JSONSlice{},

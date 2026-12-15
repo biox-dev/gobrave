@@ -443,7 +443,6 @@ type AnalysisNode struct {
 	ServerStatus           string    `json:"server_status" gorm:"column:server_status;type:varchar(64)"`
 	PID                    int       `json:"pid" gorm:"column:pid"`
 	JobID                  string    `json:"job_id" gorm:"column:job_id;type:varchar(255)"`
-	Executor               string    `json:"executor" gorm:"column:executor;type:varchar(64)"`
 	Retry                  int       `json:"retry" gorm:"column:retry;default:0"`
 	MaxRetry               int       `json:"max_retry" gorm:"column:max_retry;default:3"`
 	ExitCode               int       `json:"exit_code" gorm:"column:exit_code"`

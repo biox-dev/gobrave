@@ -30,7 +30,6 @@ func dynamicNodeSpecFromRow(nodeID string, scriptID int64, row map[string]any) *
 		NodeName:              dynamicToString(row["node_name"]),
 		SampleID:              dynamicToString(row["sample_id"]),
 		ScriptID:              scriptID,
-		Executor:              dynamicToString(row["executor"]),
 		InputsPatterns:        dynamicToJSONMap(row["inputs_patterns"]),
 		ResolvedInputs:        dynamicToJSONMap(row["resolved_inputs"]),
 		OutputPatterns:        dynamicToJSONMap(row["output_patterns"]),

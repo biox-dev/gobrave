@@ -188,7 +188,6 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 		ProjectID:    node.ProjectID,
 		RequestParam: effectiveRequestParam,
 		Name:         node.Name,
-		Executor:     node.Executor,
 		BaseDir:      r.storageBaseDir(),
 	})
 	if err != nil {

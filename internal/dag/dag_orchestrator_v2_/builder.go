@@ -81,7 +81,6 @@ func (b *NodeBuilder) Materialize(req MaterializeRequest) (*types.AnalysisNode, 
 		OutputPatterns:         cloneJSONMap(req.Spec.OutputPatterns),
 		ResolvedOutputs:        cloneJSONMap(req.Spec.ResolvedOutputs),
 		Status:                 req.Status,
-		Executor:               req.Spec.Executor,
 		Retry:                  req.Spec.Retry,
 		MaxRetry:               req.Spec.MaxRetry,
 		CacheHit:               false,
@@ -115,7 +114,6 @@ func (b *NodeBuilder) Probe(req ProbeRequest) *types.AnalysisNode {
 	probe := *req.Existing
 	probe.Name = req.Spec.NodeName
 	probe.SampleID = req.Spec.SampleID
-	probe.Executor = req.Spec.Executor
 	if req.ScriptID > 0 {
 		probe.ScriptID = req.ScriptID
 	}

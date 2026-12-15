@@ -221,8 +221,6 @@ type analysisControllerRequest struct {
 	Name string `json:"name"`
 	// CacheType 是缓存策略，仅流程分析使用（analysis.cache_type）。
 	CacheType int `json:"cache_type"`
-	// Executor 是脚本节点的执行器，为空时按 local 处理。
-	Executor string `json:"executor"`
 	// Scheduler selects which registered orchestrator advances this analysis. It
 	// is persisted as analysis.scheduler_mode; empty falls back to
 	// types.DefaultSchedulerMode (dynamic).
@@ -582,13 +580,11 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 	if nodeName == "" {
 		nodeName = strconv.FormatInt(scriptIDInt, 10)
 	}
-	executorName := strings.TrimSpace(req.Executor)
 	// 预览与保存共用同一次构建：request_param 为空时不解析参数，节点 ResolvedInputs 为空。
 	built, err := analysisform.NewAnalysisNodeFromScript(c.Request.Context(), h.dataService, h.workflowService, script, analysisform.AnalysisNodeSpec{
 		ProjectID:      projectID,
 		Name:           nodeName,
 		RequestParam:   req.RequestParam,
-		Executor:       executorName,
 		CreationSource: analysisform.NodeCreationSourceScript,
 		BaseDir:        standaloneStorageBaseDir(h.config),
 	})
@@ -629,7 +625,6 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 			// "params":           node.Params,
 			"request_param": node.RequestParam,
 			"status":        node.Status,
-			// "executor":         node.Executor,
 			// "cache_dir":        node.CacheDir,
 			"retry":     node.Retry,
 			"max_retry": node.MaxRetry,

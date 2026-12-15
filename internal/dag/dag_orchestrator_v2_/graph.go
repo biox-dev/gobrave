@@ -22,8 +22,6 @@ type NodeSpec struct {
 	SampleID string
 	// ScriptID is the component id of the script to execute.
 	ScriptID string
-	// Executor selects the runtime backend (container, local, nextflow...).
-	Executor string
 	// InputsPatterns declares input handles and their schemas.
 	InputsPatterns types.JSONMap
 	// ResolvedInputs holds the statically resolved input payload.
@@ -127,7 +125,6 @@ func newNodeSpec(row map[string]any) *NodeSpec {
 		NodeName:              trimmed(row["node_name"]),
 		SampleID:              trimmed(row["sample_id"]),
 		ScriptID:              trimmed(row["script_id"]),
-		Executor:              trimmed(row["executor"]),
 		InputsPatterns:        toJSONMap(row["inputs_patterns"]),
 		ResolvedInputs:        toJSONMap(row["resolved_inputs"]),
 		OutputPatterns:        toJSONMap(row["output_patterns"]),
