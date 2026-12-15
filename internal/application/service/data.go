@@ -1044,7 +1044,21 @@ func (s *dataService) UploadFileToDataset(
 	if origName == "" || origName == "." || origName == string(filepath.Separator) {
 		origName = "upload"
 	}
-	destPath := filepath.Join(destDir, time.Now().Format("20060102150405")+"_"+origName)
+	destPath := filepath.Join(destDir, origName)
+
+	// 不添加时间戳前缀，直接使用原文件名；同名文件已存在时返回冲突错误。
+	if _, statErr := os.Stat(destPath); statErr == nil {
+		return nil, apperrors.NewConflictError("a file with the same name already exists")
+	} else if !os.IsNotExist(statErr) {
+		return nil, statErr
+	}
+	existing, err := s.dataRepo.GetFileByPathAndDatasetID(ctx, destPath, datasetID)
+	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if existing != nil {
+		return nil, apperrors.NewConflictError("a file with the same name already exists")
+	}
 
 	dst, err := os.Create(destPath)
 	if err != nil {
