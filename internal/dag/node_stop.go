@@ -126,11 +126,16 @@ func (s *NodeStopSweeper) MarkNodesStopped(ctx context.Context, analysisID int64
 		if IsTerminalStatus(node.Status) {
 			continue
 		}
+		durationSeconds := int64(0)
+		if node.StartedAt != nil && now.After(*node.StartedAt) {
+			durationSeconds = int64(now.Sub(*node.StartedAt) / time.Second)
+		}
 		if err := s.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-			"status":        StatusStopped,
-			"server_status": "stopped",
-			"error_message": reason,
-			"finished_at":   now,
+			"status":           StatusStopped,
+			"server_status":    "stopped",
+			"error_message":    reason,
+			"finished_at":      now,
+			"duration_seconds": durationSeconds,
 		}); err != nil {
 			return err
 		}

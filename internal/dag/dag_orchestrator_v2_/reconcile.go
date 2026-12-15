@@ -363,6 +363,7 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 		"exit_code":                0,
 		"started_at":               nil,
 		"finished_at":              nil,
+		"duration_seconds":         0,
 		"output_validation_errors": types.JSONSlice{},
 	}
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, existing.AnalysisNodeID, updates); err != nil {
@@ -385,14 +386,15 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 
 	attempt := node.Retry + 1
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":        dagruntime.StatusReady,
-		"retry":         attempt,
-		"cache_hit":     false,
-		"error_message": "",
-		"exit_code":     0,
-		"started_at":    nil,
-		"finished_at":   nil,
-		"rerun_reason":  retryReason(attempt, node.MaxRetry),
+		"status":           dagruntime.StatusReady,
+		"retry":            attempt,
+		"cache_hit":        false,
+		"error_message":    "",
+		"exit_code":        0,
+		"started_at":       nil,
+		"finished_at":      nil,
+		"duration_seconds": 0,
+		"rerun_reason":     retryReason(attempt, node.MaxRetry),
 	}); err != nil {
 		return fmt.Errorf("schedule node retry failed: %w", err)
 	}
@@ -403,8 +405,7 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 	node.ErrorMessage = ""
 	node.StartedAt = nil
 	node.FinishedAt = nil
-	node.RerunReason = retryReason(attempt, node.MaxRetry)
-
+	node.DurationSeconds = 0
 	delete(r.settled, node.NodeID)
 	return nil
 }
@@ -429,5 +430,6 @@ func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, r
 	existing.ExitCode = 0
 	existing.StartedAt = nil
 	existing.FinishedAt = nil
+	existing.DurationSeconds = 0
 	existing.OutputValidationErrors = types.JSONSlice{}
 }

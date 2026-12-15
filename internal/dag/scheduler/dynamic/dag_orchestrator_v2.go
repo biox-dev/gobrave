@@ -887,11 +887,12 @@ func (o *dynamicDagOrchestratorV2) markNodeAborted(ctx context.Context, node *ty
 		return nil
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":        dagruntime.StatusSkipped,
-		"error_message": dynamicAbortReason,
-		"started_at":    nil,
-		"finished_at":   time.Now().UTC(),
-		"exit_code":     0,
+		"status":           dagruntime.StatusSkipped,
+		"error_message":    dynamicAbortReason,
+		"started_at":       nil,
+		"finished_at":      time.Now().UTC(),
+		"duration_seconds": 0,
+		"exit_code":        0,
 	}); err != nil {
 		return err
 	}
@@ -951,11 +952,12 @@ func (o *dynamicDagOrchestratorV2) demoteNodeToPending(ctx context.Context, node
 		return nil
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":        dagruntime.StatusPending,
-		"started_at":    nil,
-		"finished_at":   nil,
-		"error_message": "",
-		"exit_code":     0,
+		"status":           dagruntime.StatusPending,
+		"started_at":       nil,
+		"finished_at":      nil,
+		"duration_seconds": 0,
+		"error_message":    "",
+		"exit_code":        0,
 	}); err != nil {
 		return err
 	}
@@ -1055,6 +1057,7 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		"exit_code":                0,
 		"started_at":               nil,
 		"finished_at":              nil,
+		"duration_seconds":         0,
 		"output_validation_errors": types.JSONSlice{},
 	}); err != nil {
 		return err
@@ -1089,6 +1092,7 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.ExitCode = 0
 	node.StartedAt = nil
 	node.FinishedAt = nil
+	node.DurationSeconds = 0
 	node.OutputValidationErrors = types.JSONSlice{}
 	node.CacheHit = false
 	node.Status = dagruntime.StatusReady

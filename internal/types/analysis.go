@@ -428,40 +428,44 @@ type AnalysisNode struct {
 	// ScriptName 不是 analysis_nodes 的列，而是按 ScriptID join pipeline_components
 	// 取到的脚本名称（component_name 列）。只有显式 join 的查询才会填充，
 	// 因此用 gorm:"-" 排除在 schema 之外，避免其他查询误选该列。
-	ScriptName             string     `json:"script_name" gorm:"-"`
-	InputsPatterns         JSONMap    `json:"inputs_patterns" gorm:"column:inputs_patterns;type:json"`
-	ResolvedInputs         JSONMap    `json:"resolved_inputs" gorm:"column:resolved_inputs;type:json"`
-	OutputPatterns         JSONMap    `json:"output_patterns" gorm:"column:output_patterns;type:json"`
-	ResolvedOutputs        JSONMap    `json:"resolved_outputs" gorm:"column:resolved_outputs;type:json"`
-	OutputFileIDs          JSONMap    `json:"output_file_ids" gorm:"column:output_file_ids;type:json"` // 输出句柄 -> go_file id，供下游文件选择输入还原为 {"files": "<id>"}
-	RequestParam           string     `json:"request_param" gorm:"column:request_param;type:longtext"`
-	CPU                    int        `json:"cpu" gorm:"column:cpu"`
-	Memory                 string     `json:"memory" gorm:"column:memory;type:varchar(64)"`
-	Disk                   string     `json:"disk" gorm:"column:disk;type:varchar(64)"`
-	GPU                    int        `json:"gpu" gorm:"column:gpu"`
-	Status                 string     `json:"status" gorm:"column:status;type:varchar(64);index:idx_analysis_nodes_analysis_id_status,priority:2"`
-	ServerStatus           string     `json:"server_status" gorm:"column:server_status;type:varchar(64)"`
-	PID                    int        `json:"pid" gorm:"column:pid"`
-	JobID                  string     `json:"job_id" gorm:"column:job_id;type:varchar(255)"`
-	Executor               string     `json:"executor" gorm:"column:executor;type:varchar(64)"`
-	Retry                  int        `json:"retry" gorm:"column:retry;default:0"`
-	MaxRetry               int        `json:"max_retry" gorm:"column:max_retry;default:3"`
-	ExitCode               int        `json:"exit_code" gorm:"column:exit_code"`
-	ErrorMessage           string     `json:"error_message" gorm:"column:error_message;type:text"`
-	RerunReason            string     `json:"rerun_reason" gorm:"column:rerun_reason;type:text"`
-	InputHash              string     `json:"input_hash" gorm:"column:input_hash;type:varchar(255)"`
-	CacheHit               bool       `json:"cache_hit" gorm:"column:cache_hit"`
-	UpstreamIDs            JSONSlice  `json:"upstream_ids" gorm:"column:upstream_ids;type:json"`
-	DownstreamIDs          JSONSlice  `json:"downstream_ids" gorm:"column:downstream_ids;type:json"`
-	InputValidationErrors  JSONSlice  `json:"input_validation_errors" gorm:"column:input_validation_errors;type:json"`
-	OutputValidationErrors JSONSlice  `json:"output_validation_errors" gorm:"column:output_validation_errors;type:json"`
-	CommandMD5             string     `json:"command_md5" gorm:"column:command_md5;type:varchar(64)"`
-	ParamsMD5              string     `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
-	CreationSource         string     `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
-	StartedAt              *time.Time `json:"started_at" gorm:"column:started_at"`
-	FinishedAt             *time.Time `json:"finished_at" gorm:"column:finished_at"`
-	CreatedAt              time.Time  `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt              time.Time  `json:"updated_at" gorm:"column:updated_at"`
+	ScriptName             string    `json:"script_name" gorm:"-"`
+	InputsPatterns         JSONMap   `json:"inputs_patterns" gorm:"column:inputs_patterns;type:json"`
+	ResolvedInputs         JSONMap   `json:"resolved_inputs" gorm:"column:resolved_inputs;type:json"`
+	OutputPatterns         JSONMap   `json:"output_patterns" gorm:"column:output_patterns;type:json"`
+	ResolvedOutputs        JSONMap   `json:"resolved_outputs" gorm:"column:resolved_outputs;type:json"`
+	OutputFileIDs          JSONMap   `json:"output_file_ids" gorm:"column:output_file_ids;type:json"` // 输出句柄 -> go_file id，供下游文件选择输入还原为 {"files": "<id>"}
+	RequestParam           string    `json:"request_param" gorm:"column:request_param;type:longtext"`
+	CPU                    int       `json:"cpu" gorm:"column:cpu"`
+	Memory                 string    `json:"memory" gorm:"column:memory;type:varchar(64)"`
+	Disk                   string    `json:"disk" gorm:"column:disk;type:varchar(64)"`
+	GPU                    int       `json:"gpu" gorm:"column:gpu"`
+	Status                 string    `json:"status" gorm:"column:status;type:varchar(64);index:idx_analysis_nodes_analysis_id_status,priority:2"`
+	ServerStatus           string    `json:"server_status" gorm:"column:server_status;type:varchar(64)"`
+	PID                    int       `json:"pid" gorm:"column:pid"`
+	JobID                  string    `json:"job_id" gorm:"column:job_id;type:varchar(255)"`
+	Executor               string    `json:"executor" gorm:"column:executor;type:varchar(64)"`
+	Retry                  int       `json:"retry" gorm:"column:retry;default:0"`
+	MaxRetry               int       `json:"max_retry" gorm:"column:max_retry;default:3"`
+	ExitCode               int       `json:"exit_code" gorm:"column:exit_code"`
+	ErrorMessage           string    `json:"error_message" gorm:"column:error_message;type:text"`
+	RerunReason            string    `json:"rerun_reason" gorm:"column:rerun_reason;type:text"`
+	InputHash              string    `json:"input_hash" gorm:"column:input_hash;type:varchar(255)"`
+	CacheHit               bool      `json:"cache_hit" gorm:"column:cache_hit"`
+	UpstreamIDs            JSONSlice `json:"upstream_ids" gorm:"column:upstream_ids;type:json"`
+	DownstreamIDs          JSONSlice `json:"downstream_ids" gorm:"column:downstream_ids;type:json"`
+	InputValidationErrors  JSONSlice `json:"input_validation_errors" gorm:"column:input_validation_errors;type:json"`
+	OutputValidationErrors JSONSlice `json:"output_validation_errors" gorm:"column:output_validation_errors;type:json"`
+	CommandMD5             string    `json:"command_md5" gorm:"column:command_md5;type:varchar(64)"`
+	ParamsMD5              string    `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
+	CreationSource         string    `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
+	// DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：
+	// 有容器起止时间时优先取容器真实运行时长，否则取 started_at -> finished_at。
+	// 未运行/未结束以及历史数据为 0。
+	DurationSeconds int64      `json:"duration_seconds" gorm:"column:duration_seconds;type:bigint;default:0"`
+	StartedAt       *time.Time `json:"started_at" gorm:"column:started_at"`
+	FinishedAt      *time.Time `json:"finished_at" gorm:"column:finished_at"`
+	CreatedAt       time.Time  `json:"created_at" gorm:"column:created_at"`
+	UpdatedAt       time.Time  `json:"updated_at" gorm:"column:updated_at"`
 
 	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
 	// 在读取时注入；节点目录由它 + 本行的自身字段推导（见 Dir），

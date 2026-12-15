@@ -137,25 +137,24 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		reason = "node cache invalidated"
 	}
 	if err := r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, existing.AnalysisNodeID, map[string]any{
-		"node_name":                probe.Name,
-		"sample_id":                probe.SampleID,
-		"script_id":                probe.ScriptID,
-		"inputs_patterns":          probe.InputsPatterns,
-		"resolved_inputs":          probe.ResolvedInputs,
-		"output_patterns":          probe.OutputPatterns,
-		"resolved_outputs":         types.JSONMap{},
-		"output_file_ids":          types.JSONMap{},
-		"status":                   dagruntime.StatusReady,
-		"executor":                 probe.Executor,
-		"cache_hit":                false,
-		"command_md5":              probe.CommandMD5,
-		"params_md5":               probe.ParamsMD5,
-		"rerun_reason":             reason,
-		"error_message":            "",
-		"exit_code":                0,
-		"started_at":               nil,
-		"finished_at":              nil,
-		"output_validation_errors": types.JSONSlice{},
+		"node_name":        probe.Name,
+		"sample_id":        probe.SampleID,
+		"script_id":        probe.ScriptID,
+		"inputs_patterns":  probe.InputsPatterns,
+		"resolved_inputs":  probe.ResolvedInputs,
+		"output_patterns":  probe.OutputPatterns,
+		"resolved_outputs": types.JSONMap{},
+		"output_file_ids":  types.JSONMap{},
+		"status":           dagruntime.StatusReady,
+		"executor":         probe.Executor,
+		"cache_hit":        false,
+		"command_md5":      probe.CommandMD5,
+		"params_md5":       probe.ParamsMD5,
+		"rerun_reason":     reason,
+		"error_message":    "",
+		"exit_code":        0,
+		"started_at":       nil,
+		"finished_at":      nil, "duration_seconds": 0, "output_validation_errors": types.JSONSlice{},
 	}); err != nil {
 		return err
 	}
@@ -176,6 +175,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 	existing.ExitCode = 0
 	existing.StartedAt = nil
 	existing.FinishedAt = nil
+	existing.DurationSeconds = 0
 	existing.OutputValidationErrors = types.JSONSlice{}
 	existing.CacheHit = false
 	existing.Status = dagruntime.StatusReady

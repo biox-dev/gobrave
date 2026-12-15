@@ -228,12 +228,18 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 	// )
 
 	if _, execErr := o.dispatcher.Stop(context.Background(), node); execErr != nil {
+		now := time.Now().UTC()
+		durationSeconds := int64(0)
+		if node.StartedAt != nil && now.After(*node.StartedAt) {
+			durationSeconds = int64(now.Sub(*node.StartedAt) / time.Second)
+		}
 		_ = o.repo.UpdateAnalysisNodeByAnalysisNodeID(context.Background(), node.AnalysisNodeID, map[string]any{
-			"status":        dagruntime.StatusFailed,
-			"server_status": "stopped",
-			"error_message": fmt.Sprintf("node stop failed: %v", execErr),
-			"finished_at":   time.Now().UTC(),
-			"updated_at":    time.Now().UTC(),
+			"status":           dagruntime.StatusFailed,
+			"server_status":    "stopped",
+			"error_message":    fmt.Sprintf("node stop failed: %v", execErr),
+			"finished_at":      now,
+			"duration_seconds": durationSeconds,
+			"updated_at":       now,
 		})
 		return execErr
 	}

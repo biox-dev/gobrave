@@ -400,11 +400,12 @@ func (o *dagOrchestrator) prepareNodesForResume(ctx context.Context, analysisID 
 			continue
 		}
 		if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-			"status":        targetStatus,
-			"started_at":    nil,
-			"finished_at":   nil,
-			"error_message": nil,
-			"exit_code":     0,
+			"status":           targetStatus,
+			"started_at":       nil,
+			"finished_at":      nil,
+			"duration_seconds": 0,
+			"error_message":    nil,
+			"exit_code":        0,
 		}); err != nil {
 			return err
 		}

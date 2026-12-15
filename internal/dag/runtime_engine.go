@@ -146,9 +146,10 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 			if !isSuccessNodeStatus(upstream) {
 				canRun = false
 				_ = e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-					"status":        StatusSkipped,
-					"finished_at":   time.Now().UTC(),
-					"error_message": fmt.Sprintf("upstream node %s ended with status %s", upstream.NodeID, upstreamStatus),
+					"status":           StatusSkipped,
+					"finished_at":      time.Now().UTC(),
+					"duration_seconds": 0,
+					"error_message":    fmt.Sprintf("upstream node %s ended with status %s", upstream.NodeID, upstreamStatus),
 				})
 				break
 			}
@@ -194,6 +195,10 @@ func (e *RuntimeEngine) MarkNodeRunning(ctx context.Context, analysisNodeID int6
 	return node, nil
 }
 
+// CompleteNode 把节点收敛到终态。
+//
+// durationSeconds 是调用方测得的本次运行耗时（秒），<=0 时按节点的
+// started_at 到现在自动计算；节点从未开始运行（started_at 为空）时记为 0。
 func (e *RuntimeEngine) CompleteNode(
 	ctx context.Context,
 	analysisNodeID int64,
@@ -203,6 +208,7 @@ func (e *RuntimeEngine) CompleteNode(
 	errorMessage string,
 	outputValidationErrors []string,
 	outputFileIDs map[string]string,
+	durationSeconds int64,
 ) (*types.AnalysisNode, error) {
 	node, err := e.repo.GetAnalysisNodeByID(ctx, analysisNodeID)
 	if err != nil {
@@ -216,11 +222,19 @@ func (e *RuntimeEngine) CompleteNode(
 		return nil, err
 	}
 
+	now := time.Now().UTC()
+	if durationSeconds <= 0 && node.StartedAt != nil {
+		durationSeconds = nodeRunDurationSeconds(*node.StartedAt, now)
+	}
+	if durationSeconds < 0 {
+		durationSeconds = 0
+	}
 	updates := map[string]any{
-		"status":        status,
-		"exit_code":     exitCode,
-		"finished_at":   time.Now().UTC(),
-		"error_message": nil,
+		"status":           status,
+		"exit_code":        exitCode,
+		"finished_at":      now,
+		"duration_seconds": durationSeconds,
+		"error_message":    nil,
 	}
 	if status == StatusFailed {
 		if strings.TrimSpace(errorMessage) == "" {

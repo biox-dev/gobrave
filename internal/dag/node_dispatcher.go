@@ -81,7 +81,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	result, execErr := ex.Execute(ctx, node)
 	if execErr != nil {
 		// submitted -> failed 是状态机允许的迁移。
-		_, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, execErr.Error(), nil, nil)
+		_, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, execErr.Error(), nil, nil, 0)
 		d.runCleanup(ctx, node)
 		d.publish(RuntimeEvent{
 			Name:           EventNodeFailed,
@@ -129,6 +129,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 		result.ErrorMessage,
 		nil,
 		nil,
+		0,
 	)
 	if err != nil {
 		return fmt.Errorf("complete node failed: %w", err)
