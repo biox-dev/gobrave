@@ -258,6 +258,9 @@ func RegisterContainerRoutes(r *gin.RouterGroup, handler *handler.ContainerHandl
 	r.POST("/container/template-spec/list-by-page", handler.PageContainerTemplateSpec)
 
 	r.POST("/container/app-session/create", handler.CreateAppSession)
+	// WebSocket：xterm.js -> Go -> kubectl exec -it / docker exec -it
+	// 临时打开运行中 AppSession 容器的交互式终端（不改变会话/容器生命周期）。
+	r.GET("/container/app-session/:appSessionId/terminal", handler.AppSessionTerminal)
 	r.POST("/container/app-session/create-by-analysis-node", handler.CreateAppSessionByAnalysisNode)
 	r.POST("/container/app-session/start", handler.StartAppSession)
 	r.POST("/container/app-session/stop", handler.StopAppSession)

@@ -22,6 +22,7 @@ import (
 
 type ContainerHandler struct {
 	containerService interfaces.ContainerService
+	containerRepo    interfaces.ContainerRepository
 	projectService   interfaces.ProjectService
 	analysisService  interfaces.AnalysisService
 	workflowService  interfaces.WorkflowService
@@ -67,6 +68,7 @@ type runtimeMonitoringSnapshotItem struct {
 }
 
 func NewContainerHandler(containerService interfaces.ContainerService,
+	containerRepo interfaces.ContainerRepository,
 	projectService interfaces.ProjectService,
 	analysisService interfaces.AnalysisService, workflowService interfaces.WorkflowService,
 	containerManager *manager.ContainerManager,
@@ -75,6 +77,7 @@ func NewContainerHandler(containerService interfaces.ContainerService,
 	cfg *config.Config) *ContainerHandler {
 	return &ContainerHandler{
 		containerService: containerService,
+		containerRepo:    containerRepo,
 		analysisService:  analysisService,
 		projectService:   projectService,
 		workflowService:  workflowService,
