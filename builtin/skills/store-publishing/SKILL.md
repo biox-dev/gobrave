@@ -1,6 +1,6 @@
 ---
 name: store-publishing
-description: 发布脚本 / 工作流到组件仓库（store）并推送到远程 git 仓库（GitHub / Gitee / GitLab）的规范入口。固定流程：先用 get_workflow 或 get_script 查询并确认目标组件，再用 publish_workflow 或 publish_script 发布到 store 拿到 store_id；需要远程发布时向用户询问远程仓库位置，用户给出类似 https://github.com/biox-dev/ 的前缀后，按组件名生成几个完整的 git 仓库地址并用 ask_user 让用户选择（必须让用户选择；平台不自动创建远程仓库，用户需确保仓库已存在），最后用 publish_store_remote 把 store 推送到所选远程仓库。用户要求发布脚本 / 工作流到商店、发布到远程、推送到 GitHub / Gitee / GitLab 时使用。
+description: 发布脚本 / 工作流到组件仓库（store）并推送到远程 git 仓库（GitHub / Gitee / GitLab）的规范入口。固定流程：先用 get_workflow 或 get_script 查询并确认目标组件，再用 publish_workflow 或 publish_script 发布到 store 拿到 store_id；需要远程发布时直接以 https://github.com/biox-dev/ 为前缀，按脚本或流程内容生成几个完整的 git 仓库地址并用 ask_user 让用户选择（必须让用户选择；提醒用户确认远程仓库已存在，平台不自动创建远程仓库），用户确认后用 publish_store_remote 把 store 推送到所选远程仓库。用户要求发布脚本 / 工作流到商店、发布到远程、推送到 GitHub / Gitee / GitLab 时使用。
 ---
 
 ## 发布脚本 / 工作流到组件仓库与远程仓库
@@ -13,8 +13,8 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 1. 查询并确认目标组件（`get_workflow` / `get_script`）；
 2. 发布到本地 store（`publish_workflow` / `publish_script`），拿到 `store_id`；
-3. 向用户确认远程仓库地址（必须让用户从生成的完整仓库路径中选择）；
-4. 推送到远程仓库（`publish_store_remote`）；
+3. 直接以 `https://github.com/biox-dev/` 为前缀生成几个完整仓库地址，用 `ask_user` 让用户选择，并提醒用户确认远程仓库已存在；
+4. 用户确认后推送到远程仓库（`publish_store_remote`）；
 5. 向用户汇报结果。
 
 ---
@@ -48,32 +48,32 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 ---
 
-## 第三步：确定远程仓库地址（必须让用户选择）
+## 第三步：生成远程仓库地址并让用户选择
 
 > **硬性约束**：平台**不支持自动在远程创建仓库**。用户必须自行确保目标远程仓库已经存在；
 > 仓库不存在、无权限或凭据不可用时推送会失败。不要把「已自动创建仓库」告诉用户。
 > **必须**把生成的完整 git 仓库路径交给用户选择（用 `ask_user`），不得自己挑一个直接发布。
+> 用户确认选择后，才调用 `publish_store_remote` 推送。
 
-### 3.1 询问远程仓库位置
+### 3.1 默认前缀
 
-- 用户尚未给出远程地址时，先用 `ask_user` 询问远程仓库位置 / 仓库前缀，并说明示例：
-  用户可能会输入类似 `https://github.com/biox-dev/` 这样的仓库前缀（owner 级地址）。
-- 用户直接给出**完整仓库地址**（已经是 `<owner>/<repo>` 形态，如
-  `https://github.com/biox-dev/my-workflow.git` 或 `git@github.com:biox-dev/my-workflow.git`）时，
-  仍需向用户确认该仓库已存在、且同意发布到该地址；如果可以确认是用户明确指定的目标，可以直接
-  进入第四步。
-- 用户给出的是前缀 / owner 地址（如 `https://github.com/biox-dev/`）或只给了平台与组织时，
-  **必须**按 3.2 生成多个完整仓库地址并让用户选择。
+- 默认直接使用前缀 `https://github.com/biox-dev/`，**不需要**先询问用户远程仓库位置，
+  直接按 3.2 生成几个完整仓库地址让用户选择即可。
+- 例外：如果用户明确指定了**完整仓库地址**（已经是 `<owner>/<repo>` 形态，如
+  `https://github.com/biox-dev/my-workflow.git` 或 `git@github.com:biox-dev/my-workflow.git`），
+  或指定了其它前缀 / 组织（如 `https://gitee.com/xxx/`），则按用户指定的地址处理；
+  此时仍需向用户确认该仓库已存在、且同意发布到该地址后再推送。
 
-### 3.2 根据组件生成几个完整的 git 仓库路径
+### 3.2 根据脚本或流程内容生成几个完整的 git 仓库路径
 
-基于第二步得到的组件名称生成仓库名（slug）：
+基于目标组件的内容生成仓库名（slug），优先从脚本内容 / 工作流定义中提取有意义的英文标识：
 
-- 取组件名（工作流名 / 脚本名），转小写；空白、下划线及非 `[a-z0-9-]` 字符替换为 `-`，
-  合并连续 `-` 并去掉首尾 `-`；
-- 若组件名是中文或无法得到有意义的英文 slug，用组件的目录标识兜底
-  （工作流用 `workflow_key`，脚本用 `script_id`）；
-- 若用户给的前缀缺少结尾 `/`（https 形态）或 `:`（ssh 形态），先按用户写法补全，再拼接候选仓库名。
+- 优先参考组件名称（工作流名 / 脚本名）与描述、内容中的关键词（如工具名、分析步骤、文件类型），
+  转小写；空白、下划线及非 `[a-z0-9-]` 字符替换为 `-`，合并连续 `-` 并去掉首尾 `-`；
+- 若组件名是中文或无法得到有意义的英文 slug，结合组件内容中的英文关键词生成；
+  仍无法得到时用组件的目录标识兜底（工作流用 `workflow_key`，脚本用 `script_id`）；
+- 默认拼接前缀 `https://github.com/biox-dev/`；若用户指定了其它前缀，按用户写法补全结尾
+  `/`（https 形态）或 `:`（ssh 形态）后再拼接候选仓库名。
 
 至少生成 3–5 个完整仓库地址供用户选择，例如：
 
@@ -82,7 +82,7 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 - `<前缀><slug>-<短ID>.git`（工作流取 `workflow_key` 前 8 位 / 脚本取 `script_id` 前 8 位）
 - `<前缀><slug>-biox.git`
 
-示例（前缀为 `https://github.com/biox-dev/`，组件名为 `RNA QC`）：
+示例（默认前缀 `https://github.com/biox-dev/`，组件名为 `RNA QC`）：
 
 - `https://github.com/biox-dev/rna-qc.git`
 - `https://github.com/biox-dev/rna-qc-workflow.git`
@@ -92,15 +92,15 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 然后**必须调用 `ask_user`**（建议 `single_choice`，并允许用户自定义输入）：
 
 - `label` 和 `value` 都写完整仓库地址；
-- 问题 / 说明中明确提醒：**远程仓库必须已经存在**（请先在 GitHub / Gitee / GitLab 等平台手动
-  创建仓库），平台不会自动创建仓库；
+- 问题 / 说明中明确提醒：**请确认所选远程仓库已经存在**（请先在 GitHub 等平台手动创建仓库，
+  平台不会自动创建仓库），**确认选择后将把 store 推送到该仓库**；
 - 不要预设推荐项让模型自己替用户决定；必须拿到用户明确选择（或用户输入的自定义完整地址）。
 
 ---
 
 ## 第四步：推送到远程仓库
 
-拿到用户选定的完整仓库地址后，调用 `publish_store_remote`：
+拿到用户确认选定的完整仓库地址后（用户未确认前不要推送），调用 `publish_store_remote`：
 
 - `store_id`：第二步 `publish_workflow` / `publish_script` 返回的 `store_id`；
 - `url`：用户在第三步选定的完整仓库地址（必须是 `<owner>/<repo>` 形态）。
@@ -136,8 +136,8 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 - 必须先 `get_workflow` / `get_script` 查询确认组件，再 `publish_*` 发布到 store；
 - 必须先 `publish_*` 拿到 `store_id`，才能 `publish_store_remote`；
-- 远程仓库位置需要询问时，**必须**根据组件生成几个完整 git 仓库路径让用户用 `ask_user` 选择，
-  不得编造仓库地址或自行替用户选定；
+- 默认**直接**以 `https://github.com/biox-dev/` 为前缀，根据脚本或流程内容生成几个完整 git 仓库
+  路径，用 `ask_user` 让用户选择并提醒确认远程仓库已存在，不得自行替用户选定；
 - 不要声称能自动创建远程仓库；仓库必须由用户事先在远程平台创建好；
 - 组件修改后重新发布：再次 `publish_*`（沿用同一个 store），再 `publish_store_remote`（沿用同一远程
   地址）即可覆盖更新。
