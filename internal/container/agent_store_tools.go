@@ -353,85 +353,32 @@ func (s *storeTools) PublishScript(ctx context.Context, in runtimecontext.StoreP
 }
 
 // PublishStoreRemote 把 store 裸仓库发布到远程仓库（与 handler.PublishStoreRemote 同口径）。
+//
+// 实际流程复用 service 层的 PublishStoreRemote，与 HTTP handler 共用同一实现。
 func (s *storeTools) PublishStoreRemote(ctx context.Context, in runtimecontext.StorePublishRemoteInput) (runtimecontext.StorePublishRemoteResult, error) {
 	if in.StoreID <= 0 {
 		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store_id is required")
 	}
-	remoteURL := strings.TrimSpace(in.URL)
-	if remoteURL == "" {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: url is required")
-	}
-	// 与 handler 同口径：只做「地址形态必须是 <owner>/<repo>」的校验，不参与 store 目录命名。
-	if _, err := utils.RepoPathFromGitURL(remoteURL); err != nil {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: invalid git url: %w", err)
-	}
 	if s.storeSvc == nil {
 		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: required services are not configured")
 	}
-	if s.storageBaseDir() == "" {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: storage.base_dir is empty")
-	}
 
-	store, err := s.storeSvc.GetStoreByID(ctx, in.StoreID)
+	result, err := s.storeSvc.PublishStoreRemote(ctx, types.StorePublishRemoteInput{
+		ID:  in.StoreID,
+		URL: in.URL,
+	})
 	if err != nil {
-		if stderrs.Is(err, gorm.ErrRecordNotFound) {
-			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store %d not found", in.StoreID)
-		}
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to get store %d: %w", in.StoreID, err)
-	}
-	if store == nil || store.ID == 0 {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store %d not found", in.StoreID)
-	}
-
-	// store 目录是一个裸仓库，remote 配置就写在仓库自身的 config 里。
-	storeDir := s.storeDir(store)
-	if storeDir == "" {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store path is not configured")
-	}
-	if _, statErr := os.Stat(storeDir); statErr != nil {
-		if os.IsNotExist(statErr) {
-			// 还没有发布过（目录 / 裸仓库不存在），先发布组件再配置远程。
-			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store git repository not found, publish the component first")
-		}
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to inspect store directory: %w", statErr)
-	}
-
-	changed, err := utils.SetStoreRemoteURL(storeDir, remoteURL)
-	if err != nil {
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to configure store remote: %w", err)
-	}
-
-	proxy := utils.ProxySettings{}
-	if s.cfg != nil {
-		proxy = utils.ProxySettings{}.FromConfig(s.cfg.Proxy)
-	}
-	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, proxy)
-	if pushErr != nil {
-		if stderrs.Is(pushErr, utils.ErrGitRepoHasNoCommit) {
-			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store git repository has no commit, publish the component first")
-		}
-		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to push store to remote: %w", pushErr)
-	}
-
-	upToDate := !pushed
-	message := "store pushed to origin"
-	switch {
-	case changed && upToDate:
-		message = "origin updated; store is already up to date"
-	case changed:
-		message = "origin updated and store pushed"
-	case upToDate:
-		message = "origin already configured and already up to date"
+		return runtimecontext.StorePublishRemoteResult{}, wrapStoreToolError("publish_store_remote", err)
 	}
 
 	return runtimecontext.StorePublishRemoteResult{
-		StoreID:   store.ID,
-		URL:       remoteURL,
-		Branch:    branch,
-		Published: true,
-		Pushed:    pushed,
-		UpToDate:  upToDate,
-		Message:   message,
+		StoreID:   result.ID,
+		URL:       result.URL,
+		Branch:    result.Branch,
+		Published: result.Published,
+		Pushed:    result.Pushed,
+		UpToDate:  result.UpToDate,
+		Message:   result.Message,
 	}, nil
 }
 

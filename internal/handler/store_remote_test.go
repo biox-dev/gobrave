@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	appservice "github.com/biox-dev/gobrave/internal/application/service"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/middleware"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -41,14 +42,14 @@ func assertOnlyOriginRemote(t *testing.T, dir, wantURL string) {
 	}
 }
 
-// stubStoreRemoteService 让 GetStoreByID 返回预置 store，其余方法由内嵌接口占位（不会被调用）。
-type stubStoreRemoteService struct {
-	interfaces.StoreService
+// stubStoreRemoteRepository 是仓储层最小 fake：供真实 storeService 在 handler 测试中使用。
+type stubStoreRemoteRepository struct {
+	interfaces.StoreRepository
 	store    *types.Store
 	getCalls int
 }
 
-func (s *stubStoreRemoteService) GetStoreByID(_ context.Context, id int64) (*types.Store, error) {
+func (s *stubStoreRemoteRepository) GetStoreByID(_ context.Context, id int64) (*types.Store, error) {
 	s.getCalls++
 	if s.store == nil || s.store.ID != id {
 		return nil, gorm.ErrRecordNotFound
@@ -56,7 +57,7 @@ func (s *stubStoreRemoteService) GetStoreByID(_ context.Context, id int64) (*typ
 	return s.store, nil
 }
 
-func (s *stubStoreRemoteService) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
+func (s *stubStoreRemoteRepository) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
 	s.getCalls++
 	if s.store == nil || s.store.StoreID != storeID {
 		return nil, gorm.ErrRecordNotFound
@@ -71,8 +72,8 @@ func (s *stubStoreRemoteService) GetStoreByStoreID(_ context.Context, storeID st
 //   - 返回的 remoteDir：一个空的裸仓库目录，充当本次发布的「远程仓库」。地址用本地路径，
 //     go-git 的 file 协议由进程内 server 实现，所以测试执行的是真实 push，不走网络。
 //
-// 返回 store 记录、handler、store 目录与远程裸仓库目录。
-func newPublishStoreRemoteFixture(t *testing.T) (*types.Store, *StoreHandler, string, string) {
+// 返回 handler、仓储 fake、store 目录与远程裸仓库目录。
+func newPublishStoreRemoteFixture(t *testing.T) (*StoreHandler, *stubStoreRemoteRepository, string, string) {
 	t.Helper()
 
 	baseDir := t.TempDir()
@@ -82,12 +83,13 @@ func newPublishStoreRemoteFixture(t *testing.T) (*types.Store, *StoreHandler, st
 
 	remoteDir := newRemoteBareRepo(t)
 
-	svc := &stubStoreRemoteService{store: store}
+	repo := &stubStoreRemoteRepository{store: store}
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	handler := &StoreHandler{
-		storeService: svc,
-		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
+		storeService: appservice.NewStoreService(repo, nil, cfg),
+		cfg:          cfg,
 	}
-	return store, handler, storeDir, remoteDir
+	return handler, repo, storeDir, remoteDir
 }
 
 // seedStoreBareRepo 让 storeDir 成为一个「已发布过内容」的裸仓库：建一个带提交的普通仓库，
@@ -150,16 +152,15 @@ func postPublishStoreRemote(t *testing.T, h *StoreHandler, body string) *httptes
 // 首次发布：url（trim 后）被写成 store 仓库唯一远程源 origin，
 // 并把 store 当前分支 push 到 origin；published / pushed 如实反映推送结果。
 func TestPublishStoreRemoteSetsOriginAndPushes(t *testing.T) {
-	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
-	svc := handler.storeService.(*stubStoreRemoteService)
+	handler, repo, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
 
 	recorder := postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"test-store","url":"  %s  "}`, remoteDir))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body = %s", recorder.Code, recorder.Body.String())
 	}
-	if svc.getCalls != 1 {
-		t.Fatalf("GetStoreByStoreID calls = %d, want 1", svc.getCalls)
+	if repo.getCalls != 1 {
+		t.Fatalf("GetStoreByStoreID calls = %d, want 1", repo.getCalls)
 	}
 
 	var resp struct {
@@ -204,7 +205,7 @@ func TestPublishStoreRemoteSetsOriginAndPushes(t *testing.T) {
 // 同一个 url 再次发布：继续 push，且已是最新（pushed=false、up_to_date=true）；
 // 换成另一个地址则覆盖 origin（只保留 origin 这一个 remote）。
 func TestPublishStoreRemoteRePublishAndRepointsOrigin(t *testing.T) {
-	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
+	handler, _, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
 	body := fmt.Sprintf(`{"store_id":"test-store","url":%q}`, remoteDir)
 
 	if recorder := postPublishStoreRemote(t, handler, body); recorder.Code != http.StatusOK {
@@ -265,16 +266,15 @@ func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, handler, storeDir, _ := newPublishStoreRemoteFixture(t)
-			svc := handler.storeService.(*stubStoreRemoteService)
+			handler, repo, storeDir, _ := newPublishStoreRemoteFixture(t)
 
 			recorder := postPublishStoreRemote(t, handler, tc.body)
 
 			if recorder.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400, body = %s", recorder.Code, recorder.Body.String())
 			}
-			if svc.getCalls != 0 {
-				t.Fatalf("GetStoreByID calls = %d, want 0", svc.getCalls)
+			if repo.getCalls != 0 {
+				t.Fatalf("GetStoreByID calls = %d, want 0", repo.getCalls)
 			}
 			if got := utils.ReadStoreRemoteURL(storeDir); got != "" {
 				t.Fatalf("store remote url = %q, want empty", got)
@@ -286,10 +286,10 @@ func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
 // store 还没有对应裸仓库（尚未发布过）时返回 409，而不是默默建库。
 func TestPublishStoreRemoteMissingRepository(t *testing.T) {
 	store := &types.Store{ID: 12, StoreType: "script", StoreID: "missing-store"}
-	svc := &stubStoreRemoteService{store: store}
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
 	handler := &StoreHandler{
-		storeService: svc,
-		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}},
+		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store}, nil, cfg),
+		cfg:          cfg,
 	}
 
 	recorder := postPublishStoreRemote(t, handler, `{"store_id":"missing-store","url":"https://github.com/owner/repo.git"}`)
@@ -308,9 +308,10 @@ func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
 
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	handler := &StoreHandler{
-		storeService: &stubStoreRemoteService{store: store},
-		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
+		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store}, nil, cfg),
+		cfg:          cfg,
 	}
 
 	remoteDir := newRemoteBareRepo(t)
@@ -322,7 +323,7 @@ func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 
 // store 不存在时按 404 返回（handleDataError 识别 gorm.ErrRecordNotFound）。
 func TestPublishStoreRemoteStoreNotFound(t *testing.T) {
-	_, handler, _, _ := newPublishStoreRemoteFixture(t)
+	handler, _, _, _ := newPublishStoreRemoteFixture(t)
 
 	recorder := postPublishStoreRemote(t, handler, `{"store_id":"no-such-store","url":"https://github.com/owner/repo.git"}`)
 	if recorder.Code != http.StatusNotFound {

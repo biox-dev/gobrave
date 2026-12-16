@@ -93,6 +93,30 @@ type StoreReDownloadResult struct {
 	UpToDate bool
 }
 
+// StorePublishRemoteInput 是把 store 发布到远程 git 仓库的入参。
+//
+// ID 与 StoreID 二选一：ID > 0 时按主键查 store，否则按 StoreID（workflow_id / script_id）查。
+// URL 会被写成 store 裸仓库唯一远程源 origin 的地址，不落库。
+type StorePublishRemoteInput struct {
+	ID      int64
+	StoreID string
+	URL     string
+}
+
+// StorePublishRemoteResult 是把 store 推送到唯一远程源 origin 的结果。
+type StorePublishRemoteResult struct {
+	// ID 是 store 表主键，StoreID 是 store 业务标识（workflow_id / script_id）。
+	ID      int64
+	StoreID string
+	URL     string
+	Branch  string
+	// Published 固定为 true；Pushed 表示本次真的推了新提交，UpToDate 表示远端已与本地一致。
+	Published bool
+	Pushed    bool
+	UpToDate  bool
+	Message   string
+}
+
 func (Store) TableName() string {
 	return "store"
 }

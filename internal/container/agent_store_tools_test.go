@@ -245,8 +245,9 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	}
 
 	remoteDir := newRemoteStoreBareRepoForTest(t)
-	svc := &fakeStoreService{stores: map[int64]*types.Store{12: store}}
-	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{stores: map[int64]*types.Store{12: store}}, nil, cfg)
+	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	out, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{
 		StoreID: 12,
@@ -280,10 +281,11 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 }
 
 func TestStoreToolsPublishStoreRemoteValidatesInputAndRepo(t *testing.T) {
-	svc := &fakeStoreService{stores: map[int64]*types.Store{
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{stores: map[int64]*types.Store{
 		12: {ID: 12, StoreID: "missing-repo", StoreType: "script"},
-	}}
-	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}})
+	}}, nil, cfg)
+	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	if _, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: "not-a-git-url"}); err == nil {
 		t.Fatalf("expected invalid url error")
