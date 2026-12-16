@@ -50,23 +50,21 @@ func TestResolveContainerNetworkModeDefaults(t *testing.T) {
 	}
 }
 
-// TestDesktopDefaults 校验 Windows 桌面端的默认值：启用运行时预置自检，
-// 并使用 host_port 访问容器端口；其他平台保持服务端默认值。
+// TestDesktopDefaults 校验 Windows 桌面端的默认值：使用 host_port 访问容器端口，
+// 运行时预置同样默认关闭；其他平台保持服务端默认值。
 func TestDesktopDefaults(t *testing.T) {
 	cfg := defaultConfig(LoadOptions{Desktop: true})
 
 	wantMode := ContainerNetworkModeContainerIP
-	wantEnabled := false
 	if runtime.GOOS == "windows" {
 		wantMode = ContainerNetworkModeHostPort
-		wantEnabled = true
 	}
 
 	if got := ResolveContainerNetworkMode(cfg); got != wantMode {
 		t.Errorf("desktop network_mode = %q, want %q", got, wantMode)
 	}
-	if got := RuntimeProvisionEnabled(cfg); got != wantEnabled {
-		t.Errorf("desktop provision.enabled = %v, want %v", got, wantEnabled)
+	if RuntimeProvisionEnabled(cfg) {
+		t.Error("desktop provision.enabled = true, want false")
 	}
 
 	// 服务端形态不受影响。

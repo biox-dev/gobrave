@@ -191,8 +191,8 @@ func main() {
 
 	// 1) 以库函数方式启动后端：加载配置 → 构建 DI 容器 → 监听端口。
 	//    Address 用 127.0.0.1:<port>，避免把服务暴露到外网。
-	//    桌面端传入 LoadOptions{Desktop: true}：Windows 上默认开启运行时预置
-	//    （container.docker.provision.enabled），并使用 host_port 网络模式；
+	//    桌面端传入 LoadOptions{Desktop: true}：Windows 上默认使用 host_port
+	//    网络模式；运行时预置（container.docker.provision.enabled）同样默认关闭，
 	//    config.yml 中的显式配置仍然优先生效。
 	cfg, err := config.LoadConfigWith(config.LoadOptions{Desktop: true})
 	if err != nil {

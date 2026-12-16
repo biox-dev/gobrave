@@ -452,7 +452,7 @@ type RuntimeProvisionConfig struct {
 	// 与平台无关：Windows 上启动 WSL 发行版（dockerd 由其内置 systemd 管理），
 	// Linux 上拉起本机 dockerd。
 	//
-	// 默认 false；Windows 桌面端（config.LoadOptions{Desktop: true}）默认 true。
+	// 默认 false；桌面端与 Windows 上同样默认关闭，需要时通过 config.yml 显式开启。
 	Enabled bool `yaml:"enabled" json:"enabled"`
 	// Distro 导入到 WSL 的发行版名，默认 gobrave-ubuntu-docker。仅 Windows 生效。
 	//
@@ -787,7 +787,7 @@ func StorageDrive(cfg *Config) string {
 // LoadOptions 选择加载配置时使用的形态默认值。
 //
 // 零值即服务端（命令行）形态。桌面端传入 Desktop，使 Windows 上的
-// 默认值与单机场景对齐：自管运行时默认开启，容器端口走宿主机端口。
+// 默认值与单机场景对齐：容器端口走宿主机端口。
 // config.yml 中显式声明的键始终覆盖这些默认值。
 type LoadOptions struct {
 	// Desktop 表示桌面端（单机）进程。仅 Windows 生效，见 desktopDefaults。
@@ -797,7 +797,7 @@ type LoadOptions struct {
 // desktopDefaults 报告是否应用桌面端默认值。
 //
 // 只在 Windows 桌面端生效：容器 IP 位于 WSL 发行版的 docker0 网桥上，
-// Windows 侧不可路由，且 dockerd 需要由 gobrave 自己拉起。
+// Windows 侧不可路由，需要改用宿主机端口访问。
 func desktopDefaults(opts LoadOptions) bool {
 	return opts.Desktop && runtime.GOOS == "windows"
 }
@@ -831,10 +831,9 @@ func resolveContainerNetworkMode(c *ContainerConfig, opts LoadOptions) string {
 func defaultConfig(opts LoadOptions) *Config {
 	container := DefaultContainerConfig()
 	if desktopDefaults(opts) {
-		// Windows 桌面端开箱即用：默认启用运行时预置的启动自检，
-		// 并通过宿主机端口访问应用容器。
+		// Windows 桌面端通过宿主机端口访问应用容器；
+		// 运行时预置保持默认关闭，需要时由 config.yml 显式开启。
 		container.NetworkMode = ContainerNetworkModeHostPort
-		container.Docker.Provision.Enabled = true
 	}
 
 	return &Config{

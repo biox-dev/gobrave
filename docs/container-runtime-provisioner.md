@@ -241,8 +241,8 @@ Windows 连 `127.0.0.1:2375` 被 actively refused」。发行版处于 WSL 私�
 
 **Windows 桌面端默认 `host_port`**：`cmd/desktop` 以
 `config.LoadOptions{Desktop: true}` 加载配置，Windows 上把 `network_mode`
-的默认值改成 `host_port`、`container.docker.provision.enabled` 默认改成 `true`；
-`config.yml` 中显式声明的键仍然覆盖这两个默认值（服务端形态不受影响）。
+的默认值改成 `host_port`；`container.docker.provision.enabled` 在所有形态
+（含桌面端）默认关闭。`config.yml` 中显式声明的键仍然优先（服务端形态不受影响）。
 
 ```
 host_port 模式等效: docker run -p 0.0.0.0:0:8787
