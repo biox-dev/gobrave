@@ -403,11 +403,7 @@ func TestDownloadStoreTrimsInputAndCallsDownloader(t *testing.T) {
 	}}
 
 	out, err := DownloadStore(d).Execute(context.Background(), json.RawMessage(`{
-		"url":"  https://github.com/biox-dev/demo.git  ",
-		"store_type":" WORKFLOW ",
-		"name":"  demo  ",
-		"category":" qc ",
-		"tags":[" a ",""]
+		"url":"  https://github.com/biox-dev/demo.git  "
 	}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
@@ -419,8 +415,7 @@ func TestDownloadStoreTrimsInputAndCallsDownloader(t *testing.T) {
 	if d.downloadIn == nil {
 		t.Fatalf("downloader was not called")
 	}
-	if d.downloadIn.URL != "https://github.com/biox-dev/demo.git" || d.downloadIn.StoreType != "workflow" ||
-		d.downloadIn.Name != "demo" || d.downloadIn.Category != "qc" || len(d.downloadIn.Tags) != 2 {
+	if d.downloadIn.URL != "https://github.com/biox-dev/demo.git" {
 		t.Fatalf("download input = %+v", *d.downloadIn)
 	}
 	if res.StoreID != 12 || res.Path != "/data/store/abc" {
@@ -431,9 +426,8 @@ func TestDownloadStoreTrimsInputAndCallsDownloader(t *testing.T) {
 func TestDownloadStoreRejectsInvalidInput(t *testing.T) {
 	d := &fakeStoreDownloader{}
 	cases := []string{
-		`{"store_type":"workflow"}`,
-		`{"url":"https://github.com/biox-dev/demo.git","store_type":"docker"}`,
-		`{"url":"   ","store_type":"script"}`,
+		`{}`,
+		`{"url":"   "}`,
 	}
 	for _, body := range cases {
 		if _, err := DownloadStore(d).Execute(context.Background(), json.RawMessage(body)); err == nil {

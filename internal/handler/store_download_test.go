@@ -100,7 +100,7 @@ func TestDownloadStoreClonesToTempAndPublishesBareStore(t *testing.T) {
 		"script.json": `{"version":"v1","script_id":"demo-script","script":{"component_name":"demo"}}`,
 	})
 
-	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`","store_type":"script"}`)
+	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -165,7 +165,7 @@ func TestDownloadStoreRejectsExistingStoreDirectory(t *testing.T) {
 		t.Fatalf("prepare existing store dir: %v", err)
 	}
 
-	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`","store_type":"script"}`)
+	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`"}`)
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -182,7 +182,7 @@ func TestDownloadStoreRejectsInvalidContentAndCleansUp(t *testing.T) {
 		"README.md": "not a store\n",
 	})
 
-	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`","store_type":"script"}`)
+	recorder := postDownloadStore(t, handler, `{"url":"`+upstreamDir+`"}`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400, body = %s", recorder.Code, recorder.Body.String())
 	}

@@ -747,13 +747,7 @@ func (s *storeTools) DownloadStore(ctx context.Context, in runtimecontext.StoreD
 		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: store service is not configured")
 	}
 	result, err := s.storeSvc.DownloadStore(ctx, types.StoreDownloadInput{
-		URL:       in.URL,
-		StoreType: in.StoreType,
-		Name:      in.Name,
-		Origin:    in.Origin,
-		Category:  in.Category,
-		Img:       in.Img,
-		Tags:      in.Tags,
+		URL: in.URL,
 	})
 	if err != nil {
 		return runtimecontext.StoreDownloadResult{}, wrapStoreToolError("download_store", err)

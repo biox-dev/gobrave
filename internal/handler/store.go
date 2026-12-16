@@ -30,15 +30,7 @@ type storePageRequest struct {
 }
 
 type downloadStoreRequest struct {
-	URL       string `json:"url" binding:"required"`
-	StoreType string `json:"store_type"`
-	Name      string `json:"name"`
-	Origin    string `json:"origin"`
-	Category  string `json:"category"`
-	Img       string `json:"img"`
-	Version   string `json:"version"`
-	Message   string `json:"message"`
-	Tags      any    `json:"tags"`
+	URL string `json:"url" binding:"required"`
 }
 
 // reDownloadStoreRequest 是「检查更新」（/store/redownload）的入参。
@@ -254,13 +246,7 @@ func (h *StoreHandler) DownloadStore(c *gin.Context) {
 	}
 
 	result, err := h.storeService.DownloadStore(c.Request.Context(), types.StoreDownloadInput{
-		URL:       req.URL,
-		StoreType: req.StoreType,
-		Name:      req.Name,
-		Origin:    req.Origin,
-		Category:  req.Category,
-		Img:       req.Img,
-		Tags:      req.Tags,
+		URL: req.URL,
 	})
 	if err != nil {
 		c.Error(err)

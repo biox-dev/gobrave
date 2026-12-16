@@ -38,18 +38,9 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("storage base dir is not configured")
 	}
 
-	storeType := strings.ToLower(strings.TrimSpace(in.StoreType))
-	if storeType != "workflow" && storeType != "script" {
-		return nil, apperrors.NewValidationError("store_type must be workflow or script")
-	}
-
 	repoPath, err := utils.RepoPathFromGitURL(repoURL)
 	if err != nil {
 		return nil, apperrors.NewValidationError("invalid git url").WithDetails(err.Error())
-	}
-	tagsJSON, err := buildStoreTagsJSON(in.Tags)
-	if err != nil {
-		return nil, apperrors.NewValidationError("invalid tags").WithDetails(err.Error())
 	}
 
 	storeRoot := utils.GetStoreDir(baseDir)
@@ -79,24 +70,21 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("git clone failed").WithDetails(cloneErr.Error())
 	}
 
-	storeName := strings.TrimSpace(in.Name)
-	if storeName == "" {
-		storeName = repoPath
-	}
-	origin := strings.TrimSpace(in.Origin)
-	if origin == "" {
-		origin = "remote"
-	}
-	item := &types.Store{
-		StoreType: storeType,
-		Name:      storeName,
-		Origin:    origin,
-		Category:  strings.TrimSpace(in.Category),
-		Tags:      tagsJSON,
-		Img:       strings.TrimSpace(in.Img),
+	// 根据 clone 出来的仓库内容自动识别 store_type：
+	// 存在合法的 workflow.json 判定为 workflow，否则按合法的 script.json 判定为 script。
+	storeType, detectErr := detectStoreType(tmpPath)
+	if detectErr != nil {
+		return nil, apperrors.NewValidationError("repository content is neither a workflow nor a script store").WithDetails(detectErr.Error())
 	}
 
-	// 校验仓库内容是否符合所选 store_type 的规范，并回填 StoreID 等元数据。
+	item := &types.Store{
+		StoreType: storeType,
+		Name:      repoPath,
+		Origin:    "remote",
+		Tags:      datatypes.JSON([]byte("[]")),
+	}
+
+	// 校验仓库内容是否符合 store_type 的规范，并回填 StoreID 等元数据。
 	if err := hydrateStoreMetadata(tmpPath, item); err != nil {
 		return nil, apperrors.NewValidationError("repository content does not match store_type").WithDetails(err.Error())
 	}
@@ -285,6 +273,26 @@ func resolveStoreRemoteName(repoPath, requested string) (string, error) {
 	return "", fmt.Errorf("remote %q is not configured on the store repository (available: %s)", name, strings.Join(available, ", "))
 }
 
+// detectStoreType 根据仓库 HEAD 提交里的导出文件识别 store_type。
+//
+// workflow 仓库可能包含嵌套的脚本快照 script.json，因此优先匹配 workflow.json；
+// 只有两者都不合法时才返回错误。
+func detectStoreType(storeDir string) (string, error) {
+	if content, err := exportcodec.ReadStoreExportJSON(storeDir, exportcodec.WorkflowJSONFileName); err == nil {
+		payload := &types.WorkflowJSONExportResponse{}
+		if json.Unmarshal(content, payload) == nil && strings.TrimSpace(payload.WorkflowID) != "" && payload.Workflow != nil {
+			return "workflow", nil
+		}
+	}
+	if content, err := exportcodec.ReadStoreExportJSON(storeDir, exportcodec.ScriptJSONFileName); err == nil {
+		payload := &types.ScriptJSONExportResponse{}
+		if json.Unmarshal(content, payload) == nil && strings.TrimSpace(payload.ScriptID) != "" && payload.Script != nil {
+			return "script", nil
+		}
+	}
+	return "", fmt.Errorf("neither valid %s nor %s found in repository", exportcodec.WorkflowJSONFileName, exportcodec.ScriptJSONFileName)
+}
+
 // hydrateStoreMetadata 用仓库 HEAD 提交里的导出文件校验内容并回填 store 元数据。
 func hydrateStoreMetadata(storeDir string, item *types.Store) error {
 	if item == nil {
@@ -359,33 +367,6 @@ func hydrateStoreMetadata(storeDir string, item *types.Store) error {
 	}
 
 	return fmt.Errorf("unsupported store_type: %s", item.StoreType)
-}
-
-func buildStoreTagsJSON(v any) (datatypes.JSON, error) {
-	if v == nil {
-		return datatypes.JSON([]byte("[]")), nil
-	}
-	if tags, ok := v.([]string); ok {
-		cleaned := make([]string, 0, len(tags))
-		for _, tag := range tags {
-			if trimmed := strings.TrimSpace(tag); trimmed != "" {
-				cleaned = append(cleaned, trimmed)
-			}
-		}
-		v = cleaned
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	trimmed := strings.TrimSpace(string(b))
-	if trimmed == "" || trimmed == "null" {
-		return datatypes.JSON([]byte("[]")), nil
-	}
-	if !json.Valid(b) {
-		return nil, fmt.Errorf("tags is not valid json")
-	}
-	return datatypes.JSON(b), nil
 }
 
 func storeMapString(m map[string]any, key string) string {

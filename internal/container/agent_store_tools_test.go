@@ -363,8 +363,7 @@ func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	_, err = tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
-		URL:       "  " + upstreamDir + "  ",
-		StoreType: "script",
+		URL: "  " + upstreamDir + "  ",
 	})
 	if err == nil || !strings.Contains(err.Error(), "ReDownloadStore") {
 		t.Fatalf("err = %v, want existing directory error with ReDownloadStore hint", err)
@@ -380,14 +379,9 @@ func TestStoreToolsDownloadStoreValidatesInput(t *testing.T) {
 		t.Fatalf("expected url required error")
 	}
 	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
-		URL: "not-a-git-url", StoreType: "script",
+		URL: "not-a-git-url",
 	}); err == nil {
 		t.Fatalf("expected invalid url error")
-	}
-	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
-		URL: "https://github.com/biox-dev/demo.git", StoreType: "docker",
-	}); err == nil {
-		t.Fatalf("expected invalid store_type error")
 	}
 }
 

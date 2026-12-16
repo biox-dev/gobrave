@@ -219,16 +219,11 @@ type StoreGetter interface {
 
 // StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
 //
-// URL 是上游仓库地址，必须是 "<owner>/<repo>" 形态；StoreType 必填 workflow / script。
-// 目录取仓库内 workflow_id / script_id：目录已存在时直接报错，提示用 ReDownloadStore 更新。
+// 只需要 URL（上游仓库地址，必须是 "<owner>/<repo>" 形态）：store_type 与元数据都由
+// 仓库内容自动识别。目录取仓库内 workflow_id / script_id：目录已存在时直接报错，
+// 提示用 ReDownloadStore 更新。
 type StoreDownloadInput struct {
-	URL       string
-	StoreType string
-	Name      string
-	Origin    string
-	Category  string
-	Img       string
-	Tags      []string
+	URL string
 }
 
 // StoreDownloadResult 是下载 store 的结果。

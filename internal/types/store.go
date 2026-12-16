@@ -76,14 +76,9 @@ type StoreDTO struct {
 }
 
 // StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
+// 只需要 URL：store_type 与名称/分类/封面等元数据都从 clone 后的仓库内容自动识别。
 type StoreDownloadInput struct {
-	URL       string
-	StoreType string
-	Name      string
-	Origin    string
-	Category  string
-	Img       string
-	Tags      any
+	URL string
 }
 
 // StoreDownloadResult 是下载 store 的结果。
