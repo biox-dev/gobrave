@@ -11,7 +11,6 @@ import (
 type Script struct {
 	// ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
 	ID        int64 `json:"id,string" gorm:"primaryKey;type:bigint;autoIncrement:false"`
-	StoreID   int64 `json:"store_id,string" gorm:"column:store_id;type:bigint"`
 	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
 	// SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
 	SessionID     int64  `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
@@ -82,7 +81,6 @@ type Workflow struct {
 	ProjectID int64 `json:"project_id,string" gorm:"column:project_id;type:bigint"`
 	// SessionID 是创建该工作流的 Agent 会话；手动创建时为 0。
 	SessionID int64          `json:"session_id,string" gorm:"column:session_id;type:bigint;index"`
-	StoreID   int64          `json:"store_id,string" gorm:"column:store_id;type:bigint"`
 	Name      string         `json:"name" gorm:"type:varchar(255)"`
 	Img       string         `json:"img" gorm:"type:varchar(255)"`
 	Tags      datatypes.JSON `json:"tags" gorm:"type:json"`
@@ -170,7 +168,6 @@ type WorkflowJSONExportResponse struct {
 type WorkflowVersion struct {
 	// ID                 int64          `json:"id,string"`
 	// ProjectID          int64          `json:"project_id,string"`
-	// StoreID            int64          `json:"store_id,string"`
 	// Name               string         `json:"name"`
 	// Img                string         `json:"img"`
 	// Tags               datatypes.JSON `json:"tags"`

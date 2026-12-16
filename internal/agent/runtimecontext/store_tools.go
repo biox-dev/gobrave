@@ -9,7 +9,7 @@ import (
 // page_store / get_store / download_store / redownload_store /
 // publish_workflow / publish_script / install_workflow / install_script 使用。
 //
-// store 是一个裸 git 仓库目录（storage.base_dir/store/<path_name>）：本地发布把
+// store 是一个裸 git 仓库目录（storage.base_dir/store/<store_id>）：本地发布把
 // 脚本 / 工作流目录 push 进去，远程下载则 clone 上游仓库；安装时从 store 同步回
 // 项目目录并按导出文件（script.json / workflow.json）落库。
 //
@@ -52,7 +52,6 @@ type StoreItem struct {
 	Origin      string   `json:"origin,omitempty"`
 	Category    string   `json:"category,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
-	PathName    string   `json:"path_name,omitempty"`
 	StorePath   string   `json:"store_path,omitempty"`
 	Installed   bool     `json:"installed"`
 	InstalledID string   `json:"installed_id,omitempty"`
@@ -101,7 +100,6 @@ type StorePublishResult struct {
 	StoreID     int64  `json:"store_id,string"`
 	StoreType   string `json:"store_type"`
 	StoreName   string `json:"store_name"`
-	PathName    string `json:"path_name"`
 	StorePath   string `json:"store_path"`
 	Pushed      bool   `json:"pushed"`
 	UpToDate    bool   `json:"up_to_date"`
@@ -111,7 +109,7 @@ type StorePublishResult struct {
 // StoreComponentPublisher 抽象「把本地组件发布到 store」的写能力。
 //
 // 发布 = 生成导出文件并提交（script.json / workflow.json + 脚本快照）→ push 到
-// store 裸仓库；store 记录（store 表）在首次发布时创建，之后沿用原 PathName。
+// store 裸仓库；store 记录（store 表）在首次发布时创建，之后按 StoreID（workflow_id/script_id）沿用。
 type StoreComponentPublisher interface {
 	PublishWorkflow(ctx context.Context, in StorePublishWorkflowInput) (StorePublishResult, error)
 	PublishScript(ctx context.Context, in StorePublishScriptInput) (StorePublishResult, error)
@@ -196,8 +194,8 @@ type StoreComponentInstaller interface {
 
 // StoreDetail 是单条 store 的完整详情（get_store 的返回）。
 //
-// 与 handler.GetStore 同口径：PathName 来自数据库，StorePath / Description / Remotes
-// 从磁盘上的 store 裸仓库实时推导（不落库）。
+// 与 handler.GetStore 同口径：StorePath / Description / Remotes 从磁盘上的 store
+// 裸仓库实时推导（不落库）。
 type StoreDetail struct {
 	StoreID     int64            `json:"store_id,string"`
 	StoreType   string           `json:"store_type"`
@@ -206,7 +204,6 @@ type StoreDetail struct {
 	Origin      string           `json:"origin,omitempty"`
 	Category    string           `json:"category,omitempty"`
 	Tags        []string         `json:"tags,omitempty"`
-	PathName    string           `json:"path_name,omitempty"`
 	StorePath   string           `json:"store_path,omitempty"`
 	Img         string           `json:"img,omitempty"`
 	Log         string           `json:"log,omitempty"`
@@ -223,7 +220,7 @@ type StoreGetter interface {
 // StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
 //
 // URL 是上游仓库地址，必须是 "<owner>/<repo>" 形态；StoreType 必填 workflow / script。
-// 目录名取 URL 派生的单层 "<owner>_<repo>"：目录已存在时直接报错，提示用 ReDownloadStore 更新。
+// 目录取仓库内 workflow_id / script_id：目录已存在时直接报错，提示用 ReDownloadStore 更新。
 type StoreDownloadInput struct {
 	URL       string
 	StoreType string
@@ -236,10 +233,9 @@ type StoreDownloadInput struct {
 
 // StoreDownloadResult 是下载 store 的结果。
 type StoreDownloadResult struct {
-	StoreID  int64  `json:"store_id,string"`
-	Path     string `json:"path,omitempty"`
-	PathName string `json:"path_name,omitempty"`
-	Message  string `json:"message,omitempty"`
+	StoreID int64  `json:"store_id,string"`
+	Path    string `json:"path,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // StoreReDownloadInput 是「检查更新」（从已配置的 remote 拉取 store）的入参。

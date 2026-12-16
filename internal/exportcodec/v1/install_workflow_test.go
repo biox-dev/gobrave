@@ -72,7 +72,6 @@ func TestInstallWorkflowTraversesScriptSnapshots(t *testing.T) {
 	baseDir := t.TempDir()
 	workflowDir := t.TempDir()
 	projectID := int64(7)
-	storeID := int64(3)
 
 	writeFile(t, filepath.Join(workflowDir, exportcodec.WorkflowJSONFileName),
 		`{"version":"v1","workflow_id":"wf-1","workflow":{"workflow_id":"wf-1","name":"demo-workflow","category":"default"}}`)
@@ -101,7 +100,6 @@ func TestInstallWorkflowTraversesScriptSnapshots(t *testing.T) {
 	result, err := codec.InstallWorkflow(context.Background(), exportcodec.WorkflowInstallRequest{
 		Raw:         raw,
 		ProjectID:   projectID,
-		StoreID:     storeID,
 		BaseDir:     baseDir,
 		WorkflowDir: workflowDir,
 	})
@@ -120,12 +118,12 @@ func TestInstallWorkflowTraversesScriptSnapshots(t *testing.T) {
 	}
 
 	workflow := wfSvc.workflows[installStubWorkflowKey(projectID, "wf-1")]
-	if workflow == nil || workflow.Name != "demo-workflow" || workflow.ProjectID != projectID || workflow.StoreID != storeID {
+	if workflow == nil || workflow.Name != "demo-workflow" || workflow.ProjectID != projectID {
 		t.Fatalf("installed workflow = %+v", workflow)
 	}
 	for _, scriptID := range []string{"s-1", "s-2"} {
 		script := wfSvc.scripts[installStubWorkflowKey(projectID, scriptID)]
-		if script == nil || script.ProjectID != projectID || script.StoreID != storeID {
+		if script == nil || script.ProjectID != projectID {
 			t.Fatalf("installed script %s = %+v", scriptID, script)
 		}
 	}

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"strings"
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -11,8 +12,8 @@ import (
 type Store struct {
 	ID int64 `json:"id,string" gorm:"primaryKey;autoIncrement"`
 
-	// StoreID string `json:"store_id" gorm:"type:varchar(255);index"`
-	// AppID       string         `json:"app_id" gorm:"type:varchar(255);index"`
+	// StoreID 是 store 的业务标识：workflow store 取 workflow_id，script store 取 script_id。
+	StoreID string `json:"store_id" gorm:"column:store_id;type:varchar(255);index"`
 	// workflow script
 	StoreType string `json:"store_type" gorm:"type:varchar(255);index"`
 	Name      string `json:"name" gorm:"type:varchar(255)"`
@@ -23,13 +24,8 @@ type Store struct {
 	// 避免数据库与仓库真实配置两份状态漂移。
 	// 需要展示时读 Remotes（由磁盘实时推导）。
 	// Status    string `json:"status" gorm:"type:varchar(255);index"`
-	// PathName 是 store 目录在 storage.base_dir/store 下的相对标识：
-	//   - 本地 publish（workflow / script）首次创建时由 utils.GenerateStorePathName 生成随机串并固定；
-	//   - 从 git 下载时取 URL 派生的单层 "<owner>_<repo>"，便于按目录判断是否已下载。
-	// 绝对路径一律不落库，需要时用 utils.GetWorkflowOrScriptStoreDir(baseDir, PathName) 解析。
-	PathName string `json:"path_name" gorm:"type:varchar(255)"`
-	// StorePath 是 PathName 按当前 storage.base_dir 解析出的绝对目录，只在响应里返回。
-	// 不落库（gorm:"-"），既避免 base_dir 迁移后库内路径失效，也保证与 PathName 单一来源一致。
+	// StorePath 是 StoreID 按当前 storage.base_dir 解析出的绝对目录（<base_dir>/store/<store_id>），
+	// 只在响应里返回、不落库（gorm:"-"），避免 base_dir 迁移后库内路径失效。
 	StorePath string `json:"store_path,omitempty" gorm:"-"`
 	// Remotes 是 store 裸仓库上配置的远程仓库列表（github / gitee / origin ...），
 	// 与 StorePath 一样只在响应里返回、不落库（gorm:"-"）：发布到远程时写入的是
@@ -60,6 +56,19 @@ func (t *Store) BeforeCreate(_ *gorm.DB) error {
 	return nil
 }
 
+// Dir 返回 store 裸仓库目录（<baseDir>/store/<store_id>）。
+func (t *Store) Dir(baseDir string) string {
+	if t == nil {
+		return ""
+	}
+	baseDir = strings.TrimSpace(baseDir)
+	storeID := strings.TrimSpace(t.StoreID)
+	if baseDir == "" || storeID == "" {
+		return ""
+	}
+	return utils.GetWorkflowOrScriptStoreDir(baseDir, storeID)
+}
+
 type StoreDTO struct {
 	Store
 	Installed   bool   `json:"installed"`
@@ -79,9 +88,11 @@ type StoreDownloadInput struct {
 
 // StoreDownloadResult 是下载 store 的结果。
 type StoreDownloadResult struct {
-	StoreID  int64
-	Path     string
-	PathName string
+	// ID 是 store 表主键。
+	ID int64
+	// StoreID 是 store 业务标识（workflow_id / script_id）。
+	StoreID string
+	Path    string
 }
 
 // StoreReDownloadResult 是更新 store 的结果。

@@ -18,6 +18,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/gin-gonic/gin"
 	git "github.com/go-git/go-git/v5"
+	"gorm.io/gorm"
 )
 
 func writeTestFile(t *testing.T, path, content string) {
@@ -238,8 +239,7 @@ func (s publishStubWorkflowService) GetScriptByID(_ context.Context, _ int64) (*
 	return s.script, nil
 }
 
-// UpdateScript 复用同一个 script 指针：接口返回的就是 handler 改写过的对象，
-// 第二次发布因此能看到第一次写入的 store_id。
+// UpdateScript 复用同一个 script 指针。
 func (s publishStubWorkflowService) UpdateScript(_ context.Context, _ *types.Script) error {
 	return nil
 }
@@ -280,6 +280,13 @@ func (s *publishStubStoreService) CreateStore(_ context.Context, item *types.Sto
 }
 
 func (s *publishStubStoreService) GetStoreByID(_ context.Context, _ int64) (*types.Store, error) {
+	return s.store, nil
+}
+
+func (s *publishStubStoreService) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
+	if s.store == nil || s.store.StoreID != storeID {
+		return nil, gorm.ErrRecordNotFound
+	}
 	return s.store, nil
 }
 

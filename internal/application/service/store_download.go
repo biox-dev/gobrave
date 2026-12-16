@@ -24,13 +24,10 @@ import (
 // HTTP handler（internal/handler/store.go）与 Agent 工具
 // （internal/container/agent_store_tools.go）共用这里的实现，避免两处逻辑漂移。
 
-// storeTmpSuffix 是下载仓库时临时工作目录的后缀（<owner>_<repo>_tmp）。
-const storeTmpSuffix = "_tmp"
-
 // DownloadStore 从远程 git 仓库下载一个 store。
 //
-// 流程：clone 到临时目录（<owner>_<repo>_tmp）→ 校验 workflow.json / script.json →
-// 按 publish 的方式 push 进 store 裸仓库并落库。目录已存在时返回冲突错误，提示走 ReDownloadStore。
+// 流程：clone 到临时目录 → 校验 workflow.json / script.json 得到 workflow_id / script_id →
+// 按 `<baseDir>/store/<store_id>` 目录 push 进 store 裸仓库并落库。
 func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownloadInput) (*types.StoreDownloadResult, error) {
 	repoURL := strings.TrimSpace(in.URL)
 	if repoURL == "" {
@@ -55,19 +52,9 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewValidationError("invalid tags").WithDetails(err.Error())
 	}
 
-	// 下载源固定对应一个单层 store 目录（<owner>_<repo>）：目录已存在说明该仓库已下载过，
-	// 直接返回冲突并提示用 ReDownloadStore 更新。
-	pathName := storePathNameFromRepoPath(repoPath)
 	storeRoot := utils.GetStoreDir(baseDir)
-	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
-	storePath, err = utils.SafePathUnderBase(storeRoot, storePath)
-	if err != nil {
-		return nil, apperrors.NewValidationError("invalid store path").WithDetails(err.Error())
-	}
-	if exists, statErr := storeDirExists(storePath); statErr != nil {
-		return nil, apperrors.NewInternalServerError("failed to inspect store directory").WithDetails(statErr.Error())
-	} else if exists {
-		return nil, apperrors.NewConflictError("store directory already exists, use ReDownloadStore to update it")
+	if err := os.MkdirAll(storeRoot, 0o755); err != nil {
+		return nil, apperrors.NewInternalServerError("failed to prepare store directory").WithDetails(err.Error())
 	}
 
 	// ssh 地址必须显式带凭据（go-git 不会像 OpenSSH 那样自动读默认私钥）。
@@ -76,15 +63,13 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("failed to resolve git credentials").WithDetails(err.Error())
 	}
 
-	// 先 clone 到临时工作目录（<owner>_<repo>_tmp），校验通过后再按 publish 的方式发布为 store 裸仓库。
-	tmpPath := storePath + storeTmpSuffix
-	if err := os.MkdirAll(filepath.Dir(tmpPath), 0o755); err != nil {
-		return nil, apperrors.NewInternalServerError("failed to prepare store directory").WithDetails(err.Error())
+	// 先 clone 到临时工作目录，读导出文件得到 workflow_id / script_id 后再确定 store 目录。
+	tmpRoot, err := os.MkdirTemp(storeRoot, ".download-")
+	if err != nil {
+		return nil, apperrors.NewInternalServerError("failed to prepare temporary directory").WithDetails(err.Error())
 	}
-	if err := os.RemoveAll(tmpPath); err != nil {
-		return nil, apperrors.NewInternalServerError("failed to clean temporary directory").WithDetails(err.Error())
-	}
-	defer os.RemoveAll(tmpPath)
+	defer os.RemoveAll(tmpRoot)
+	tmpPath := filepath.Join(tmpRoot, "repo")
 
 	if _, cloneErr := git.PlainCloneContext(ctx, tmpPath, false, &git.CloneOptions{
 		URL:          repoURL,
@@ -106,24 +91,31 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		StoreType: storeType,
 		Name:      storeName,
 		Origin:    origin,
-		PathName:  pathName,
 		Category:  strings.TrimSpace(in.Category),
 		Tags:      tagsJSON,
 		Img:       strings.TrimSpace(in.Img),
-		Log:       fmt.Sprintf("clone %s %s", repoURL, storePath),
 	}
 
-	// 校验仓库内容是否符合所选 store_type 的规范，并回填元数据。
+	// 校验仓库内容是否符合所选 store_type 的规范，并回填 StoreID 等元数据。
 	if err := hydrateStoreMetadata(tmpPath, item); err != nil {
 		return nil, apperrors.NewValidationError("repository content does not match store_type").WithDetails(err.Error())
 	}
-
+	storeID := strings.TrimSpace(item.StoreID)
+	if storeID == "" {
+		return nil, apperrors.NewValidationError("workflow_id or script_id is required in store files")
+	}
+	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, storeID)
+	storePath, err = utils.SafePathUnderBase(storeRoot, storePath)
+	if err != nil {
+		return nil, apperrors.NewValidationError("invalid store path").WithDetails(err.Error())
+	}
 	if exists, statErr := storeDirExists(storePath); statErr != nil {
 		return nil, apperrors.NewInternalServerError("failed to inspect store directory").WithDetails(statErr.Error())
 	} else if exists {
 		return nil, apperrors.NewConflictError("store directory already exists, use ReDownloadStore to update it")
 	}
 
+	item.Log = fmt.Sprintf("clone %s %s", repoURL, storePath)
 	// 与 PublishWorkflow / PublishScript 保持同一种形态：目标目录是裸仓库，
 	// 临时工作区内容 push 进去后再落库，失败时清理目录、不留半成品。
 	if _, repoErr := utils.EnsureBareGitRepo(storePath); repoErr != nil {
@@ -146,9 +138,9 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 	}
 
 	return &types.StoreDownloadResult{
-		StoreID:  item.ID,
-		Path:     storePath,
-		PathName: item.PathName,
+		ID:      item.ID,
+		StoreID: item.StoreID,
+		Path:    storePath,
 	}, nil
 }
 
@@ -234,22 +226,12 @@ func (s *storeService) storeStorageBaseDir() string {
 	return strings.TrimSpace(s.cfg.Storage.BaseDir)
 }
 
-// resolveStoreDir 推导 store 的绝对目录：storage.base_dir/store/<path_name>。
+// resolveStoreDir 推导 store 的绝对目录：storage.base_dir/store/<store_id>。
 func resolveStoreDir(baseDir string, item *types.Store) string {
 	if item == nil {
 		return ""
 	}
-	baseDir = strings.TrimSpace(baseDir)
-	pathName := strings.TrimSpace(item.PathName)
-	if baseDir == "" || pathName == "" {
-		return ""
-	}
-	return utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
-}
-
-// storePathNameFromRepoPath 把 "<owner>/<repo>" 转为单层目录名 "<owner>_<repo>"。
-func storePathNameFromRepoPath(repoPath string) string {
-	return strings.ReplaceAll(filepath.ToSlash(strings.TrimSpace(repoPath)), "/", "_")
+	return item.Dir(baseDir)
 }
 
 // storeDirExists 判断路径是否已经存在。
@@ -326,6 +308,9 @@ func hydrateStoreMetadata(storeDir string, item *types.Store) error {
 		if strings.TrimSpace(payload.WorkflowID) == "" || payload.Workflow == nil {
 			return fmt.Errorf("invalid workflow.json: workflow_id and workflow are required")
 		}
+		if strings.TrimSpace(item.StoreID) == "" {
+			item.StoreID = strings.TrimSpace(payload.WorkflowID)
+		}
 
 		item.Name = firstNonEmptyStoreString(
 			storeMapString(payload.Workflow, "name"),
@@ -353,6 +338,9 @@ func hydrateStoreMetadata(storeDir string, item *types.Store) error {
 		}
 		if strings.TrimSpace(payload.ScriptID) == "" || payload.Script == nil {
 			return fmt.Errorf("invalid script.json: script_id and script are required")
+		}
+		if strings.TrimSpace(item.StoreID) == "" {
+			item.StoreID = strings.TrimSpace(payload.ScriptID)
 		}
 		item.Img = firstNonEmptyStoreString(
 			storeMapString(payload.Script, "img"),

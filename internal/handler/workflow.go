@@ -1158,23 +1158,7 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 		return
 	}
 
-	// storeVersion := ""
-	storePath := ""
-	storeID := workflow.StoreID
-	// StoreMessage := ""
-	if storeID != 0 {
-		store, err := h.storeService.GetStoreByID(c.Request.Context(), storeID)
-		if err != nil {
-			c.Error(errors.NewInternalServerError("failed to get store").WithDetails(err.Error()))
-			return
-		}
-		if store != nil {
-			// storeVersion = store.Version
-			storePath = utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, store.PathName)
-			// StoreMessage = store.Message
-		}
-
-	}
+	storePath := utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, workflow.WorkflowID)
 	project, err := h.projectService.GetProjectByID(c.Request.Context(), workflow.ProjectID)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
@@ -1243,22 +1227,7 @@ func (h *WorkflowHandler) GetScriptById(c *gin.Context) {
 		return
 	}
 
-	// storeVersion := ""
-	storeID := script.StoreID
-	storePath := ""
-	// storeMessage := ""
-	if storeID != 0 {
-		store, err := h.storeService.GetStoreByID(c.Request.Context(), storeID)
-		if err != nil {
-			c.Error(errors.NewInternalServerError("failed to get store").WithDetails(err.Error()))
-			return
-		}
-		if store != nil {
-			// storeVersion = store.Version
-			storePath = utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, store.PathName)
-			// storeMessage = store.Message
-		}
-	}
+	storePath := utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, script.ScriptID)
 	project, err := h.projectService.GetProjectByID(c.Request.Context(), script.ProjectID)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {

@@ -129,7 +129,7 @@ type Codec interface {
 	// DecodeScript 解析 script.json 的内容（raw 为文件字节），返回带 Version 的 payload。
 	//
 	// 只做解析与该版本特有的字段规整，不负责业务字段覆盖
-	// （ID/ProjectID/StoreID/URL/Message/创建更新时间由 handler 决定）。
+	// （ID/ProjectID/URL/Message/创建更新时间由 handler 决定）。
 	// ScriptID 非空等校验同样由 handler 负责，便于统一转 400。
 	DecodeScript(raw []byte) (*types.ScriptJSONExportResponse, error)
 
@@ -200,7 +200,7 @@ type WorkflowWriteRequest struct {
 // 字段语义与 handler 原实现保持一致：
 //   - ProjectID 是 project 表主键（写入 script.project_id），不是 project.project_id；
 //   - StoreMessage 非空时覆盖 script 行的 message；
-//   - CreateMode 为 true 时作为副本新增（component_name 追加 _Copy 后缀、store_id 置 0），
+//   - CreateMode 为 true 时作为副本新增（component_name 追加 _Copy 后缀），
 //     否则按 ScriptID 在目标 project 内存在与否决定更新或新增。
 //
 // 目录相关说明：脚本安装不涉及文件系统还原（脚本文件已随 git 同步），故不含 BaseDir。
@@ -211,8 +211,6 @@ type ScriptInstallRequest struct {
 	Raw []byte
 	// ProjectID 是安装到的目标 project 主键（project.ID）。
 	ProjectID int64
-	// StoreID 是发布来源 store 主键（写入 script.store_id）。
-	StoreID int64
 	// StoreMessage 非空时覆盖 script.message。
 	StoreMessage string
 	// ScriptID 是安装后的 script_id：create=true 时调用方已生成新 uuid，
@@ -246,9 +244,6 @@ type WorkflowInstallRequest struct {
 	Raw []byte
 	// ProjectID 是安装到的目标 project 主键（project.ID），同时用于推导本地目录。
 	ProjectID int64
-	// StoreID 是发布来源 store 主键。每个快照目录内有 script.json，
-	//     安装时逐个安装脚本并
-	StoreID int64
 	// StoreMessage 非空时覆盖 workflow / script 行的 message。
 	StoreMessage string
 	// BaseDir 是 storage.base_dir。

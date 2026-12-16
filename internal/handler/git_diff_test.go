@@ -166,8 +166,8 @@ func TestGetWorkflowGitDiffUnpublished(t *testing.T) {
 	mustWriteScriptFile(t, mainPath, "{}\n")
 	mustGitRepo(t, workflowDir)
 
-	// 发布：本地目录 push 到 store 裸仓库。
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "w-1")
+	// 发布：本地目录 push 到 store 裸仓库（目录由 workflow_id 推导）。
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "w1")
 	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
@@ -180,9 +180,8 @@ func TestGetWorkflowGitDiffUnpublished(t *testing.T) {
 	mustGitRepo(t, workflowDir)
 
 	h := &GitHandler{
-		workflowService: stubGitWorkflowService{workflow: &types.Workflow{ID: 2, WorkflowID: "w1", ProjectID: 7, StoreID: 3}},
+		workflowService: stubGitWorkflowService{workflow: &types.Workflow{ID: 2, WorkflowID: "w1", ProjectID: 7}},
 		projectService:  stubGitProjectService{project: &types.Project{ID: 7}},
-		storeService:    stubStoreService{store: &types.Store{ID: 3, PathName: "w-1"}},
 		cfg:             &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}
 

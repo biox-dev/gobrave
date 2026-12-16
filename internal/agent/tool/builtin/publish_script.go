@@ -31,7 +31,7 @@ type PublishScriptOutput struct {
 //
 // 行为（与 handler 的 /script/publish 同口径）：
 //   - 重新生成 script.json 并提交到脚本目录；
-//   - 首次发布时创建 store 记录（随机 PathName），再次发布沿用原目录；
+//   - 以 script_id 作为 StoreID，目录固定为 storage.base_dir/store/<script_id>；
 //   - 把脚本目录 push 到 store 裸仓库，返回 store_id / store_path / pushed。
 //
 // 该工具会写库、重写脚本目录并 push 到 store，因此声明 write 授权。
@@ -42,14 +42,15 @@ func PublishScriptToStore(publisher runtimecontext.StoreComponentPublisher) tool
 
 行为：
 - 重新生成 script.json 并提交为一个 git commit；
-- 首次发布创建 store 记录，再次发布沿用同一 store 目录（不会重复创建）；
+- 以 script_id 作为 StoreID，首次发布创建 store 记录、再次发布更新，目录固定为
+  storage.base_dir/store/<script_id>；
 - 把脚本目录 push 到 store 裸仓库。
 
 参数：
 - script_id（必填）：script 表主键，可传 "@script:<id>" 形式；脚本必须属于当前激活项目；
 - message：本次发布的提交说明，留空时由后端生成。
 
-返回：store_id（可直接传给 install_script）、store_type、store_name、path_name、store_path、component_id（script_id，即脚本目录名）、pushed（是否真的推了新提交）、up_to_date（为 true 表示自上次发布后没有新内容，属幂等成功）。`,
+返回：store_id（可直接传给 install_script）、store_type、store_name、store_path、component_id（script_id，即脚本目录名）、pushed（是否真的推了新提交）、up_to_date（为 true 表示自上次发布后没有新内容，属幂等成功）。`,
 		tool.Schema("发布脚本到 store 的入参", map[string]any{
 			"script_id": tool.StringProperty("要发布的脚本主键 ID（必填，整数，字符串以保精度）。"),
 			"message":   tool.StringProperty("本次发布的 git 提交说明；留空时自动生成。"),

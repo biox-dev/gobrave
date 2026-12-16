@@ -32,8 +32,7 @@ import (
 //
 //   - store 是裸仓库：读取 workflow.json / script.json 必须走 git 对象
 //     （utils.FindFileInGitRepo + utils.ReadFileFromGitRepo），不能用 os.ReadFile；
-//   - store 目录名（PathName）由 utils.GenerateStorePathName 生成一次并在重新发布时沿用；
-//   - 安装目标目录由导出文件里的 workflow_id / script_id 决定，不来自 PathName。
+//   - StoreID 取 workflow_id / script_id，store 目录为 <baseDir>/store/<store_id>。
 //
 // 与 handler 的分工：handler 负责 HTTP 入参绑定与错误码映射，本实现把这些业务步骤
 // 直接暴露成工具端口，避免工具层重新拼装 service 调用。
@@ -120,7 +119,6 @@ func (s *storeTools) toStoreItem(store *types.Store, installed bool, installedID
 		Origin:      store.Origin,
 		Category:    store.Category,
 		Tags:        decodeStoreTags(store.Tags),
-		PathName:    store.PathName,
 		StorePath:   storePath,
 		Installed:   installed,
 		InstalledID: installedID,
@@ -193,20 +191,17 @@ func (s *storeTools) PublishWorkflow(ctx context.Context, in runtimecontext.Stor
 		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: project %d not found", workflow.ProjectID)
 	}
 
-	existingStore, pathName, err := s.resolveStorePathNameForPublish(ctx, workflow.StoreID)
-	if err != nil {
-		if stderrs.Is(err, gorm.ErrRecordNotFound) {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: store not found")
-		}
-		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to prepare store path name: %w", err)
+	storeKey := strings.TrimSpace(workflow.WorkflowID)
+	if storeKey == "" {
+		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: workflow_id is empty")
 	}
-	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
+	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, storeKey)
 
 	store := &types.Store{
+		StoreID:   storeKey,
 		StoreType: "workflow",
 		Name:      workflow.Name,
 		Origin:    "local",
-		PathName:  pathName,
 		Category:  workflow.Category,
 		Tags:      workflow.Tags,
 		Img:       workflow.Img,
@@ -214,23 +209,8 @@ func (s *storeTools) PublishWorkflow(ctx context.Context, in runtimecontext.Stor
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to create store path: %w", err)
 	}
-
-	if existingStore != nil {
-		if err := s.cleanupLegacyStoreDir(baseDir, existingStore.PathName, pathName); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to clean old store path: %w", err)
-		}
-		store.ID = existingStore.ID
-		if err := s.storeSvc.UpdateStore(ctx, store); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to update store: %w", err)
-		}
-	} else {
-		if err := s.storeSvc.CreateStore(ctx, store); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to create store: %w", err)
-		}
-		workflow.StoreID = store.ID
-	}
-	if err := s.workflowSvc.UpdateWorkflow(ctx, workflow); err != nil {
-		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to update workflow publish info: %w", err)
+	if err := s.upsertPublishStore(ctx, store); err != nil {
+		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_workflow: failed to save store: %w", err)
 	}
 
 	workflowSourceDir := utils.GetWorkflowFileDir(baseDir, project.ID, workflow.WorkflowID)
@@ -264,7 +244,6 @@ func (s *storeTools) PublishWorkflow(ctx context.Context, in runtimecontext.Stor
 		StoreID:     store.ID,
 		StoreType:   store.StoreType,
 		StoreName:   store.Name,
-		PathName:    pathName,
 		StorePath:   storePath,
 		Pushed:      pushed,
 		UpToDate:    !pushed,
@@ -312,20 +291,17 @@ func (s *storeTools) PublishScript(ctx context.Context, in runtimecontext.StoreP
 
 	sourceScriptDir := utils.GetScriptFileDir(baseDir, project.ID, script.ScriptID)
 
-	existingStore, pathName, err := s.resolveStorePathNameForPublish(ctx, script.StoreID)
-	if err != nil {
-		if stderrs.Is(err, gorm.ErrRecordNotFound) {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: store not found")
-		}
-		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to prepare store path name: %w", err)
+	storeKey := strings.TrimSpace(script.ScriptID)
+	if storeKey == "" {
+		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: script_id is empty")
 	}
-	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
+	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, storeKey)
 
 	store := &types.Store{
+		StoreID:   storeKey,
 		StoreType: "script",
 		Name:      script.Name,
 		Origin:    "local",
-		PathName:  pathName,
 		Category:  script.Category,
 		Tags:      nil,
 		Img:       script.Img,
@@ -337,23 +313,8 @@ func (s *storeTools) PublishScript(ctx context.Context, in runtimecontext.StoreP
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to create store path: %w", err)
 	}
-
-	if existingStore != nil {
-		if err := s.cleanupLegacyStoreDir(baseDir, existingStore.PathName, pathName); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to clean old store path: %w", err)
-		}
-		store.ID = existingStore.ID
-		if err := s.storeSvc.UpdateStore(ctx, store); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to update store: %w", err)
-		}
-	} else {
-		if err := s.storeSvc.CreateStore(ctx, store); err != nil {
-			return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to create store: %w", err)
-		}
-		script.StoreID = store.ID
-	}
-	if err := s.workflowSvc.UpdateScript(ctx, script); err != nil {
-		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to update script publish info: %w", err)
+	if err := s.upsertPublishStore(ctx, store); err != nil {
+		return runtimecontext.StorePublishResult{}, fmt.Errorf("publish_script: failed to save store: %w", err)
 	}
 
 	codec, err := s.writeCodec()
@@ -384,7 +345,6 @@ func (s *storeTools) PublishScript(ctx context.Context, in runtimecontext.StoreP
 		StoreID:     store.ID,
 		StoreType:   store.StoreType,
 		StoreName:   store.Name,
-		PathName:    pathName,
 		StorePath:   storePath,
 		Pushed:      pushed,
 		UpToDate:    !pushed,
@@ -520,21 +480,9 @@ func (s *storeTools) InstallWorkflow(ctx context.Context, in runtimecontext.Stor
 		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: store path is empty")
 	}
 
-	content, err := s.readStoreExportJSON(storeDir, exportcodec.WorkflowJSONFileName)
-	if err != nil {
-		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: failed to read workflow.json from store: %w", err)
-	}
-	codec, err := s.codecForFile(content)
-	if err != nil {
-		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: %w", err)
-	}
-	payload, err := codec.DecodeWorkflow(content)
-	if err != nil {
-		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: failed to parse workflow.json: %w", err)
-	}
-	workflowID := strings.TrimSpace(payload.WorkflowID)
+	workflowID := strings.TrimSpace(store.StoreID)
 	if workflowID == "" {
-		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: workflow_id is required in workflow.json")
+		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: workflow_id is required in store")
 	}
 
 	targetDir := utils.GetWorkflowFileDir(baseDir, project.ID, workflowID)
@@ -549,7 +497,7 @@ func (s *storeTools) InstallWorkflow(ctx context.Context, in runtimecontext.Stor
 		}
 		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: failed to read workflow.json: %w", err)
 	}
-	codec, err = s.codecForFile(raw)
+	codec, err := s.codecForFile(raw)
 	if err != nil {
 		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_workflow: %w", err)
 	}
@@ -557,7 +505,6 @@ func (s *storeTools) InstallWorkflow(ctx context.Context, in runtimecontext.Stor
 	result, err := codec.InstallWorkflow(ctx, exportcodec.WorkflowInstallRequest{
 		Raw:         raw,
 		ProjectID:   project.ID,
-		StoreID:     store.ID,
 		BaseDir:     baseDir,
 		WorkflowDir: targetDir,
 	})
@@ -610,28 +557,15 @@ func (s *storeTools) InstallScript(ctx context.Context, in runtimecontext.StoreI
 		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: store path is empty")
 	}
 
-	// 目标 script_id：create=true 时作为副本新增（新 uuid），否则从 store 的
-	// script.json 读取；store.PathName 只是随机目录名，不承载 script_id。
+	// 目标 script_id：create=true 时作为副本新增（新 uuid），否则沿用 store.StoreID。
 	scriptID := ""
 	if in.CreateMode {
 		scriptID = uuid.NewString()
 	} else {
-		content, err := s.readStoreExportJSON(storeDir, exportcodec.ScriptJSONFileName)
-		if err != nil {
-			return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: failed to read script.json from store: %w", err)
-		}
-		codec, err := s.codecForFile(content)
-		if err != nil {
-			return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: %w", err)
-		}
-		payload, err := codec.DecodeScript(content)
-		if err != nil {
-			return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: failed to parse script.json: %w", err)
-		}
-		scriptID = strings.TrimSpace(payload.ScriptID)
+		scriptID = strings.TrimSpace(store.StoreID)
 	}
 	if scriptID == "" {
-		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: script_id is required in script.json")
+		return runtimecontext.StoreInstallResult{}, fmt.Errorf("install_script: script_id is required in store")
 	}
 
 	targetDir := utils.GetScriptFileDir(baseDir, project.ID, scriptID)
@@ -654,7 +588,6 @@ func (s *storeTools) InstallScript(ctx context.Context, in runtimecontext.StoreI
 	result, err := codec.InstallScript(ctx, exportcodec.ScriptInstallRequest{
 		Raw:        raw,
 		ProjectID:  project.ID,
-		StoreID:    store.ID,
 		ScriptID:   scriptID,
 		CreateMode: in.CreateMode,
 	})
@@ -694,76 +627,25 @@ func (s *storeTools) requireStore(ctx context.Context, toolName string, storeID 
 	return store, nil
 }
 
-// resolveStorePathNameForPublish 决定本次发布使用的 store 目录标识（types.Store.PathName）。
-//
-// 与 handler 同口径：storeID==0（首次发布）时生成随机串；否则沿用既有记录的 PathName，
-// 只有历史行 PathName 为空时才补一个随机值。existingStore 为 nil 表示还没有 store 记录。
-func (s *storeTools) resolveStorePathNameForPublish(ctx context.Context, storeID int64) (*types.Store, string, error) {
-	if storeID == 0 {
-		pathName, err := utils.GenerateStorePathName()
-		if err != nil {
-			return nil, "", err
-		}
-		return nil, pathName, nil
+// upsertPublishStore 按业务 store_id 创建或更新 store 记录。
+func (s *storeTools) upsertPublishStore(ctx context.Context, store *types.Store) error {
+	existing, err := s.storeSvc.GetStoreByStoreID(ctx, store.StoreID)
+	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
-
-	existingStore, err := s.storeSvc.GetStoreByID(ctx, storeID)
-	if err != nil {
-		return nil, "", err
+	if existing != nil && existing.ID != 0 {
+		store.ID = existing.ID
+		return s.storeSvc.UpdateStore(ctx, store)
 	}
-	if existingStore == nil {
-		return nil, "", gorm.ErrRecordNotFound
-	}
-
-	pathName := strings.TrimSpace(existingStore.PathName)
-	if pathName == "" {
-		pathName, err = utils.GenerateStorePathName()
-		if err != nil {
-			return nil, "", err
-		}
-	}
-	return existingStore, pathName, nil
+	return s.storeSvc.CreateStore(ctx, store)
 }
 
-// cleanupLegacyStoreDir 在发布时清理旧规则（workflow_id / script_id）留下的 store 目录。
-//
-// 只有目录名确实变化时才删除，避免 base_dir/store 下残留历史产物；删除失败返回错误，
-// 与 handler 的行为一致（此时 store 记录还没更新，重试即可）。
-func (s *storeTools) cleanupLegacyStoreDir(baseDir, oldPathName, newPathName string) error {
-	oldPathName = strings.TrimSpace(oldPathName)
-	if oldPathName == "" || oldPathName == strings.TrimSpace(newPathName) {
-		return nil
-	}
-	oldDir := utils.GetWorkflowOrScriptStoreDir(baseDir, oldPathName)
-	if stat, err := os.Stat(oldDir); err == nil && stat.IsDir() {
-		return os.RemoveAll(oldDir)
-	}
-	return nil
-}
-
-// storeDir 返回 store 裸仓库的绝对目录（storage.base_dir/store/<path_name>）。
+// storeDir 返回 store 裸仓库的绝对目录（storage.base_dir/store/<store_id>）。
 func (s *storeTools) storeDir(store *types.Store) string {
 	if store == nil {
 		return ""
 	}
-	baseDir := s.storageBaseDir()
-	pathName := strings.TrimSpace(store.PathName)
-	if baseDir == "" || pathName == "" {
-		return ""
-	}
-	return utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
-}
-
-// readStoreExportJSON 读取 store 仓库 HEAD 提交里的导出文件内容。
-//
-// store 是裸仓库，没有工作区文件，必须从 git 对象里读；文件位置不固定，
-// 由 utils.FindFileInGitRepo 按「根目录优先、其次任意层级（忽略大小写）」查找。
-func (s *storeTools) readStoreExportJSON(storeDir, fileName string) ([]byte, error) {
-	relPath, err := utils.FindFileInGitRepo(storeDir, fileName)
-	if err != nil {
-		return nil, err
-	}
-	return utils.ReadFileFromGitRepo(storeDir, relPath)
+	return store.Dir(s.storageBaseDir())
 }
 
 // writeCodec 返回写侧 Codec（当前版本）。
@@ -838,7 +720,6 @@ func (s *storeTools) toStoreDetail(store *types.Store) runtimecontext.StoreDetai
 		Origin:      store.Origin,
 		Category:    store.Category,
 		Tags:        decodeStoreTags(store.Tags),
-		PathName:    store.PathName,
 		StorePath:   storePath,
 		Img:         store.Img,
 		Log:         store.Log,
@@ -878,10 +759,9 @@ func (s *storeTools) DownloadStore(ctx context.Context, in runtimecontext.StoreD
 		return runtimecontext.StoreDownloadResult{}, wrapStoreToolError("download_store", err)
 	}
 	return runtimecontext.StoreDownloadResult{
-		StoreID:  result.StoreID,
-		Path:     result.Path,
-		PathName: result.PathName,
-		Message:  "success",
+		StoreID: result.ID,
+		Path:    result.Path,
+		Message: "success",
 	}, nil
 }
 

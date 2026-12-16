@@ -39,34 +39,19 @@ func (r *storeRepository) GetStoreByStoreID(ctx context.Context, storeID string)
 
 func (r *storeRepository) UpdateStore(ctx context.Context, item *types.Store) error {
 	return r.db.WithContext(ctx).Model(&types.Store{}).Where("id = ?", item.ID).Updates(map[string]interface{}{
-		// "store_id":     item.StoreID,
+		"store_id":   item.StoreID,
 		"store_type": item.StoreType,
 		"name":       item.Name,
 		"origin":     item.Origin,
-		// "status":     item.Status,
-		"path_name": item.PathName,
-		"category":  item.Category,
-		"tags":      item.Tags,
-		"img":       item.Img,
-		// "publish_urls": item.PublishURLs,
-		"log": item.Log,
-		// "version":      item.Version,
-		// "message": item.Message,
+		"category":   item.Category,
+		"tags":       item.Tags,
+		"img":        item.Img,
+		"log":        item.Log,
 	}).Error
 }
 
 func (r *storeRepository) DeleteStore(ctx context.Context, id int64) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&types.Script{}).Where("store_id = ?", id).Update("store_id", 0).Error; err != nil {
-			return err
-		}
-
-		if err := tx.Model(&types.Workflow{}).Where("store_id = ?", id).Update("store_id", 0).Error; err != nil {
-			return err
-		}
-
-		return tx.Where("id = ?", id).Delete(&types.Store{}).Error
-	})
+	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.Store{}).Error
 }
 
 func (r *storeRepository) ListStore(ctx context.Context) ([]*types.Store, error) {
@@ -133,23 +118,23 @@ func (r *storeRepository) PageStore(ctx context.Context, pagination *types.Pagin
 	return items, total, nil
 }
 
-func (r *storeRepository) ListInstalledWorkflowMap(ctx context.Context, activeProjectID int64, storeIDs []int64) (map[int64]uint, error) {
-	out := make(map[int64]uint)
-	if activeProjectID == 0 || len(storeIDs) == 0 {
+func (r *storeRepository) ListInstalledWorkflowMap(ctx context.Context, activeProjectID int64, workflowIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64)
+	if activeProjectID == 0 || len(workflowIDs) == 0 {
 		return out, nil
 	}
 
 	type workflowInstallRow struct {
-		ID      uint  `gorm:"column:id"`
-		StoreID int64 `gorm:"column:store_id"`
+		ID         int64  `gorm:"column:id"`
+		WorkflowID string `gorm:"column:relation_id"`
 	}
 
 	rows := make([]workflowInstallRow, 0)
 	err := r.db.WithContext(ctx).
 		Table("pipeline_components_relation").
-		Select("id, store_id").
+		Select("id, relation_id").
 		Where("project_id = ?", activeProjectID).
-		Where("store_id IN ?", storeIDs).
+		Where("relation_id IN ?", workflowIDs).
 		Order("id DESC").
 		Find(&rows).Error
 	if err != nil {
@@ -157,32 +142,33 @@ func (r *storeRepository) ListInstalledWorkflowMap(ctx context.Context, activePr
 	}
 
 	for _, row := range rows {
-		if _, exists := out[row.StoreID]; exists {
+		if _, exists := out[row.WorkflowID]; exists {
 			continue
 		}
-		out[row.StoreID] = row.ID
+		out[row.WorkflowID] = row.ID
 	}
 
 	return out, nil
 }
 
-func (r *storeRepository) ListInstalledScriptMap(ctx context.Context, activeProjectID int64, storeIDs []int64) (map[int64]int64, error) {
-	out := make(map[int64]int64)
-	if activeProjectID == 0 || len(storeIDs) == 0 {
+func (r *storeRepository) ListInstalledScriptMap(ctx context.Context, activeProjectID int64, scriptIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64)
+	if activeProjectID == 0 || len(scriptIDs) == 0 {
 		return out, nil
 	}
 
 	type scriptInstallRow struct {
-		ID      int64 `gorm:"column:id"`
-		StoreID int64 `gorm:"column:store_id"`
+		ID       int64  `gorm:"column:id"`
+		ScriptID string `gorm:"column:component_id"`
 	}
 
 	rows := make([]scriptInstallRow, 0)
 	err := r.db.WithContext(ctx).
 		Table("pipeline_components").
-		Select("id, store_id").
+		Select("id, component_id").
 		Where("project_id = ?", activeProjectID).
-		Where("store_id IN ?", storeIDs).
+		Where("component_type = ?", "script").
+		Where("component_id IN ?", scriptIDs).
 		Order("id DESC").
 		Find(&rows).Error
 	if err != nil {
@@ -190,10 +176,10 @@ func (r *storeRepository) ListInstalledScriptMap(ctx context.Context, activeProj
 	}
 
 	for _, row := range rows {
-		if _, exists := out[row.StoreID]; exists {
+		if _, exists := out[row.ScriptID]; exists {
 			continue
 		}
-		out[row.StoreID] = row.ID
+		out[row.ScriptID] = row.ID
 	}
 
 	return out, nil

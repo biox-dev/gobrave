@@ -327,7 +327,6 @@ func (r *workflowRepository) UpdateWorkflow(ctx context.Context, workflow *types
 
 	updates := map[string]any{
 		"project_id": workflow.ProjectID,
-		"store_id":   workflow.StoreID,
 		"name":       workflow.Name,
 		"img":        workflow.Img,
 		"tags":       workflow.Tags,
@@ -388,7 +387,6 @@ func (r *workflowRepository) UpdateScript(ctx context.Context, script *types.Scr
 		// "content":               script.Content,
 		"order_index": script.OrderIndex,
 		// "url":                   script.URL,
-		"store_id": script.StoreID,
 		// "version":               script.Version,
 		// "message": script.Message,
 	}

@@ -43,11 +43,11 @@ type downloadStoreRequest struct {
 
 // reDownloadStoreRequest 是「检查更新」（/store/redownload）的入参。
 //
-// store 裸仓库上可以配置多个 remote（origin / github / gitee ...，见 utils.ReadGitRemotes），
-// 因此要拉取哪个上游由 RemoteName 指定；为空时回退 origin（下载 store 时 clone 生成的默认上游），
-// 与旧调用方（只传 id）保持兼容。
+// StoreID 是 store 业务标识（workflow_id / script_id）；store 裸仓库上可以配置多个
+// remote（origin / github / gitee ...），因此要拉取哪个上游由 RemoteName 指定，
+// 为空时回退 origin。
 type reDownloadStoreRequest struct {
-	ID         int64  `json:"id,string" binding:"required"`
+	StoreID    string `json:"store_id" binding:"required"`
 	RemoteName string `json:"remote_name"`
 }
 
@@ -268,10 +268,10 @@ func (h *StoreHandler) DownloadStore(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"store_id":  result.StoreID,
-		"path":      result.Path,
-		"path_name": result.PathName,
-		"message":   "success",
+		"id":       result.ID,
+		"store_id": result.StoreID,
+		"path":     result.Path,
+		"message":  "success",
 	})
 }
 
@@ -286,7 +286,13 @@ func (h *StoreHandler) ReDownloadStore(c *gin.Context) {
 		return
 	}
 
-	result, err := h.storeService.ReDownloadStore(c.Request.Context(), req.ID, req.RemoteName)
+	store, err := h.storeService.GetStoreByStoreID(c.Request.Context(), strings.TrimSpace(req.StoreID))
+	if err != nil {
+		handleDataError(c, err, "failed to get store")
+		return
+	}
+
+	result, err := h.storeService.ReDownloadStore(c.Request.Context(), store.ID, req.RemoteName)
 	if err != nil {
 		c.Error(err)
 		return
@@ -302,30 +308,25 @@ func (h *StoreHandler) ReDownloadStore(c *gin.Context) {
 
 // repoPathFromGitURL 从 git 地址（ssh 或 http(s)）里取出 "<owner>/<repo>"。
 //
-// 下载 store 时用于派生单层目录标识（<owner>_<repo>）与默认展示名。
+// 仅用于下载 store 的默认展示名与远程发布 URL 形态校验。
 func repoPathFromGitURL(rawURL string) (string, error) {
 	return utils.RepoPathFromGitURL(rawURL)
 }
 
-// resolveStoreDir 推导 store 的绝对目录：storage.base_dir/store/<path_name>。
+// resolveStoreDir 推导 store 的绝对目录：storage.base_dir/store/<store_id>。
 //
-// store 表不再保存绝对路径（Path 字段已删除），所有需要目录的位置都必须
-// 经由这里从 PathName 解析，这样 base_dir 变更只需拷贝目录。
+// store 表不保存绝对路径，所有需要目录的位置都从 StoreID 解析，
+// 这样 base_dir 变更只需拷贝目录。
 func resolveStoreDir(cfg *config.Config, item *types.Store) string {
 	if item == nil || cfg == nil || cfg.Storage == nil {
 		return ""
 	}
-	baseDir := strings.TrimSpace(cfg.Storage.BaseDir)
-	pathName := strings.TrimSpace(item.PathName)
-	if baseDir == "" || pathName == "" {
-		return ""
-	}
-	return utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
+	return item.Dir(cfg.Storage.BaseDir)
 }
 
 // fillStorePath 把 store 的绝对目录写进响应用字段 store_path。
 //
-// 目录由 PathName 经 GetWorkflowOrScriptStoreDir 解析，不落库，
+// 目录由 StoreID 经 GetWorkflowOrScriptStoreDir 解析，不落库，
 // 因此 base_dir 变更后返回结果自动跟着变。
 func fillStorePath(cfg *config.Config, item *types.Store) {
 	if item == nil {
@@ -342,7 +343,7 @@ func fillStorePath(cfg *config.Config, item *types.Store) {
 const storePageFillConcurrency = 8
 
 // fillStorePathForPage 为分页结果里的每条 store 记录回填响应专属字段：
-// store_path（由 PathName 推导）与 description（从 store 仓库 HEAD 的导出文件读取）。
+// store_path（由 StoreID 推导）与 description（从 store 仓库 HEAD 的导出文件读取）。
 //
 // 两者都不落库，以磁盘上的 store 仓库为准；description 读取失败只让该条为空，
 // 不影响整页响应（见 fillStoreDescription）。

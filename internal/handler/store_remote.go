@@ -4,7 +4,6 @@ import (
 	stderrs "errors"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/errors"
@@ -14,12 +13,12 @@ import (
 
 // publishStoreRemoteRequest 是「发布到远程」的入参。
 //
-// StoreID 是 store 表主键（int64，兼容 JSON 字符串与数字两种写法）。
+// StoreID 是 store 业务标识（workflow_id / script_id）。
 // URL 是目标远程仓库地址（github / gitee / gitlab ...），会被写成 store 裸仓库的
 // 一个 git remote（按主机名命名，如 github / gitee），不再写入数据库。
 type publishStoreRemoteRequest struct {
-	StoreID int64ID `json:"store_id"`
-	URL     string  `json:"url"`
+	StoreID string `json:"store_id"`
+	URL     string `json:"url"`
 }
 
 // PublishStoreRemote 把 store 发布到远程仓库（github / gitee 等，可配置多个）。
@@ -48,7 +47,8 @@ func (h *StoreHandler) PublishStoreRemote(c *gin.Context) {
 		c.Error(errors.NewValidationError("invalid request parameters").WithDetails(err.Error()))
 		return
 	}
-	if req.StoreID == 0 {
+	storeID := strings.TrimSpace(req.StoreID)
+	if storeID == "" {
 		c.Error(errors.NewValidationError("store_id is required"))
 		return
 	}
@@ -64,8 +64,7 @@ func (h *StoreHandler) PublishStoreRemote(c *gin.Context) {
 		return
 	}
 
-	storeID := int64(req.StoreID)
-	store, err := h.storeService.GetStoreByID(c.Request.Context(), storeID)
+	store, err := h.storeService.GetStoreByStoreID(c.Request.Context(), storeID)
 	if err != nil {
 		handleDataError(c, err, "failed to get store")
 		return
@@ -123,7 +122,7 @@ func (h *StoreHandler) PublishStoreRemote(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":      message,
-		"store_id":     strconv.FormatInt(storeID, 10),
+		"store_id":     store.StoreID,
 		"url":          remoteURL,
 		"remote":       remote.Name,
 		"remote_added": added,

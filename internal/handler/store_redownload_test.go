@@ -91,8 +91,8 @@ func newReDownloadFixture(t *testing.T) (handler *StoreHandler, storeDir, upstre
 		"script.json": `{"version":"v1","script_id":"mirror-demo","script":{"component_name":"mirror-demo"}}`,
 	}, "mirror v1")
 
-	store := &types.Store{ID: reDownloadStoreID, StoreType: "script", Name: "demo", PathName: "test-store"}
-	storeDir = utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+	store := &types.Store{ID: reDownloadStoreID, StoreType: "script", Name: "demo", StoreID: "test-store"}
+	storeDir = utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 	if _, err := git.PlainCloneContext(context.Background(), storeDir, true, &git.CloneOptions{URL: upstreamDir}); err != nil {
 		t.Fatalf("bare clone store: %v", err)
 	}
@@ -151,7 +151,7 @@ func decodeReDownloadResponse(t *testing.T, recorder *httptest.ResponseRecorder)
 func TestReDownloadStoreDefaultsToOrigin(t *testing.T) {
 	handler, storeDir, upstreamDir, _ := newReDownloadFixture(t)
 
-	recorder := postReDownloadStore(t, handler, `{"id":"12"}`)
+	recorder := postReDownloadStore(t, handler, `{"store_id":"test-store"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -173,7 +173,7 @@ func TestReDownloadStoreUsesRequestedRemote(t *testing.T) {
 	handler, storeDir, _, mirrorDir := newReDownloadFixture(t)
 
 	// remote 名两端空白应被忽略。
-	recorder := postReDownloadStore(t, handler, `{"id":"12","remote_name":"  mirror  "}`)
+	recorder := postReDownloadStore(t, handler, `{"store_id":"test-store","remote_name":"  mirror  "}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -196,7 +196,7 @@ func TestReDownloadStoreUsesRequestedRemote(t *testing.T) {
 	}
 
 	// 再拉一次：已是最新。
-	recorder = postReDownloadStore(t, handler, `{"id":"12","remote_name":"mirror"}`)
+	recorder = postReDownloadStore(t, handler, `{"store_id":"test-store","remote_name":"mirror"}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("second status = %d, want 200, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -211,7 +211,7 @@ func TestReDownloadStoreRejectsUnknownRemote(t *testing.T) {
 	handler, storeDir, _, _ := newReDownloadFixture(t)
 
 	before := repoHeadOf(t, storeDir)
-	recorder := postReDownloadStore(t, handler, `{"id":"12","remote_name":"nope"}`)
+	recorder := postReDownloadStore(t, handler, `{"store_id":"test-store","remote_name":"nope"}`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -228,8 +228,8 @@ func TestReDownloadStoreWithoutRemote(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
 	baseDir := t.TempDir()
-	store := &types.Store{ID: reDownloadStoreID, StoreType: "script", PathName: "local-store"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+	store := &types.Store{ID: reDownloadStoreID, StoreType: "script", StoreID: "local-store"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestReDownloadStoreWithoutRemote(t *testing.T) {
 		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}
 
-	recorder := postReDownloadStore(t, handler, `{"id":"12"}`)
+	recorder := postReDownloadStore(t, handler, `{"store_id":"local-store"}`)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400, body = %s", recorder.Code, recorder.Body.String())
 	}

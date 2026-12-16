@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -75,12 +76,14 @@ func (s *storeService) PageStore(ctx context.Context, userID int64, pagination *
 		return types.NewPageResult(total, pagination, []*types.StoreDTO{}), nil
 	}
 
-	storeIDs := make([]int64, 0, len(items))
+	storeIDs := make([]string, 0, len(items))
 	for _, item := range items {
 		if item == nil {
 			continue
 		}
-		storeIDs = append(storeIDs, item.ID)
+		if storeID := strings.TrimSpace(item.StoreID); storeID != "" {
+			storeIDs = append(storeIDs, storeID)
+		}
 	}
 
 	dtos := make([]*types.StoreDTO, 0, len(items))
@@ -97,9 +100,9 @@ func (s *storeService) PageStore(ctx context.Context, userID int64, pagination *
 				continue
 			}
 			dto := &types.StoreDTO{Store: *item}
-			if workflowID, ok := installMap[item.ID]; ok {
+			if workflowID, ok := installMap[item.StoreID]; ok {
 				dto.Installed = true
-				dto.InstalledID = strconv.FormatUint(uint64(workflowID), 10)
+				dto.InstalledID = strconv.FormatInt(workflowID, 10)
 			}
 			dtos = append(dtos, dto)
 		}
@@ -113,7 +116,7 @@ func (s *storeService) PageStore(ctx context.Context, userID int64, pagination *
 				continue
 			}
 			dto := &types.StoreDTO{Store: *item}
-			if scriptID, ok := installMap[item.ID]; ok {
+			if scriptID, ok := installMap[item.StoreID]; ok {
 				dto.Installed = true
 				dto.InstalledID = strconv.FormatInt(scriptID, 10)
 			}

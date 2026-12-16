@@ -28,7 +28,7 @@ type GetStoreOutput struct {
 //
 // 行为（与 handler 的 GET /store 同口径）：
 //   - 按 store 表主键查询一条 store 记录；
-//   - 回填 store_path（PathName 推导）、description（store 仓库 HEAD 的 workflow.json /
+//   - 回填 store_path（由 StoreID 推导）、description（store 仓库 HEAD 的 workflow.json /
 //     script.json）、remotes（store 仓库的 git remote 列表）、tags 与 log 等字段。
 //
 // 该工具是只读的，因此声明 read 授权。
@@ -39,7 +39,7 @@ func GetStore(getter runtimecontext.StoreGetter) tool.Tool {
 
 返回：store_id、store_type（workflow / script）、name、description（store 裸仓库里
 workflow.json / script.json 记录的组件描述）、origin（local=本地发布，remote=远程下载）、
-category、tags、path_name、store_path（store 裸仓库目录）、img、log、remotes（仓库配置的
+category、tags、store_path（store 裸仓库目录）、img、log、remotes（仓库配置的
 git remote 列表，可据此选择 redownload_store 的 remote_name）以及 created_at / updated_at。
 
 不确定 store_id 时先用 page_store 搜索可安装的组件。store_id 可传 "@store:<id>" 形式。`,

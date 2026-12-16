@@ -397,10 +397,9 @@ func (f *fakeStoreDownloader) ReDownloadStore(_ context.Context, in runtimeconte
 
 func TestDownloadStoreTrimsInputAndCallsDownloader(t *testing.T) {
 	d := &fakeStoreDownloader{downloadRes: runtimecontext.StoreDownloadResult{
-		StoreID:  12,
-		Path:     "/data/store/abc",
-		PathName: "abc",
-		Message:  "success",
+		StoreID: 12,
+		Path:    "/data/store/abc",
+		Message: "success",
 	}}
 
 	out, err := DownloadStore(d).Execute(context.Background(), json.RawMessage(`{

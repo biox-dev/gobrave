@@ -26,6 +26,6 @@ type StoreRepository interface {
 	DeleteStore(ctx context.Context, id int64) error
 	ListStore(ctx context.Context) ([]*types.Store, error)
 	PageStore(ctx context.Context, pagination *types.Pagination, query *types.StorePageQuery) ([]*types.Store, int64, error)
-	ListInstalledWorkflowMap(ctx context.Context, activeProjectID int64, storeIDs []int64) (map[int64]uint, error)
-	ListInstalledScriptMap(ctx context.Context, activeProjectID int64, storeIDs []int64) (map[int64]int64, error)
+	ListInstalledWorkflowMap(ctx context.Context, activeProjectID int64, workflowIDs []string) (map[string]int64, error)
+	ListInstalledScriptMap(ctx context.Context, activeProjectID int64, scriptIDs []string) (map[string]int64, error)
 }

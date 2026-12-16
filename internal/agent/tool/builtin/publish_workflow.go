@@ -31,7 +31,8 @@ type PublishWorkflowOutput struct {
 //
 // 行为（与 handler 的 /workflow/publish 同口径）：
 //   - 重新生成 workflow.json（含脚本快照）并提交到工作流目录；
-//   - 首次发布时创建 store 记录（随机 PathName），再次发布沿用原目录；
+//   - 以 workflow_id 作为 StoreID，首次发布创建 store 记录、再次发布更新，
+//     目录固定为 storage.base_dir/store/<workflow_id>；
 //   - 把工作流目录 push 到 store 裸仓库，返回 store_id / store_path / pushed。
 //
 // 该工具会写库、重写工作流目录并 push 到 store，因此声明 write 授权。
@@ -42,14 +43,15 @@ func PublishWorkflowToStore(publisher runtimecontext.StoreComponentPublisher) to
 
 行为：
 - 重新生成 workflow.json（含引用的脚本目录快照）并提交为一个 git commit；
-- 首次发布创建 store 记录，再次发布沿用同一 store 目录（不会重复创建）；
+- 以 workflow_id 作为 StoreID，首次发布创建 store 记录、再次发布更新，目录固定为
+  storage.base_dir/store/<workflow_id>；
 - 把工作流目录 push 到 store 裸仓库。
 
 参数：
 - workflow_id（必填）：workflow 表主键，可传 "@workflow:<id>" 形式；工作流必须属于当前激活项目；
 - message：本次发布的提交说明，留空时由后端生成。
 
-返回：store_id（可直接传给 install_workflow）、store_type、store_name、path_name、store_path、component_id（workflow_id，即工作流目录名）、pushed（是否真的推了新提交）、up_to_date（为 true 表示自上次发布后没有新内容，属幂等成功）。`,
+返回：store_id（可直接传给 install_workflow）、store_type、store_name、store_path、component_id（workflow_id，即工作流目录名）、pushed（是否真的推了新提交）、up_to_date（为 true 表示自上次发布后没有新内容，属幂等成功）。`,
 		tool.Schema("发布工作流到 store 的入参", map[string]any{
 			"workflow_id": tool.StringProperty("要发布的工作流主键 ID（必填，整数，字符串以保精度）。"),
 			"message":     tool.StringProperty("本次发布的 git 提交说明；留空时自动生成。"),

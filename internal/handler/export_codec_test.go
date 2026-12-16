@@ -152,33 +152,6 @@ func TestRejectUnsupportedVersionFile(t *testing.T) {
 	}
 }
 
-// TestReadIDsFromStoreDir 覆盖「远程 store 里脚本/工作流 ID 未知」的回退路径：
-// 从 store 仓库 HEAD 提交里的导出文件读 ID（文件可能嵌套在任意层级），读不到时返回空字符串而不是报错。
-func TestReadIDsFromStoreDir(t *testing.T) {
-	h := newTestWorkflowHandler()
-
-	storeDir := t.TempDir()
-	commitTestRepo(t, storeDir, map[string]string{
-		"nested/" + exportcodec.ScriptJSONFileName:   `{"script_id":"s-remote"}`,
-		"nested/" + exportcodec.WorkflowJSONFileName: `{"workflow_id":"wf-remote"}`,
-	})
-
-	if got := h.readScriptIDFromStoreDir(storeDir); got != "s-remote" {
-		t.Fatalf("readScriptIDFromStoreDir = %q, want s-remote", got)
-	}
-	if got := h.readWorkflowIDFromStoreDir(storeDir); got != "wf-remote" {
-		t.Fatalf("readWorkflowIDFromStoreDir = %q, want wf-remote", got)
-	}
-
-	empty := t.TempDir()
-	if got := h.readScriptIDFromStoreDir(empty); got != "" {
-		t.Fatalf("readScriptIDFromStoreDir(empty) = %q, want empty", got)
-	}
-	if got := h.readWorkflowIDFromStoreDir(empty); got != "" {
-		t.Fatalf("readWorkflowIDFromStoreDir(empty) = %q, want empty", got)
-	}
-}
-
 // TestDecodeWorkflowJSONKeepsWorkflowMetadata 覆盖 v1 的 workflow.json 只承载
 // workflow 自身元数据（dag_definition 由 workflow 目录的 dag_definition.json 承载）。
 func TestDecodeWorkflowJSONKeepsWorkflowMetadata(t *testing.T) {

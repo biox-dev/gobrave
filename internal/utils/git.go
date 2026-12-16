@@ -810,8 +810,8 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string, p
 // RepoPathFromGitURL 从 git 地址（ssh 或 http(s)）里取出 "<owner>/<repo>"。
 //
 // 只用于校验 / 派生「仓库自身」的信息（publish_urls 里的 github / gitee 地址建议、
-// 下载 store 的默认展示名、发布到远程时校验地址形态），不再用来给 store 目录命名：
-// 目录名统一走 utils.GenerateStorePathName（见 types.Store.PathName 的注释）。
+// 下载 store 的默认展示名、发布到远程时校验地址形态），不参与 store 目录命名：
+// 目录名统一取 types.Store.StoreID（workflow_id / script_id）。
 func RepoPathFromGitURL(rawURL string) (string, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {

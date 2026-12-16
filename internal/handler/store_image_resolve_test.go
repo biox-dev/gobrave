@@ -37,7 +37,7 @@ func mustWriteFile(t *testing.T, path string) {
 }
 
 // getStoreImage 直接挂载 handler（绕过认证中间件），返回响应记录器。
-// baseDir 为 storage.base_dir，store 目录统一为 <baseDir>/store/<path_name>。
+// baseDir 为 storage.base_dir，store 目录统一为 <baseDir>/store/<store_id>。
 func getStoreImage(t *testing.T, baseDir string, store *types.Store) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -57,13 +57,13 @@ func getStoreImage(t *testing.T, baseDir string, store *types.Store) *httptest.R
 	return recorder
 }
 
-// store 封面位置固定为 {baseDir}/store/{path_name}/{store_type}/{img}。
+// store 封面位置固定为 {baseDir}/store/{store_id}/{store_type}/{img}。
 func TestGetStoreImageFixedPath(t *testing.T) {
 	baseDir := t.TempDir()
 	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "wf-1")
 	mustWriteFile(t, filepath.Join(storeDir, "workflow", "image.png"))
 
-	recorder := getStoreImage(t, baseDir, &types.Store{ID: 1, PathName: "wf-1", StoreType: "workflow", Img: "image.png"})
+	recorder := getStoreImage(t, baseDir, &types.Store{ID: 1, StoreID: "wf-1", StoreType: "workflow", Img: "image.png"})
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
@@ -75,17 +75,17 @@ func TestGetStoreImageFixedPath(t *testing.T) {
 	}
 }
 
-// 文件不存在、Img/PathName 为空、路径越界时都退化成占位图（200 + svg），而不是 404 或读到 base 外的文件。
+// 文件不存在、Img/StoreID 为空、路径越界时都退化成占位图（200 + svg），而不是 404 或读到 base 外的文件。
 func TestGetStoreImageFallsBackToPlaceholder(t *testing.T) {
 	baseDir := t.TempDir()
 	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "wf-1")
 	mustWriteFile(t, filepath.Join(storeDir, "workflow", "image.png"))
 
 	cases := map[string]*types.Store{
-		"missing file": {ID: 1, PathName: "wf-1", StoreType: "workflow", Img: "missing.png"},
-		"empty img":    {ID: 1, PathName: "wf-1", StoreType: "workflow"},
+		"missing file": {ID: 1, StoreID: "wf-1", StoreType: "workflow", Img: "missing.png"},
+		"empty img":    {ID: 1, StoreID: "wf-1", StoreType: "workflow"},
 		"empty path":   {ID: 1, StoreType: "workflow", Img: "image.png"},
-		"traversal":    {ID: 1, PathName: "wf-1", StoreType: "workflow", Img: "../../etc/passwd"},
+		"traversal":    {ID: 1, StoreID: "wf-1", StoreType: "workflow", Img: "../../etc/passwd"},
 	}
 
 	for name, store := range cases {

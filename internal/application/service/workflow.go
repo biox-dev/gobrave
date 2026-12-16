@@ -806,13 +806,13 @@ func structToMap(value any) (map[string]any, error) {
 var exportOmitFields = []string{"updated_at"}
 
 // exportOmitWorkflowScriptFields 是导出 workflow / script 对象时需要剔除的字段。
-// 相比 exportOmitFields 多剔除 id / project_id / store_id / created_at：
-// 这四项是数据库内部的定位与审计信息（主键、归属、创建时间），每个环境各自生成，
+// 相比 exportOmitFields 多剔除 id / project_id / created_at：
+// 这三项是数据库内部的定位与审计信息（主键、归属、创建时间），每个环境各自生成，
 // 对导入方没有意义，导出后只会在不同环境间产生无意义的差异。
 // 顶层 workflow_id / script_id（字符串业务主键）才是导入方的标识，保留。
 // 容器资产不走这个列表，否则会断开 id 引用链。
 var exportOmitWorkflowScriptFields = append(append([]string{}, exportOmitFields...),
-	"id", "project_id", "store_id", "created_at")
+	"id", "project_id", "created_at")
 
 // omitExportFields 从导出 JSON 的顶层 map 中剔除指定字段（keys 为 nil 时不做任何处理）。
 func omitExportFields(m map[string]any, keys []string) {

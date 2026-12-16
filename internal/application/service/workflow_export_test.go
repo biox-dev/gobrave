@@ -89,13 +89,12 @@ func TestExportContainerAssetsDeduplicates(t *testing.T) {
 }
 
 // TestExportOmitWorkflowScriptFields 保证 workflow / script 对象导出时剔除
-// id / project_id / store_id / created_at（以及 updated_at），
+// id / project_id / created_at（以及 updated_at），
 // 但保留 script_id（component_id）等业务字段；同时不污染容器资产的 exportOmitFields。
 func TestExportOmitWorkflowScriptFields(t *testing.T) {
 	now := time.Now()
 	script := &types.Script{
 		ID:        7,
-		StoreID:   8,
 		ProjectID: 9,
 		ScriptID:  "script-abc",
 		CreatedAt: now,
@@ -108,7 +107,7 @@ func TestExportOmitWorkflowScriptFields(t *testing.T) {
 	}
 	omitExportFields(scriptMap, exportOmitWorkflowScriptFields)
 
-	for _, field := range []string{"id", "project_id", "store_id", "created_at", "updated_at"} {
+	for _, field := range []string{"id", "project_id", "created_at", "updated_at"} {
 		if _, exists := scriptMap[field]; exists {
 			t.Fatalf("script export must not contain %q: %#v", field, scriptMap)
 		}
@@ -118,7 +117,7 @@ func TestExportOmitWorkflowScriptFields(t *testing.T) {
 	}
 
 	// 容器资产仍需保留 id（引用键），因此 exportOmitFields 不能被污染。
-	for _, field := range []string{"id", "project_id", "store_id", "created_at"} {
+	for _, field := range []string{"id", "project_id", "created_at"} {
 		for _, omitted := range exportOmitFields {
 			if omitted == field {
 				t.Fatalf("exportOmitFields must not contain %q", field)

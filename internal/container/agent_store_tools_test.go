@@ -58,6 +58,16 @@ func (f *fakeStoreService) GetStoreByID(_ context.Context, id int64) (*types.Sto
 	return &cloned, nil
 }
 
+func (f *fakeStoreService) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
+	for _, item := range f.stores {
+		if item != nil && item.StoreID == storeID {
+			cloned := *item
+			return &cloned, nil
+		}
+	}
+	return nil, errFakeNotFound
+}
+
 // fakeDownloadStoreRepository 是仓储层最小 fake：供真实 storeService 在工具层测试中使用。
 type fakeDownloadStoreRepository struct {
 	interfaces.StoreRepository
@@ -103,10 +113,10 @@ func TestStoreToolsPageStoreMapsItems(t *testing.T) {
 		{
 			Store: types.Store{
 				ID:        11,
+				StoreID:   "abc",
 				StoreType: "workflow",
 				Name:      "qc",
 				Origin:    "local",
-				PathName:  "abc",
 				Category:  "qc",
 				Tags:      datatypes.JSON([]byte(`["a","b"]`)),
 			},
@@ -180,7 +190,7 @@ func TestStoreToolsPageStoreFillsDescription(t *testing.T) {
 	}
 
 	svc := &fakeStoreService{pageResult: types.NewPageResult(1, &types.Pagination{Page: 1, PageSize: 20}, []*types.StoreDTO{
-		{Store: types.Store{ID: 11, StoreType: "workflow", Name: "wf", PathName: "wf-desc"}},
+		{Store: types.Store{ID: 11, StoreID: "wf-desc", StoreType: "workflow", Name: "wf"}},
 	})}
 	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
 
@@ -190,29 +200,6 @@ func TestStoreToolsPageStoreFillsDescription(t *testing.T) {
 	}
 	if len(out.Stores) != 1 || out.Stores[0].Description != "仓库里的工作流描述" {
 		t.Fatalf("stores = %+v", out.Stores)
-	}
-}
-
-func TestResolveStorePathNameForPublish(t *testing.T) {
-	svc := &fakeStoreService{stores: map[int64]*types.Store{
-		5: {ID: 5, StoreType: "workflow", PathName: "keep-me"},
-	}}
-	tools := newStoreToolsForTest(svc)
-
-	existing, pathName, err := tools.resolveStorePathNameForPublish(context.Background(), 5)
-	if err != nil {
-		t.Fatalf("existing store: %v", err)
-	}
-	if existing == nil || existing.ID != 5 || pathName != "keep-me" {
-		t.Fatalf("existing = %+v, pathName = %q", existing, pathName)
-	}
-
-	none, generated, err := tools.resolveStorePathNameForPublish(context.Background(), 0)
-	if err != nil {
-		t.Fatalf("first publish: %v", err)
-	}
-	if none != nil || len(generated) != 32 {
-		t.Fatalf("none = %+v, generated = %q", none, generated)
 	}
 }
 
@@ -238,8 +225,8 @@ func newRemoteStoreBareRepoForTest(t *testing.T) string {
 
 func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	baseDir := t.TempDir()
-	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", PathName: "remote-store"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+	store := &types.Store{ID: 12, StoreID: "remote-store", StoreType: "script", Name: "demo"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 
 	src := t.TempDir()
 	repo, err := utils.EnsureGitRepo(src)
@@ -296,7 +283,7 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 
 func TestStoreToolsPublishStoreRemoteValidatesInputAndRepo(t *testing.T) {
 	svc := &fakeStoreService{stores: map[int64]*types.Store{
-		12: {ID: 12, StoreType: "script", PathName: "missing-repo"},
+		12: {ID: 12, StoreID: "missing-repo", StoreType: "script"},
 	}}
 	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}})
 
@@ -312,11 +299,11 @@ func TestStoreToolsGetStoreMapsDetail(t *testing.T) {
 	baseDir := t.TempDir()
 	store := &types.Store{
 		ID:        12,
+		StoreID:   "abc",
 		StoreType: "script",
 		Name:      "demo",
 		Origin:    "local",
 		Category:  "qc",
-		PathName:  "abc",
 		Img:       "img.png",
 		Log:       "pull completed",
 		Tags:      datatypes.JSON([]byte(`["a","b"]`)),
@@ -345,14 +332,28 @@ func TestStoreToolsGetStoreMapsDetail(t *testing.T) {
 }
 
 func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	baseDir := t.TempDir()
-	repoURL := "https://github.com/biox-dev/demo.git"
-	repoPath, err := utils.RepoPathFromGitURL(repoURL)
-	if err != nil {
-		t.Fatalf("RepoPathFromGitURL: %v", err)
+	root := t.TempDir()
+	upstreamDir := filepath.Join(root, "upstream.git")
+	if _, err := utils.EnsureBareGitRepo(upstreamDir); err != nil {
+		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
-	pathName := strings.ReplaceAll(filepath.ToSlash(repoPath), "/", "_")
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
+	src := filepath.Join(root, "src")
+	repo, err := utils.EnsureGitRepo(src)
+	if err != nil {
+		t.Fatalf("EnsureGitRepo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "script.json"), []byte(`{"version":"v1","script_id":"local-store","script":{"name":"demo"}}`), 0o644); err != nil {
+		t.Fatalf("write script.json: %v", err)
+	}
+	if _, err := utils.CommitAll(repo, "init", utils.GitIdentity{Name: "test", Email: "test@example.com"}); err != nil {
+		t.Fatalf("CommitAll: %v", err)
+	}
+	if _, err := utils.PushDirToRepo(context.Background(), src, upstreamDir); err != nil {
+		t.Fatalf("PushDirToRepo: %v", err)
+	}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "local-store")
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
 		t.Fatalf("prepare existing store dir: %v", err)
 	}
@@ -362,7 +363,7 @@ func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	_, err = tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
-		URL:       "  " + repoURL + "  ",
+		URL:       "  " + upstreamDir + "  ",
 		StoreType: "script",
 	})
 	if err == nil || !strings.Contains(err.Error(), "ReDownloadStore") {
@@ -392,8 +393,8 @@ func TestStoreToolsDownloadStoreValidatesInput(t *testing.T) {
 
 func TestStoreToolsReDownloadStoreWithoutRemote(t *testing.T) {
 	baseDir := t.TempDir()
-	store := &types.Store{ID: 12, StoreType: "script", PathName: "local-store"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "local-store")
+	store := &types.Store{ID: 12, StoreID: "local-store", StoreType: "script"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}

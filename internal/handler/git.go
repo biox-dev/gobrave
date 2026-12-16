@@ -23,7 +23,7 @@ import (
 // 目录布局的推导与 GetScriptById / GetWorkflowById 完全一致：
 //
 //	本地目录 = utils.GetScriptFileDir / utils.GetWorkflowFileDir(baseDir, project.ProjectID, <uuid>)
-//	store 目录 = utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)（未发布时为空）
+//	store 目录 = utils.GetWorkflowOrScriptStoreDir(baseDir, <workflow_id / script_id>)
 //
 // 注意这里用的是 project.project_id（字符串）而非 script/workflow 的 ProjectID（int64 外键）。
 type GitHandler struct {
@@ -108,16 +108,11 @@ func (h *GitHandler) resolveScriptTarget(c *gin.Context, scriptID int64) (*gitCo
 		return nil, errors.NewInternalServerError("failed to get project").WithDetails(err.Error())
 	}
 
-	storeDir, err := h.storeDirByID(c, script.StoreID)
-	if err != nil {
-		return nil, err
-	}
-
 	return &gitComponentTarget{
 		Entity:   "script",
 		ID:       script.ScriptID,
 		LocalDir: utils.GetScriptFileDir(h.storageBaseDir(), project.ID, script.ScriptID),
-		StoreDir: storeDir,
+		StoreDir: utils.GetWorkflowOrScriptStoreDir(h.storageBaseDir(), script.ScriptID),
 	}, nil
 }
 
@@ -139,32 +134,12 @@ func (h *GitHandler) resolveWorkflowTarget(c *gin.Context, workflowID int64) (*g
 		return nil, errors.NewInternalServerError("failed to get project").WithDetails(err.Error())
 	}
 
-	storeDir, err := h.storeDirByID(c, workflow.StoreID)
-	if err != nil {
-		return nil, err
-	}
-
 	return &gitComponentTarget{
 		Entity:   "workflow",
 		ID:       workflow.WorkflowID,
 		LocalDir: utils.GetWorkflowFileDir(h.storageBaseDir(), project.ID, workflow.WorkflowID),
-		StoreDir: storeDir,
+		StoreDir: utils.GetWorkflowOrScriptStoreDir(h.storageBaseDir(), workflow.WorkflowID),
 	}, nil
-}
-
-// storeDirByID 解析 store 目录；storeID 为 0（从未发布）时返回空字符串。
-func (h *GitHandler) storeDirByID(c *gin.Context, storeID int64) (string, error) {
-	if storeID == 0 {
-		return "", nil
-	}
-	store, err := h.storeService.GetStoreByID(c.Request.Context(), storeID)
-	if err != nil {
-		return "", errors.NewInternalServerError("failed to get store").WithDetails(err.Error())
-	}
-	if store == nil {
-		return "", nil
-	}
-	return utils.GetWorkflowOrScriptStoreDir(h.storageBaseDir(), store.PathName), nil
 }
 
 // revertFile 把组件目录里的单个文件回退到本地 HEAD，并按结果返回统一响应或错误。

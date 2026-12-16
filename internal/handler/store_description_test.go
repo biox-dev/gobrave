@@ -74,7 +74,7 @@ func TestReadStoreDescriptionFromStoreRepo(t *testing.T) {
 }
 
 // TestFillStorePathForPageFillsDescription 校验 PageStore 的回填行为：
-// 每条 store 的 store_path 由 PathName 推导，description 从该 store 自己的仓库读取；
+// 每条 store 的 store_path 由 StoreID 推导，description 从该 store 自己的仓库读取；
 // 目录不存在的那条只返回空 description，不影响其它记录。
 func TestFillStorePathForPageFillsDescription(t *testing.T) {
 	baseDir := t.TempDir()
@@ -92,8 +92,8 @@ func TestFillStorePathForPageFillsDescription(t *testing.T) {
 		t.Fatalf("utils.PushDirToRepo: %v", err)
 	}
 
-	existing := &types.StoreDTO{Store: types.Store{ID: 1, StoreType: "workflow", PathName: "wf-path"}}
-	missing := &types.StoreDTO{Store: types.Store{ID: 2, StoreType: "workflow", PathName: "no-such-path"}}
+	existing := &types.StoreDTO{Store: types.Store{ID: 1, StoreType: "workflow", StoreID: "wf-path"}}
+	missing := &types.StoreDTO{Store: types.Store{ID: 2, StoreType: "workflow", StoreID: "no-such-path"}}
 	result := &types.PageResult{Data: []*types.StoreDTO{existing, missing, nil}}
 
 	fillStorePathForPage(cfg, result)

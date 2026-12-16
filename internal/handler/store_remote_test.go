@@ -35,9 +35,17 @@ func (s *stubStoreRemoteService) GetStoreByID(_ context.Context, id int64) (*typ
 	return s.store, nil
 }
 
+func (s *stubStoreRemoteService) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
+	s.getCalls++
+	if s.store == nil || s.store.StoreID != storeID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return s.store, nil
+}
+
 // newPublishStoreRemoteFixture 在临时 base_dir 下准备发布到远程所需的两个仓库：
 //
-//   - storeDir：store 裸仓库（生产布局 base_dir/store/<path_name>），且已经有一个提交，
+//   - storeDir：store 裸仓库（生产布局 base_dir/store/<store_id>），且已经有一个提交，
 //     模拟「组件已发布到 store」；
 //   - 返回的 remoteDir：一个空的裸仓库目录，充当本次发布的「远程仓库」。地址用本地路径，
 //     go-git 的 file 协议由进程内 server 实现，所以测试执行的是真实 push，不走网络。
@@ -47,8 +55,8 @@ func newPublishStoreRemoteFixture(t *testing.T) (*types.Store, *StoreHandler, st
 	t.Helper()
 
 	baseDir := t.TempDir()
-	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", PathName: "test-store"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", StoreID: "test-store"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 	seedStoreBareRepo(t, storeDir)
 
 	remoteDir := newRemoteBareRepo(t)
@@ -124,13 +132,13 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
 	svc := handler.storeService.(*stubStoreRemoteService)
 
-	recorder := postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"12","url":"  %s  "}`, remoteDir))
+	recorder := postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"test-store","url":"  %s  "}`, remoteDir))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200, body = %s", recorder.Code, recorder.Body.String())
 	}
 	if svc.getCalls != 1 {
-		t.Fatalf("GetStoreByID calls = %d, want 1", svc.getCalls)
+		t.Fatalf("GetStoreByStoreID calls = %d, want 1", svc.getCalls)
 	}
 
 	var resp struct {
@@ -147,8 +155,8 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if resp.StoreID != "12" {
-		t.Fatalf("resp store_id = %q, want \"12\"", resp.StoreID)
+	if resp.StoreID != "test-store" {
+		t.Fatalf("resp store_id = %q, want \"test-store\"", resp.StoreID)
 	}
 	if resp.URL != remoteDir {
 		t.Fatalf("resp url = %q, want the trimmed url %q", resp.URL, remoteDir)
@@ -190,7 +198,7 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 // 另一个地址则新增第二个 remote（同名冲突追加 -2），一次发布到多个远端。
 func TestPublishStoreRemoteRePublishAndMultipleRemotes(t *testing.T) {
 	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
-	body := fmt.Sprintf(`{"store_id":"12","url":%q}`, remoteDir)
+	body := fmt.Sprintf(`{"store_id":"test-store","url":%q}`, remoteDir)
 
 	if recorder := postPublishStoreRemote(t, handler, body); recorder.Code != http.StatusOK {
 		t.Fatalf("first publish status = %d, body = %s", recorder.Code, recorder.Body.String())
@@ -225,7 +233,7 @@ func TestPublishStoreRemoteRePublishAndMultipleRemotes(t *testing.T) {
 
 	// 第二个远端（另一个本地裸仓库）：新增 remote，名称为 remote-2。
 	second := newRemoteBareRepo(t)
-	recorder = postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":12,"url":%q}`, second))
+	recorder = postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"test-store","url":%q}`, second))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("second remote publish status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -254,10 +262,10 @@ func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
 		body string
 	}{
 		{name: "missing store_id", body: `{"url":"https://github.com/owner/repo.git"}`},
-		{name: "zero store_id", body: `{"store_id":"0","url":"https://github.com/owner/repo.git"}`},
-		{name: "missing url", body: `{"store_id":"12"}`},
-		{name: "blank url", body: `{"store_id":"12","url":"   "}`},
-		{name: "not a git url", body: `{"store_id":"12","url":"not-a-git-url"}`},
+		{name: "blank store_id", body: `{"store_id":"   ","url":"https://github.com/owner/repo.git"}`},
+		{name: "missing url", body: `{"store_id":"test-store"}`},
+		{name: "blank url", body: `{"store_id":"test-store","url":"   "}`},
+		{name: "not a git url", body: `{"store_id":"test-store","url":"not-a-git-url"}`},
 	}
 
 	for _, tc := range cases {
@@ -282,14 +290,14 @@ func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
 
 // store 还没有对应裸仓库（尚未发布过）时返回 409，而不是默默建库。
 func TestPublishStoreRemoteMissingRepository(t *testing.T) {
-	store := &types.Store{ID: 12, StoreType: "script", PathName: "missing-store"}
+	store := &types.Store{ID: 12, StoreType: "script", StoreID: "missing-store"}
 	svc := &stubStoreRemoteService{store: store}
 	handler := &StoreHandler{
 		storeService: svc,
 		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}},
 	}
 
-	recorder := postPublishStoreRemote(t, handler, `{"store_id":"12","url":"https://github.com/owner/repo.git"}`)
+	recorder := postPublishStoreRemote(t, handler, `{"store_id":"missing-store","url":"https://github.com/owner/repo.git"}`)
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -299,8 +307,8 @@ func TestPublishStoreRemoteMissingRepository(t *testing.T) {
 // 没有内容可推送，提示先发布组件。
 func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 	baseDir := t.TempDir()
-	store := &types.Store{ID: 12, StoreType: "script", PathName: "empty-store"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.PathName)
+	store := &types.Store{ID: 12, StoreType: "script", StoreID: "empty-store"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, store.StoreID)
 	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
@@ -311,7 +319,7 @@ func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 	}
 
 	remoteDir := newRemoteBareRepo(t)
-	recorder := postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"12","url":%q}`, remoteDir))
+	recorder := postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"empty-store","url":%q}`, remoteDir))
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409, body = %s", recorder.Code, recorder.Body.String())
 	}
@@ -321,7 +329,7 @@ func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 func TestPublishStoreRemoteStoreNotFound(t *testing.T) {
 	_, handler, _, _ := newPublishStoreRemoteFixture(t)
 
-	recorder := postPublishStoreRemote(t, handler, `{"store_id":"999","url":"https://github.com/owner/repo.git"}`)
+	recorder := postPublishStoreRemote(t, handler, `{"store_id":"no-such-store","url":"https://github.com/owner/repo.git"}`)
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404, body = %s", recorder.Code, recorder.Body.String())
 	}

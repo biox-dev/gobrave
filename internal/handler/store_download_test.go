@@ -47,6 +47,13 @@ func (s *stubStoreRepository) GetStoreByID(_ context.Context, id int64) (*types.
 	return s.store, nil
 }
 
+func (s *stubStoreRepository) GetStoreByStoreID(_ context.Context, storeID string) (*types.Store, error) {
+	if s.store == nil || s.store.StoreID != storeID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return s.store, nil
+}
+
 func (s *stubStoreRepository) UpdateStore(_ context.Context, item *types.Store) error {
 	s.updateCalls++
 	s.store = item
@@ -87,10 +94,6 @@ func newDownloadStoreFixture(t *testing.T, files map[string]string) (*StoreHandl
 	return handler, repo, baseDir, upstreamDir
 }
 
-func testStorePathName(repoPath string) string {
-	return strings.ReplaceAll(filepath.ToSlash(repoPath), "/", "_")
-}
-
 func TestDownloadStoreClonesToTempAndPublishesBareStore(t *testing.T) {
 	handler, storeRepo, baseDir, upstreamDir := newDownloadStoreFixture(t, map[string]string{
 		"main.R":      "print('demo')\n",
@@ -103,23 +106,19 @@ func TestDownloadStoreClonesToTempAndPublishesBareStore(t *testing.T) {
 	}
 
 	var resp struct {
-		StoreID  int64  `json:"store_id"`
-		Path     string `json:"path"`
-		PathName string `json:"path_name"`
+		ID      int64  `json:"id"`
+		StoreID string `json:"store_id"`
+		Path    string `json:"path"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	repoPath, err := utils.RepoPathFromGitURL(upstreamDir)
-	if err != nil {
-		t.Fatalf("RepoPathFromGitURL: %v", err)
+	wantStoreID := "demo-script"
+	wantStorePath := utils.GetWorkflowOrScriptStoreDir(baseDir, wantStoreID)
+	if resp.ID != downloadStoreID || resp.StoreID != wantStoreID || resp.Path != wantStorePath {
+		t.Fatalf("resp = %+v, want id=%d store_id=%q path=%q", resp, downloadStoreID, wantStoreID, wantStorePath)
 	}
-	pathName := testStorePathName(repoPath)
-	wantStorePath := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
-	if resp.StoreID != downloadStoreID || resp.PathName != pathName || resp.Path != wantStorePath {
-		t.Fatalf("resp = %+v, want store_id=%d path_name=%q path=%q", resp, downloadStoreID, pathName, wantStorePath)
-	}
-	if storeRepo.createCalls != 1 || storeRepo.store == nil || storeRepo.store.PathName != pathName || storeRepo.store.Name != "demo" {
+	if storeRepo.createCalls != 1 || storeRepo.store == nil || storeRepo.store.StoreID != wantStoreID || storeRepo.store.Name != "demo" {
 		t.Fatalf("created store = %+v, calls = %d", storeRepo.store, storeRepo.createCalls)
 	}
 
@@ -146,8 +145,12 @@ func TestDownloadStoreClonesToTempAndPublishesBareStore(t *testing.T) {
 	}
 
 	// 临时目录在结束后应被清理。
-	if _, err := os.Stat(wantStorePath + "_tmp"); !os.IsNotExist(err) {
-		t.Fatalf("temporary directory should be removed, stat err = %v", err)
+	entries, err := os.ReadDir(utils.GetStoreDir(baseDir))
+	if err != nil {
+		t.Fatalf("ReadDir store root: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != wantStoreID {
+		t.Fatalf("store root entries = %+v, want only %q", entries, wantStoreID)
 	}
 }
 
@@ -157,11 +160,7 @@ func TestDownloadStoreRejectsExistingStoreDirectory(t *testing.T) {
 		"script.json": `{"version":"v1","script_id":"demo-script","script":{"component_name":"demo"}}`,
 	})
 
-	repoPath, err := utils.RepoPathFromGitURL(upstreamDir)
-	if err != nil {
-		t.Fatalf("RepoPathFromGitURL: %v", err)
-	}
-	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, testStorePathName(repoPath))
+	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, "demo-script")
 	if err := os.MkdirAll(storePath, 0o755); err != nil {
 		t.Fatalf("prepare existing store dir: %v", err)
 	}
@@ -191,14 +190,11 @@ func TestDownloadStoreRejectsInvalidContentAndCleansUp(t *testing.T) {
 		t.Fatalf("CreateStore calls = %d, want 0", storeRepo.createCalls)
 	}
 
-	repoPath, err := utils.RepoPathFromGitURL(upstreamDir)
-	if err != nil {
-		t.Fatalf("RepoPathFromGitURL: %v", err)
+	entries, err := os.ReadDir(utils.GetStoreDir(baseDir))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("ReadDir store root: %v", err)
 	}
-	storePath := utils.GetWorkflowOrScriptStoreDir(baseDir, testStorePathName(repoPath))
-	for _, path := range []string{storePath, storePath + "_tmp"} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("%s should not exist after failed download, stat err = %v", path, err)
-		}
+	if len(entries) != 0 {
+		t.Fatalf("store root entries = %+v, want empty after failed download", entries)
 	}
 }

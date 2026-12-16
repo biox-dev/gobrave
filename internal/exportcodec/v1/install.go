@@ -18,7 +18,6 @@ import (
 type scriptInstallParams struct {
 	ScriptID   string
 	ProjectID  int64
-	StoreID    int64
 	CreateMode bool
 }
 
@@ -43,7 +42,6 @@ func (c *Codec) InstallScript(ctx context.Context, req exportcodec.ScriptInstall
 	return c.installScriptPayload(ctx, payload, scriptInstallParams{
 		ScriptID:   req.ScriptID,
 		ProjectID:  req.ProjectID,
-		StoreID:    req.StoreID,
 		CreateMode: req.CreateMode,
 	})
 }
@@ -82,7 +80,6 @@ func (c *Codec) installScriptPayload(ctx context.Context, payload *types.ScriptJ
 	installScript.ID = 0
 	installScript.ScriptID = params.ScriptID
 	installScript.ProjectID = params.ProjectID
-	installScript.StoreID = params.StoreID
 	if installScript.ComponentType == "" {
 		installScript.ComponentType = "script"
 	}
@@ -91,7 +88,6 @@ func (c *Codec) installScriptPayload(ctx context.Context, payload *types.ScriptJ
 
 	if params.CreateMode {
 		installScript.Name = fmt.Sprintf("%s_Copy", installScript.Name)
-		installScript.StoreID = 0
 		if err := c.workflowService.CreateScript(ctx, installScript); err != nil {
 			return nil, fmt.Errorf("failed to install script: %w", err)
 		}
@@ -155,7 +151,6 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 	installWorkflow.ID = 0
 	installWorkflow.WorkflowID = payload.WorkflowID
 	installWorkflow.ProjectID = req.ProjectID
-	installWorkflow.StoreID = req.StoreID
 	// 修改创建时间为当前时间，避免覆盖原有的创建时间
 	installWorkflow.CreatedAt = utils.GetCurrentTime()
 	installWorkflow.UpdatedAt = utils.GetCurrentTime()
@@ -200,7 +195,6 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 		scriptResult, installErr := c.installScriptPayload(ctx, scriptPayload, scriptInstallParams{
 			ScriptID:  scriptID,
 			ProjectID: req.ProjectID,
-			StoreID:   req.StoreID,
 		})
 		if installErr != nil {
 			return nil, fmt.Errorf("failed to install script %s: %w", scriptID, installErr)
