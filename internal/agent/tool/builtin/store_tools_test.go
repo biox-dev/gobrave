@@ -318,3 +318,165 @@ func TestPublishStoreRemoteReturnsPublisherErrorInOutput(t *testing.T) {
 		t.Fatalf("expected error in output")
 	}
 }
+
+// fakeStoreGetter 是最小的 StoreGetter 实现。
+type fakeStoreGetter struct {
+	gotID  int64
+	result runtimecontext.StoreDetail
+	err    error
+}
+
+func (f *fakeStoreGetter) GetStore(_ context.Context, storeID int64) (runtimecontext.StoreDetail, error) {
+	f.gotID = storeID
+	if f.err != nil {
+		return runtimecontext.StoreDetail{}, f.err
+	}
+	return f.result, nil
+}
+
+func TestGetStoreParsesReferenceAndReturnsDetail(t *testing.T) {
+	g := &fakeStoreGetter{result: runtimecontext.StoreDetail{
+		StoreID:   12,
+		StoreType: "script",
+		Name:      "demo",
+		StorePath: "/data/store/abc",
+		Remotes:   []runtimecontext.StoreGitRemote{{Name: "origin", URLs: []string{"https://github.com/biox-dev/demo.git"}}},
+	}}
+
+	out, err := GetStore(g).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12"}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	res := out.(GetStoreOutput)
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %s", res.Error)
+	}
+	if g.gotID != 12 {
+		t.Fatalf("store id = %d, want 12", g.gotID)
+	}
+	if res.StoreID != 12 || res.StorePath != "/data/store/abc" || len(res.Remotes) != 1 {
+		t.Fatalf("output = %+v", res)
+	}
+}
+
+func TestGetStoreRejectsInvalidID(t *testing.T) {
+	g := &fakeStoreGetter{}
+	if _, err := GetStore(g).Execute(context.Background(), json.RawMessage(`{"store_id":"abc"}`)); err == nil {
+		t.Fatalf("expected invalid store_id error")
+	}
+	if g.gotID != 0 {
+		t.Fatalf("getter should not be called for invalid input")
+	}
+}
+
+// fakeStoreDownloader 是最小的 StoreDownloader 实现。
+type fakeStoreDownloader struct {
+	downloadIn    *runtimecontext.StoreDownloadInput
+	reDownloadIn  *runtimecontext.StoreReDownloadInput
+	downloadRes   runtimecontext.StoreDownloadResult
+	reDownloadRes runtimecontext.StoreReDownloadResult
+	downloadErr   error
+	reDownloadErr error
+}
+
+func (f *fakeStoreDownloader) DownloadStore(_ context.Context, in runtimecontext.StoreDownloadInput) (runtimecontext.StoreDownloadResult, error) {
+	f.downloadIn = &in
+	if f.downloadErr != nil {
+		return runtimecontext.StoreDownloadResult{}, f.downloadErr
+	}
+	return f.downloadRes, nil
+}
+
+func (f *fakeStoreDownloader) ReDownloadStore(_ context.Context, in runtimecontext.StoreReDownloadInput) (runtimecontext.StoreReDownloadResult, error) {
+	f.reDownloadIn = &in
+	if f.reDownloadErr != nil {
+		return runtimecontext.StoreReDownloadResult{}, f.reDownloadErr
+	}
+	return f.reDownloadRes, nil
+}
+
+func TestDownloadStoreTrimsInputAndCallsDownloader(t *testing.T) {
+	d := &fakeStoreDownloader{downloadRes: runtimecontext.StoreDownloadResult{
+		StoreID:       12,
+		AlreadyExists: false,
+		Path:          "/data/store/abc",
+		PathName:      "abc",
+		Message:       "success",
+	}}
+
+	out, err := DownloadStore(d).Execute(context.Background(), json.RawMessage(`{
+		"url":"  https://github.com/biox-dev/demo.git  ",
+		"store_type":" WORKFLOW ",
+		"name":"  demo  ",
+		"category":" qc ",
+		"tags":[" a ",""]
+	}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	res := out.(DownloadStoreOutput)
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %s", res.Error)
+	}
+	if d.downloadIn == nil {
+		t.Fatalf("downloader was not called")
+	}
+	if d.downloadIn.URL != "https://github.com/biox-dev/demo.git" || d.downloadIn.StoreType != "workflow" ||
+		d.downloadIn.Name != "demo" || d.downloadIn.Category != "qc" || len(d.downloadIn.Tags) != 2 {
+		t.Fatalf("download input = %+v", *d.downloadIn)
+	}
+	if res.StoreID != 12 || res.Path != "/data/store/abc" {
+		t.Fatalf("output = %+v", res)
+	}
+}
+
+func TestDownloadStoreRejectsInvalidInput(t *testing.T) {
+	d := &fakeStoreDownloader{}
+	cases := []string{
+		`{"store_type":"workflow"}`,
+		`{"url":"https://github.com/biox-dev/demo.git","store_type":"docker"}`,
+		`{"url":"   ","store_type":"script"}`,
+	}
+	for _, body := range cases {
+		if _, err := DownloadStore(d).Execute(context.Background(), json.RawMessage(body)); err == nil {
+			t.Fatalf("expected error for body %s", body)
+		}
+	}
+	if d.downloadIn != nil {
+		t.Fatalf("downloader should not be called for invalid input")
+	}
+}
+
+func TestReDownloadStoreParsesInput(t *testing.T) {
+	d := &fakeStoreDownloader{reDownloadRes: runtimecontext.StoreReDownloadResult{
+		StoreID:  12,
+		Remote:   "mirror",
+		UpToDate: true,
+		Message:  "success",
+	}}
+
+	out, err := ReDownloadStore(d).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12","remote_name":"  mirror  "}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	res := out.(ReDownloadStoreOutput)
+	if res.Error != "" {
+		t.Fatalf("unexpected error: %s", res.Error)
+	}
+	if d.reDownloadIn == nil || d.reDownloadIn.StoreID != 12 || d.reDownloadIn.RemoteName != "mirror" {
+		t.Fatalf("redownload input = %+v", d.reDownloadIn)
+	}
+	if res.StoreID != 12 || res.Remote != "mirror" || !res.UpToDate {
+		t.Fatalf("output = %+v", res)
+	}
+}
+
+func TestReDownloadStoreRejectsInvalidID(t *testing.T) {
+	d := &fakeStoreDownloader{}
+	if _, err := ReDownloadStore(d).Execute(context.Background(), json.RawMessage(`{"store_id":"abc"}`)); err == nil {
+		t.Fatalf("expected invalid store_id error")
+	}
+	if d.reDownloadIn != nil {
+		t.Fatalf("downloader should not be called for invalid input")
+	}
+}

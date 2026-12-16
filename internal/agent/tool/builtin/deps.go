@@ -78,6 +78,10 @@ type Deps struct {
 
 	// StoreBrowser 分页查询组件仓库（page_store）。
 	StoreBrowser runtimecontext.StoreBrowser
+	// StoreGetter 按主键查看 store 详情（get_store）。
+	StoreGetter runtimecontext.StoreGetter
+	// StoreDownloader 从远程 git 仓库下载 / 更新 store（download_store / redownload_store）。
+	StoreDownloader runtimecontext.StoreDownloader
 	// StorePublisher 把本地脚本 / 工作流发布到 store（publish_workflow / publish_script）。
 	StorePublisher runtimecontext.StoreComponentPublisher
 	// StoreRemotePublisher 把 store 推送到远程 git 仓库（publish_store_remote）。

@@ -299,8 +299,11 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		DatasetListWriter: in.Browser,
 		ReportBrowser:     in.Browser,
 		ReportWriter:      in.ReportWriter,
-		// 组件仓库（store）：分页查询 / 发布 / 发布到远程 / 安装（page_store / publish_* / install_*）。
+		// 组件仓库（store）：分页查询 / 查看 / 下载 / 检查更新 / 发布 / 发布到远程 / 安装
+		// （page_store / get_store / download_store / redownload_store / publish_* / install_*）。
 		StoreBrowser:         in.StoreTools,
+		StoreGetter:          in.StoreTools,
+		StoreDownloader:      in.StoreTools,
 		StorePublisher:       in.StoreTools,
 		StoreRemotePublisher: in.StoreTools,
 		StoreInstaller:       in.StoreTools,

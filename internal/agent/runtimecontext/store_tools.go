@@ -1,17 +1,23 @@
 package runtimecontext
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // 本文件定义「组件仓库（store）」相关端口，供 builtin 的
-// page_store / publish_workflow / publish_script / install_workflow / install_script 使用。
+// page_store / get_store / download_store / redownload_store /
+// publish_workflow / publish_script / install_workflow / install_script 使用。
 //
 // store 是一个裸 git 仓库目录（storage.base_dir/store/<path_name>）：本地发布把
 // 脚本 / 工作流目录 push 进去，远程下载则 clone 上游仓库；安装时从 store 同步回
 // 项目目录并按导出文件（script.json / workflow.json）落库。
 //
-// 三个能力按工具消费者拆成窄接口：
+// 能力按工具消费者拆成窄接口：
 //
 //   - StoreBrowser            —— 分页查询 store（page_store）；
+//   - StoreGetter             —— 按主键查看 store 详情（get_store）；
+//   - StoreDownloader         —— 从远程仓库下载 / 更新 store（download_store / redownload_store）；
 //   - StoreComponentPublisher —— 把本地脚本 / 工作流发布到 store（publish_workflow / publish_script）；
 //   - StoreRemotePublisher    —— 把 store 推送到远程 git 仓库（publish_store_remote）；
 //   - StoreComponentInstaller —— 从 store 安装脚本 / 工作流（install_workflow / install_script）。
@@ -186,4 +192,78 @@ type StoreInstallResult struct {
 type StoreComponentInstaller interface {
 	InstallWorkflow(ctx context.Context, in StoreInstallWorkflowInput) (StoreInstallResult, error)
 	InstallScript(ctx context.Context, in StoreInstallScriptInput) (StoreInstallResult, error)
+}
+
+// StoreDetail 是单条 store 的完整详情（get_store 的返回）。
+//
+// 与 handler.GetStore 同口径：PathName 来自数据库，StorePath / Description / Remotes
+// 从磁盘上的 store 裸仓库实时推导（不落库）。
+type StoreDetail struct {
+	StoreID     int64            `json:"store_id,string"`
+	StoreType   string           `json:"store_type"`
+	Name        string           `json:"name"`
+	Description string           `json:"description,omitempty"`
+	Origin      string           `json:"origin,omitempty"`
+	Category    string           `json:"category,omitempty"`
+	Tags        []string         `json:"tags,omitempty"`
+	PathName    string           `json:"path_name,omitempty"`
+	StorePath   string           `json:"store_path,omitempty"`
+	Img         string           `json:"img,omitempty"`
+	Log         string           `json:"log,omitempty"`
+	Remotes     []StoreGitRemote `json:"remotes,omitempty"`
+	CreatedAt   time.Time        `json:"created_at,omitempty"`
+	UpdatedAt   time.Time        `json:"updated_at,omitempty"`
+}
+
+// StoreGetter 抽象「按主键查看 store 详情」的只读能力（get_store）。
+type StoreGetter interface {
+	GetStore(ctx context.Context, storeID int64) (StoreDetail, error)
+}
+
+// StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
+//
+// URL 是上游仓库地址，必须是 "<owner>/<repo>" 形态；StoreType 必填 workflow / script。
+// 目录名由后端随机生成（GenerateStorePathName），不从 URL 推导。
+type StoreDownloadInput struct {
+	URL       string
+	StoreType string
+	Name      string
+	Origin    string
+	Category  string
+	Img       string
+	Tags      []string
+}
+
+// StoreDownloadResult 是下载 store 的结果。
+//
+// AlreadyExists 为 true 时表示该仓库地址对应的 store 已存在（按 store 裸仓库的
+// remote 地址去重），此时不应重复 clone。
+type StoreDownloadResult struct {
+	StoreID       int64  `json:"store_id,string"`
+	AlreadyExists bool   `json:"already_exists"`
+	Path          string `json:"path,omitempty"`
+	PathName      string `json:"path_name,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+// StoreReDownloadInput 是「检查更新」（从已配置的 remote 拉取 store）的入参。
+//
+// RemoteName 为空时回退 origin；store 仓库没有该 remote 时应返回可读错误。
+type StoreReDownloadInput struct {
+	StoreID    int64
+	RemoteName string
+}
+
+// StoreReDownloadResult 是更新 store 的结果。
+type StoreReDownloadResult struct {
+	StoreID  int64  `json:"store_id,string"`
+	Remote   string `json:"remote"`
+	UpToDate bool   `json:"up_to_date"`
+	Message  string `json:"message,omitempty"`
+}
+
+// StoreDownloader 抽象「从远程 git 仓库下载 / 更新 store」的写能力。
+type StoreDownloader interface {
+	DownloadStore(ctx context.Context, in StoreDownloadInput) (StoreDownloadResult, error)
+	ReDownloadStore(ctx context.Context, in StoreReDownloadInput) (StoreReDownloadResult, error)
 }

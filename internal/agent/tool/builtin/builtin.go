@@ -100,8 +100,11 @@ func All(d Deps) []tool.Tool {
 		CreateReport(d.ReportWriter, d.SessionResources),
 		UpdateReport(d.ReportWriter),
 
-		// 组件仓库（store）：分页查询 / 发布 / 发布到远程 / 安装（与 handler 的 store、publish、install 端点 1:1）。
+		// 组件仓库（store）：分页查询 / 查看 / 下载 / 检查更新 / 发布 / 发布到远程 / 安装（与 handler 的 store、publish、install 端点 1:1）。
 		PageStore(d.StoreBrowser),
+		GetStore(d.StoreGetter),
+		DownloadStore(d.StoreDownloader),
+		ReDownloadStore(d.StoreDownloader),
 		PublishWorkflowToStore(d.StorePublisher),
 		PublishScriptToStore(d.StorePublisher),
 		PublishStoreRemote(d.StoreRemotePublisher),

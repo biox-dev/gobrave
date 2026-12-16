@@ -15,6 +15,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
+	git "github.com/go-git/go-git/v5"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -795,4 +796,444 @@ func (s *storeTools) storageBaseDir() string {
 		return ""
 	}
 	return strings.TrimSpace(s.cfg.Storage.BaseDir)
+}
+
+// GetStore 按主键查看 store 详情（与 handler.GetStore 同口径）。
+func (s *storeTools) GetStore(ctx context.Context, storeID int64) (runtimecontext.StoreDetail, error) {
+	if storeID <= 0 {
+		return runtimecontext.StoreDetail{}, fmt.Errorf("get_store: store_id is required")
+	}
+	if s.storeSvc == nil {
+		return runtimecontext.StoreDetail{}, fmt.Errorf("get_store: store service is not configured")
+	}
+
+	store, err := s.storeSvc.GetStoreByID(ctx, storeID)
+	if err != nil {
+		if stderrs.Is(err, gorm.ErrRecordNotFound) {
+			return runtimecontext.StoreDetail{}, fmt.Errorf("get_store: store %d not found", storeID)
+		}
+		return runtimecontext.StoreDetail{}, fmt.Errorf("get_store: failed to get store %d: %w", storeID, err)
+	}
+	if store == nil || store.ID == 0 {
+		return runtimecontext.StoreDetail{}, fmt.Errorf("get_store: store %d not found", storeID)
+	}
+	return s.toStoreDetail(store), nil
+}
+
+// toStoreDetail 把 store 记录转成工具返回的完整详情。
+//
+// store_path / description / remotes 与 handler 一致：都从磁盘上的 store 裸仓库实时推导，
+// 不落库（description 取仓库 HEAD 的 workflow.json / script.json，remotes 取 git 配置）。
+func (s *storeTools) toStoreDetail(store *types.Store) runtimecontext.StoreDetail {
+	storePath := s.storeDir(store)
+	return runtimecontext.StoreDetail{
+		StoreID:     store.ID,
+		StoreType:   store.StoreType,
+		Name:        store.Name,
+		Description: exportcodec.StoreDescription(storePath, store.StoreType),
+		Origin:      store.Origin,
+		Category:    store.Category,
+		Tags:        decodeStoreTags(store.Tags),
+		PathName:    store.PathName,
+		StorePath:   storePath,
+		Img:         store.Img,
+		Log:         store.Log,
+		Remotes:     toRuntimeStoreRemotes(utils.ReadGitRemotes(storePath)),
+		CreatedAt:   store.CreatedAt,
+		UpdatedAt:   store.UpdatedAt,
+	}
+}
+
+// toRuntimeStoreRemotes 把 utils.GitRemote 转成工具输出类型。
+func toRuntimeStoreRemotes(remotes []utils.GitRemote) []runtimecontext.StoreGitRemote {
+	if len(remotes) == 0 {
+		return nil
+	}
+	out := make([]runtimecontext.StoreGitRemote, 0, len(remotes))
+	for _, remote := range remotes {
+		out = append(out, runtimecontext.StoreGitRemote{Name: remote.Name, URLs: remote.URLs})
+	}
+	return out
+}
+
+// DownloadStore 从远程 git 仓库下载一个 store（与 handler.DownloadStore 同口径）。
+func (s *storeTools) DownloadStore(ctx context.Context, in runtimecontext.StoreDownloadInput) (runtimecontext.StoreDownloadResult, error) {
+	repoURL := strings.TrimSpace(in.URL)
+	if repoURL == "" {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: url is required")
+	}
+	if s.storeSvc == nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: store service is not configured")
+	}
+	baseDir := s.storageBaseDir()
+	if baseDir == "" {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: storage.base_dir is empty")
+	}
+
+	// 按 store 裸仓库的 remote 地址去重：同一个仓库不重复下载。
+	existing, err := s.findStoreByRemoteURL(ctx, repoURL)
+	if err == nil && existing != nil {
+		return runtimecontext.StoreDownloadResult{
+			StoreID:       existing.ID,
+			AlreadyExists: true,
+			Path:          s.storeDir(existing),
+			PathName:      existing.PathName,
+			Message:       "store already exists",
+		}, nil
+	}
+	if err != nil && !stderrs.Is(err, gorm.ErrRecordNotFound) {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to query store by url: %w", err)
+	}
+
+	pathName, err := utils.GenerateStorePathName()
+	if err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to generate store path name: %w", err)
+	}
+	targetPath, err := utils.SafePathUnderBase(baseDir, utils.GetWorkflowOrScriptStoreDir(baseDir, pathName))
+	if err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: invalid target path: %w", err)
+	}
+
+	if stat, statErr := os.Stat(targetPath); statErr == nil && stat.IsDir() {
+		entries, readErr := os.ReadDir(targetPath)
+		if readErr != nil {
+			return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to inspect existing store directory: %w", readErr)
+		}
+		if len(entries) > 0 {
+			return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: store directory already exists and is not empty")
+		}
+	} else if statErr != nil && !os.IsNotExist(statErr) {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to inspect store directory: %w", statErr)
+	}
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to prepare store directory: %w", err)
+	}
+
+	repoPath, err := utils.RepoPathFromGitURL(repoURL)
+	if err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: invalid git url: %w", err)
+	}
+	// ssh 地址必须显式带凭据：在写库之前先解析，避免 clone 失败却在库里留下无意义记录。
+	auth, err := utils.ResolveGitAuth(repoURL)
+	if err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to resolve git credentials: %w", err)
+	}
+
+	tagsJSON, err := buildStoreTagsJSON(in.Tags)
+	if err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: invalid tags: %w", err)
+	}
+
+	storeType := strings.ToLower(strings.TrimSpace(in.StoreType))
+	if storeType != "workflow" && storeType != "script" {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: store_type must be workflow or script")
+	}
+	storeName := strings.TrimSpace(in.Name)
+	if storeName == "" {
+		storeName = repoPath
+	}
+	origin := strings.TrimSpace(in.Origin)
+	if origin == "" {
+		origin = "remote"
+	}
+
+	item := &types.Store{
+		StoreType: storeType,
+		Name:      storeName,
+		Origin:    origin,
+		PathName:  pathName,
+		Category:  strings.TrimSpace(in.Category),
+		Tags:      tagsJSON,
+		Img:       strings.TrimSpace(in.Img),
+		Log:       fmt.Sprintf("clone %s %s", repoURL, targetPath),
+	}
+	if err := s.storeSvc.CreateStore(ctx, item); err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to create store record: %w", err)
+	}
+
+	_, cloneErr := git.PlainCloneContext(ctx, targetPath, true, &git.CloneOptions{
+		URL:  repoURL,
+		Auth: auth,
+	})
+	if cloneErr != nil {
+		item.Log = cloneErr.Error()
+		if updateErr := s.storeSvc.UpdateStore(ctx, item); updateErr != nil {
+			return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: git clone failed (%v) and failed to update store status: %w", cloneErr, updateErr)
+		}
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: git clone failed: %w", cloneErr)
+	}
+
+	if metadataErr := s.hydrateStoreMetadataFromStoreFiles(targetPath, item); metadataErr != nil {
+		item.Log = metadataErr.Error()
+		if updateErr := s.storeSvc.UpdateStore(ctx, item); updateErr != nil {
+			return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to parse store metadata (%v) and failed to update store status: %w", metadataErr, updateErr)
+		}
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to parse store metadata: %w", metadataErr)
+	}
+
+	item.Log = "clone completed"
+	if err := s.storeSvc.UpdateStore(ctx, item); err != nil {
+		return runtimecontext.StoreDownloadResult{}, fmt.Errorf("download_store: failed to update store status: %w", err)
+	}
+
+	return runtimecontext.StoreDownloadResult{
+		StoreID:       item.ID,
+		AlreadyExists: false,
+		Path:          targetPath,
+		PathName:      item.PathName,
+		Message:       "success",
+	}, nil
+}
+
+// ReDownloadStore 从 store 裸仓库已配置的 remote 拉取最新提交（与 handler.ReDownloadStore 同口径）。
+func (s *storeTools) ReDownloadStore(ctx context.Context, in runtimecontext.StoreReDownloadInput) (runtimecontext.StoreReDownloadResult, error) {
+	if in.StoreID <= 0 {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store_id is required")
+	}
+	if s.storeSvc == nil {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store service is not configured")
+	}
+
+	store, err := s.storeSvc.GetStoreByID(ctx, in.StoreID)
+	if err != nil {
+		if stderrs.Is(err, gorm.ErrRecordNotFound) {
+			return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store %d not found", in.StoreID)
+		}
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to get store %d: %w", in.StoreID, err)
+	}
+	if store == nil || store.ID == 0 {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store %d not found", in.StoreID)
+	}
+
+	targetPath := s.storeDir(store)
+	if targetPath == "" {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store path is empty")
+	}
+	if stat, statErr := os.Stat(targetPath); statErr != nil {
+		if os.IsNotExist(statErr) {
+			return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store directory not found")
+		}
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to inspect store directory: %w", statErr)
+	} else if !stat.IsDir() {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store path is not a directory")
+	}
+
+	repo, err := git.PlainOpen(targetPath)
+	if err != nil {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to open git repository: %w", err)
+	}
+
+	remoteName, err := resolveStoreRemoteName(targetPath, in.RemoteName)
+	if err != nil {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: %w", err)
+	}
+
+	pullErr := pullStoreRepo(ctx, repo, targetPath, remoteName)
+	if pullErr != nil && !stderrs.Is(pullErr, git.NoErrAlreadyUpToDate) {
+		store.Log = pullErr.Error()
+		if updateErr := s.storeSvc.UpdateStore(ctx, store); updateErr != nil {
+			return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: git pull failed (%v) and failed to update store info: %w", pullErr, updateErr)
+		}
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: git pull failed: %w", pullErr)
+	}
+
+	if metadataErr := s.hydrateStoreMetadataFromStoreFiles(targetPath, store); metadataErr != nil {
+		store.Log = metadataErr.Error()
+		if updateErr := s.storeSvc.UpdateStore(ctx, store); updateErr != nil {
+			return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to parse store metadata (%v) and failed to update store info: %w", metadataErr, updateErr)
+		}
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to parse store metadata: %w", metadataErr)
+	}
+
+	upToDate := stderrs.Is(pullErr, git.NoErrAlreadyUpToDate)
+	if upToDate {
+		store.Log = "already up to date"
+	} else {
+		store.Log = "pull completed"
+	}
+	if err := s.storeSvc.UpdateStore(ctx, store); err != nil {
+		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: failed to update store: %w", err)
+	}
+
+	return runtimecontext.StoreReDownloadResult{
+		StoreID:  store.ID,
+		Remote:   remoteName,
+		UpToDate: upToDate,
+		Message:  "success",
+	}, nil
+}
+
+// findStoreByRemoteURL 在已有 store 中按 remote 地址查找记录，用于下载去重。
+func (s *storeTools) findStoreByRemoteURL(ctx context.Context, repoURL string) (*types.Store, error) {
+	repoURL = strings.TrimSpace(repoURL)
+	if repoURL == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	items, err := s.storeSvc.ListStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		for _, remote := range utils.ReadGitRemotes(s.storeDir(item)) {
+			for _, configured := range remote.URLs {
+				if configured == repoURL {
+					return item, nil
+				}
+			}
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+// buildStoreTagsJSON 把标签列表序列化成 store.tags 的 JSON 列（空列表落 "[]"）。
+func buildStoreTagsJSON(tags []string) (datatypes.JSON, error) {
+	cleaned := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if trimmed := strings.TrimSpace(tag); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	b, err := json.Marshal(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(b), nil
+}
+
+// hydrateStoreMetadataFromStoreFiles 用 store 仓库 HEAD 提交里的导出文件回填 store 元数据。
+//
+// store 是裸仓库，没有工作区文件，workflow.json / script.json 都从 git 对象里读
+// （readStoreExportJSON），口径与 handler.hydrateStoreMetadataFromStoreFiles 一致。
+func (s *storeTools) hydrateStoreMetadataFromStoreFiles(storeDir string, item *types.Store) error {
+	if item == nil {
+		return fmt.Errorf("store item is nil")
+	}
+	storeDir = strings.TrimSpace(storeDir)
+	if storeDir == "" {
+		return fmt.Errorf("store directory is empty")
+	}
+
+	switch strings.ToLower(strings.TrimSpace(item.StoreType)) {
+	case "workflow":
+		content, err := s.readStoreExportJSON(storeDir, exportcodec.WorkflowJSONFileName)
+		if err != nil {
+			return err
+		}
+		payload := &types.WorkflowJSONExportResponse{}
+		if err := json.Unmarshal(content, payload); err != nil {
+			return err
+		}
+		item.Name = firstNonEmptyStoreString(
+			storeMapString(payload.Workflow, "name"),
+			storeMapString(payload.Workflow, "component_name"),
+			item.Name,
+		)
+		item.Category = firstNonEmptyStoreString(
+			storeMapString(payload.Workflow, "category"),
+			item.Category,
+		)
+		item.Img = firstNonEmptyStoreString(
+			storeMapString(payload.Workflow, "img"),
+			item.Img,
+		)
+		return nil
+
+	case "script":
+		content, err := s.readStoreExportJSON(storeDir, exportcodec.ScriptJSONFileName)
+		if err != nil {
+			return err
+		}
+		payload := &types.ScriptJSONExportResponse{}
+		if err := json.Unmarshal(content, payload); err != nil {
+			return err
+		}
+		item.Img = firstNonEmptyStoreString(
+			storeMapString(payload.Script, "img"),
+			item.Img,
+		)
+		item.Name = firstNonEmptyStoreString(
+			storeMapString(payload.Script, "component_name"),
+			storeMapString(payload.Script, "name"),
+			item.Name,
+		)
+		item.Category = firstNonEmptyStoreString(
+			storeMapString(payload.Script, "category"),
+			item.Category,
+		)
+		return nil
+	}
+
+	return fmt.Errorf("unsupported store_type: %s", item.StoreType)
+}
+
+// storeMapString 从导出文件的 map 负载里取字符串字段，缺失时返回空串。
+func storeMapString(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	v, ok := m[key]
+	if !ok || v == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
+// firstNonEmptyStoreString 返回第一个去空白后非空的字符串。
+func firstNonEmptyStoreString(values ...string) string {
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// resolveStoreRemoteName 校验「检查更新」要用的 remote 名：为空时回退 origin，
+// 并确认该 remote 确实配置在 store 仓库上（否则给出可读错误而不是底层 git 错误）。
+func resolveStoreRemoteName(repoPath, requested string) (string, error) {
+	name := strings.TrimSpace(requested)
+	if name == "" {
+		name = git.DefaultRemoteName
+	}
+
+	remotes := utils.ReadGitRemotes(repoPath)
+	available := make([]string, 0, len(remotes))
+	for _, remote := range remotes {
+		if remote.Name == name {
+			return name, nil
+		}
+		available = append(available, remote.Name)
+	}
+
+	if len(available) == 0 {
+		return "", fmt.Errorf("store repository has no remote: nothing to update from")
+	}
+	return "", fmt.Errorf("remote %q is not configured on the store repository (available: %s)", name, strings.Join(available, ", "))
+}
+
+// pullStoreRepo 把 store 仓库从指定 remote 更新到远端最新提交。
+//
+// 裸仓库不能用 Worktree().Pull：改为 fetch <remoteName> 后把本地分支指向同名远端分支；
+// 历史遗留的普通仓库仍走 PullContext。两者都以 git.NoErrAlreadyUpToDate 表示无更新。
+func pullStoreRepo(ctx context.Context, repo *git.Repository, repoPath, remoteName string) error {
+	if repo == nil {
+		return fmt.Errorf("git repository is nil")
+	}
+	if cfg, cfgErr := repo.Config(); cfgErr == nil && cfg.Core.IsBare {
+		return utils.FetchBareRepoFromRemote(ctx, repoPath, remoteName)
+	}
+
+	wt, err := repo.Worktree()
+	if err != nil {
+		return err
+	}
+	auth, err := utils.ResolveGitAuth(utils.RemoteURL(repo, remoteName))
+	if err != nil {
+		return err
+	}
+	return wt.PullContext(ctx, &git.PullOptions{RemoteName: remoteName, Auth: auth})
 }

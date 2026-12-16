@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
@@ -12,6 +13,8 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
+	git "github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"gorm.io/datatypes"
 )
 
@@ -25,7 +28,12 @@ type fakeStoreService struct {
 	gotUserID  int64
 	gotQuery   *types.StorePageQuery
 
-	stores map[int64]*types.Store
+	stores     map[int64]*types.Store
+	listStores []*types.Store
+}
+
+func (f *fakeStoreService) ListStore(_ context.Context) ([]*types.Store, error) {
+	return f.listStores, nil
 }
 
 func (f *fakeStoreService) PageStore(_ context.Context, userID int64, _ *types.Pagination, query *types.StorePageQuery) (*types.PageResult, error) {
@@ -262,5 +270,123 @@ func TestStoreToolsPublishStoreRemoteValidatesInputAndRepo(t *testing.T) {
 	}
 	if _, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: "https://github.com/biox-dev/demo.git"}); err == nil {
 		t.Fatalf("expected missing store repository error")
+	}
+}
+
+func TestStoreToolsGetStoreMapsDetail(t *testing.T) {
+	baseDir := t.TempDir()
+	store := &types.Store{
+		ID:        12,
+		StoreType: "script",
+		Name:      "demo",
+		Origin:    "local",
+		Category:  "qc",
+		PathName:  "abc",
+		Img:       "img.png",
+		Log:       "pull completed",
+		Tags:      datatypes.JSON([]byte(`["a","b"]`)),
+	}
+	tools := newStoreTools(&fakeStoreService{stores: map[int64]*types.Store{12: store}}, nil, nil, nil,
+		&config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+
+	out, err := tools.GetStore(context.Background(), 12)
+	if err != nil {
+		t.Fatalf("get store: %v", err)
+	}
+	wantPath := utils.GetWorkflowOrScriptStoreDir(baseDir, "abc")
+	if out.StoreID != 12 || out.Name != "demo" || out.StorePath != wantPath || out.StoreType != "script" {
+		t.Fatalf("output = %+v", out)
+	}
+	if len(out.Tags) != 2 || out.Tags[0] != "a" || out.Tags[1] != "b" {
+		t.Fatalf("tags = %+v", out.Tags)
+	}
+	if out.Category != "qc" || out.Img != "img.png" || out.Log != "pull completed" {
+		t.Fatalf("output = %+v", out)
+	}
+
+	if _, err := tools.GetStore(context.Background(), 99); err == nil {
+		t.Fatalf("expected not found error")
+	}
+}
+
+func TestStoreToolsDownloadStoreReturnsExistingByRemoteURL(t *testing.T) {
+	baseDir := t.TempDir()
+	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", PathName: "existing"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "existing")
+	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
+		t.Fatalf("EnsureBareGitRepo: %v", err)
+	}
+	repo, err := git.PlainOpen(storeDir)
+	if err != nil {
+		t.Fatalf("open store repo: %v", err)
+	}
+	repoURL := "https://github.com/biox-dev/demo.git"
+	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{repoURL}}); err != nil {
+		t.Fatalf("CreateRemote: %v", err)
+	}
+
+	svc := &fakeStoreService{
+		stores:     map[int64]*types.Store{12: store},
+		listStores: []*types.Store{store},
+	}
+	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+
+	out, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
+		URL:       "  " + repoURL + "  ",
+		StoreType: "script",
+	})
+	if err != nil {
+		t.Fatalf("download store: %v", err)
+	}
+	if !out.AlreadyExists || out.StoreID != 12 || out.Path != storeDir || out.PathName != "existing" {
+		t.Fatalf("output = %+v", out)
+	}
+}
+
+func TestStoreToolsDownloadStoreValidatesInput(t *testing.T) {
+	svc := &fakeStoreService{}
+	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}})
+
+	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{}); err == nil {
+		t.Fatalf("expected url required error")
+	}
+	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
+		URL: "not-a-git-url", StoreType: "script",
+	}); err == nil {
+		t.Fatalf("expected invalid url error")
+	}
+	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
+		URL: "https://github.com/biox-dev/demo.git", StoreType: "docker",
+	}); err == nil {
+		t.Fatalf("expected invalid store_type error")
+	}
+}
+
+func TestStoreToolsReDownloadStoreWithoutRemote(t *testing.T) {
+	baseDir := t.TempDir()
+	store := &types.Store{ID: 12, StoreType: "script", PathName: "local-store"}
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "local-store")
+	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
+		t.Fatalf("EnsureBareGitRepo: %v", err)
+	}
+	tools := newStoreTools(&fakeStoreService{stores: map[int64]*types.Store{12: store}}, nil, nil, nil,
+		&config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+
+	_, err := tools.ReDownloadStore(context.Background(), runtimecontext.StoreReDownloadInput{StoreID: 12})
+	if err == nil || !strings.Contains(err.Error(), "no remote") {
+		t.Fatalf("err = %v, want readable no remote error", err)
+	}
+
+	// 配置了 origin 但指定了不存在的 remote：报可读的 not configured 错误。
+	repo, err := git.PlainOpen(storeDir)
+	if err != nil {
+		t.Fatalf("open store repo: %v", err)
+	}
+	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{"https://github.com/biox-dev/demo.git"}}); err != nil {
+		t.Fatalf("CreateRemote: %v", err)
+	}
+	_, err = tools.ReDownloadStore(context.Background(), runtimecontext.StoreReDownloadInput{StoreID: 12, RemoteName: "nope"})
+	if err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("err = %v, want readable not configured error", err)
 	}
 }
