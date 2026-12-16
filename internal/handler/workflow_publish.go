@@ -215,8 +215,8 @@ func (h *WorkflowHandler) PublishWorkflow(c *gin.Context) {
 		return
 	}
 
-	// workflow 目录是发布的数据源：workflow.json 与脚本目录快照由 Codec.WriteCommitWorkflowFiles
-	// 统一生成、落盘并提交，再 push 到 store 裸仓库。
+	// workflow 目录是发布的数据源：workflow.json、脚本目录快照及各脚本的 script.json
+	// 由 Codec.WriteCommitWorkflowFiles 统一生成、落盘并提交，再 push 到 store 裸仓库。
 	workflowSourceDir := utils.GetWorkflowFileDir(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
 	codec, err := h.exportCodecForWrite()
 	if err != nil {
@@ -478,8 +478,8 @@ func (h *WorkflowHandler) InstallWorkflow(c *gin.Context) {
 	}
 
 	// 从同步后的 workflow 目录读取 workflow.json 原始内容，按文件顶层 version 取读侧 Codec。
-	// 解析、容器资产与 workflow/script 落库、脚本快照还原都在 Codec.InstallWorkflow 内完成
-	// （它内部调用 DecodeWorkflow），这样安装逻辑与格式版本绑定在一起。
+	// workflow 落库、script/*/script.json 的逐个脚本安装与脚本快照还原都在
+	// Codec.InstallWorkflow 内完成（它内部调用 DecodeWorkflow），这样安装逻辑与格式版本绑定在一起。
 	codec, raw, readErr := h.readWorkflowRawFromDir(targetWorkflowDir)
 	if readErr != nil {
 		if os.IsNotExist(readErr) {
@@ -505,6 +505,10 @@ func (h *WorkflowHandler) InstallWorkflow(c *gin.Context) {
 	if installErr != nil {
 		if stderrs.Is(installErr, exportcodec.ErrWorkflowIDRequired) {
 			c.Error(errors.NewValidationError("workflow_id is required in workflow.json"))
+			return
+		}
+		if stderrs.Is(installErr, exportcodec.ErrScriptIDRequired) {
+			c.Error(errors.NewValidationError("script_id is required in script.json"))
 			return
 		}
 		c.Error(errors.NewInternalServerError("failed to install workflow").WithDetails(installErr.Error()))

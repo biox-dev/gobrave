@@ -43,8 +43,6 @@ func (c *stubCodec) ScriptSnapshotDir(workflowDir, scriptID string) string {
 	return workflowDir + "/" + scriptID
 }
 
-func (c *stubCodec) ScriptIDFromExportScript(map[string]any) string { return "" }
-
 func (c *stubCodec) InstallScript(_ context.Context, _ ScriptInstallRequest) (*ScriptInstallResult, error) {
 	return &ScriptInstallResult{}, nil
 }

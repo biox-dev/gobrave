@@ -142,21 +142,29 @@ type ScriptContainerSnapshot struct {
 	ImageName     string `json:"image_name" gorm:"column:image_name"`
 }
 
+// WorkflowScriptRef 是 workflow 引用的脚本的轻量引用。
+//
+// 只用于写侧（Codec.WriteWorkflowFiles）定位脚本目录、快照脚本并生成
+// script/<scriptID>/script.json，不写入 workflow.json。
+type WorkflowScriptRef struct {
+	// ID 是 script 表主键（int64），用于生成 script.json。
+	ID int64
+	// ScriptID 是脚本业务 ID（component_id），用于定位脚本目录与快照目录。
+	ScriptID string
+}
+
 type WorkflowJSONExportResponse struct {
 	// Version 是导出文件格式版本（取值见 internal/exportcodec，如 exportcodec.VersionV1），
 	// 写入 workflow.json 顶层；安装侧（InstallWorkflow）据此路由到对应版本的 Codec。
-	// 历史产物没有该字段，反序列化后为空字符串。
 	Version string `json:"version"`
-	// Path               string           `json:"path"`
-	WorkflowID string           `json:"workflow_id"`
-	Workflow   map[string]any   `json:"workflow"`
-	Scripts    []map[string]any `json:"scripts"`
-	// 容器资产是两个按主键去重的平铺列表，与 script.json 完全一致。
-	// ContainerTemplateSpecs 是运行配置（definition.spec_id 指向它）；
-	// ContainerTemplateDefinitions 是绑定行（主键即脚本 container_template_id，
-	// 镜像名与拉取策略直接挂在绑定行上）。两者均不含时间字段。
-	ContainerTemplateSpecs       []ContainerTemplateSpec       `json:"container_template_specs"`
-	ContainerTemplateDefinitions []ContainerTemplateDefinition `json:"container_template_definitions"`
+	// WorkflowID 是 workflow 业务 ID（relation_id）。
+	WorkflowID string `json:"workflow_id"`
+	// Workflow 是 workflow 表记录导出（不含 dag_definition 等运行期文件内容）。
+	Workflow map[string]any `json:"workflow"`
+	// Scripts 是 workflow 引用的脚本列表，仅写侧导出脚本快照时使用，不写入 workflow.json：
+	// scripts / container_template_specs / container_template_definitions / dag_definition
+	// 均由脚本目录（script/<scriptID>/script.json）与 workflow 目录文件承载。
+	Scripts []WorkflowScriptRef `json:"-"`
 }
 
 type WorkflowVersion struct {

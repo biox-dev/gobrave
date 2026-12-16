@@ -179,14 +179,14 @@ func TestReadIDsFromStoreDir(t *testing.T) {
 	}
 }
 
-// TestReadWorkflowJSONNormalizesDagDefinition 覆盖 v1 特有的字段规整：
-// 导出侧把 dag_definition 展开成对象，落库列是字符串，读盘时必须改回字符串。
-func TestReadWorkflowJSONNormalizesDagDefinition(t *testing.T) {
+// TestDecodeWorkflowJSONKeepsWorkflowMetadata 覆盖 v1 的 workflow.json 只承载
+// workflow 自身元数据（dag_definition 由 workflow 目录的 dag_definition.json 承载）。
+func TestDecodeWorkflowJSONKeepsWorkflowMetadata(t *testing.T) {
 	h := newTestWorkflowHandler()
 
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, exportcodec.WorkflowJSONFileName),
-		`{"version":"v1","workflow_id":"wf-1","workflow":{"dag_definition":{"nodes":[1,2]}}}`)
+		`{"version":"v1","workflow_id":"wf-1","workflow":{"name":"demo"}}`)
 
 	codec, raw, err := h.readWorkflowRawFromDir(dir)
 	if err != nil {
@@ -196,11 +196,13 @@ func TestReadWorkflowJSONNormalizesDagDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeWorkflow: %v", err)
 	}
-	got, ok := payload.Workflow["dag_definition"].(string)
-	if !ok {
-		t.Fatalf("dag_definition = %#v, want string", payload.Workflow["dag_definition"])
+	if payload.WorkflowID != "wf-1" {
+		t.Fatalf("workflow_id = %q, want wf-1", payload.WorkflowID)
 	}
-	if got != `{"nodes":[1,2]}` {
-		t.Fatalf("dag_definition = %q, want serialized object", got)
+	if payload.Workflow["name"] != "demo" {
+		t.Fatalf("workflow.name = %#v, want demo", payload.Workflow["name"])
+	}
+	if _, exists := payload.Workflow["dag_definition"]; exists {
+		t.Fatalf("workflow.json must not carry dag_definition: %#v", payload.Workflow)
 	}
 }

@@ -365,6 +365,13 @@ func (s *workflowService) GetScriptContainerSnapshotByScriptID(ctx context.Conte
 	return s.workflowRepo.GetScriptContainerSnapshotByScriptID(ctx, scriptID)
 }
 
+// GenerateWorkflowJSONByWorkflowID 生成 workflow.json 的导出内容。
+//
+// workflow.json 只承载 workflow 自身元数据；dag_definition 已由工作流目录的
+// dag_definition.json 承载，脚本元数据与容器资产由脚本目录内的 script.json 承载，
+// 因此这里不再导出 scripts / container_template_specs / container_template_definitions /
+// dag_definition。dag_definition.json 仍会被读取，仅用于提取 workflow 引用的脚本列表
+// （Scripts），供写侧逐个生成脚本快照与 script/<scriptID>/script.json。
 func (s *workflowService) GenerateWorkflowJSONByWorkflowID(ctx context.Context, workflowID int64, storageBaseDir string) (*types.WorkflowJSONExportResponse, error) {
 	if strings.TrimSpace(storageBaseDir) == "" {
 		return nil, os.ErrInvalid
@@ -381,7 +388,8 @@ func (s *workflowService) GenerateWorkflowJSONByWorkflowID(ctx context.Context, 
 	}
 	omitExportFields(workflowMap, exportOmitWorkflowScriptFields)
 
-	// dag_definition 不再是数据库字段，导出时从工作流目录的 dag_definition.json 读取。
+	// dag_definition 不再是数据库字段，也不再写入 workflow.json；这里读取它只是为了
+	// 找出 workflow 引用的脚本，写侧会逐个导出脚本快照与 script.json。
 	dagBytes, err := s.workflowDagDefinitionFile(ctx, workflow)
 	if err != nil {
 		return nil, err
@@ -394,11 +402,10 @@ func (s *workflowService) GenerateWorkflowJSONByWorkflowID(ctx context.Context, 
 		if err := json.Unmarshal(dagBytes, &dagDefinition); err != nil {
 			return nil, err
 		}
-		workflowMap["dag_definition"] = dagDefinition
 	}
 
 	nodeItems, _ := dagDefinition["nodes"].([]any)
-	scriptIDs := make([]string, 0, len(nodeItems))
+	scripts := make([]types.WorkflowScriptRef, 0, len(nodeItems))
 	seenScriptIDs := make(map[string]struct{})
 	for _, nodeAny := range nodeItems {
 		node, ok := nodeAny.(map[string]any)
@@ -413,60 +420,22 @@ func (s *workflowService) GenerateWorkflowJSONByWorkflowID(ctx context.Context, 
 			continue
 		}
 		seenScriptIDs[scriptID] = struct{}{}
-		scriptIDs = append(scriptIDs, scriptID)
-	}
 
-	scripts := make([]map[string]any, 0, len(scriptIDs))
-	containerAssets := types.NewContainerTemplateBundle()
-	for _, scriptID := range scriptIDs {
 		script, scriptErr := s.workflowRepo.GetScriptByScriptID(ctx, workflow.ProjectID, scriptID)
 		if scriptErr != nil {
-			// if stderrs.Is(scriptErr, gorm.ErrRecordNotFound) {
-			// 	continue
-			// }
 			return nil, errors.NewInternalServerError(fmt.Sprintf("failed to get script by script_id: %s and project_id: %d", scriptID, workflow.ProjectID)).WithDetails(scriptErr.Error())
 		}
-
-		scriptMap, scriptMapErr := structToMap(script)
-		if scriptMapErr != nil {
-			return nil, scriptMapErr
-		}
-		omitExportFields(scriptMap, exportOmitWorkflowScriptFields)
-
-		// 脚本只保存 container_template_id（绑定行主键），容器资产由绑定行反查；同名资产按主键去重。
-		assets, assetErr := exportcodec.ExportContainerAssets(ctx, s.containerRepo, script.ContainerTemplateID)
-		if assetErr != nil {
-			return nil, assetErr
-		}
-		exportcodec.Merge(containerAssets, assets)
-
-		scripts = append(scripts, scriptMap)
+		scripts = append(scripts, types.WorkflowScriptRef{
+			ID:       script.ID,
+			ScriptID: script.ScriptID,
+		})
 	}
 
-	exportPayload := &types.WorkflowJSONExportResponse{
-		WorkflowID:                   workflow.WorkflowID,
-		Workflow:                     workflowMap,
-		Scripts:                      scripts,
-		ContainerTemplateSpecs:       containerAssets.ContainerTemplateSpecs,
-		ContainerTemplateDefinitions: containerAssets.ContainerTemplateDefinitions,
-	}
-
-	exportDir := filepath.Join(storageBaseDir, "pipeline", "tools", workflow.WorkflowID)
-	if err := os.MkdirAll(exportDir, 0o755); err != nil {
-		return nil, err
-	}
-
-	// exportPath := filepath.Join(exportDir, "workflow.json")
-	// exportBytes, err := json.MarshalIndent(exportPayload, "", "  ")
-	// if err != nil {
-	// 	return nil, err
-	// }
-	// if err := os.WriteFile(exportPath, exportBytes, 0o644); err != nil {
-	// 	return nil, err
-	// }
-
-	// exportPayload.Path = exportPath
-	return exportPayload, nil
+	return &types.WorkflowJSONExportResponse{
+		WorkflowID: workflow.WorkflowID,
+		Workflow:   workflowMap,
+		Scripts:    scripts,
+	}, nil
 }
 
 func (s *workflowService) GenerateScriptJSONByScriptID(ctx context.Context, scriptID int64) (*types.ScriptJSONExportResponse, error) {

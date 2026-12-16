@@ -4,12 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/exportcodec"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 )
+
+// scriptInstallParams 是脚本落库公共逻辑（installScriptPayload）的参数。
+type scriptInstallParams struct {
+	ScriptID   string
+	ProjectID  int64
+	StoreID    int64
+	CreateMode bool
+}
 
 // InstallScript 解析 req.Raw（内部调用 DecodeScript）并把导出内容持久化到数据库。
 //
@@ -26,6 +37,22 @@ func (c *Codec) InstallScript(ctx context.Context, req exportcodec.ScriptInstall
 		return nil, fmt.Errorf("invalid %s: %w", exportcodec.ScriptJSONFileName, err)
 	}
 	if strings.TrimSpace(payload.ScriptID) == "" {
+		return nil, exportcodec.ErrScriptIDRequired
+	}
+
+	return c.installScriptPayload(ctx, payload, scriptInstallParams{
+		ScriptID:   req.ScriptID,
+		ProjectID:  req.ProjectID,
+		StoreID:    req.StoreID,
+		CreateMode: req.CreateMode,
+	})
+}
+
+// installScriptPayload 是 InstallScript 与 InstallWorkflow 共用的脚本落库逻辑：
+// 先按主键 upsert 容器资产（运行配置 → 绑定行，见 installContainerAssets），
+// 再按 script_id upsert script 行。
+func (c *Codec) installScriptPayload(ctx context.Context, payload *types.ScriptJSONExportResponse, params scriptInstallParams) (*exportcodec.ScriptInstallResult, error) {
+	if strings.TrimSpace(params.ScriptID) == "" {
 		return nil, exportcodec.ErrScriptIDRequired
 	}
 
@@ -53,26 +80,23 @@ func (c *Codec) InstallScript(ctx context.Context, req exportcodec.ScriptInstall
 	}
 
 	installScript.ID = 0
-	installScript.ScriptID = req.ScriptID
-	installScript.ProjectID = req.ProjectID
-	installScript.StoreID = req.StoreID
+	installScript.ScriptID = params.ScriptID
+	installScript.ProjectID = params.ProjectID
+	installScript.StoreID = params.StoreID
 	if installScript.ComponentType == "" {
 		installScript.ComponentType = "script"
 	}
-	// if strings.TrimSpace(req.StoreMessage) != "" {
-	// 	installScript.Message = req.StoreMessage
-	// }
 	installScript.CreatedAt = utils.GetCurrentTime()
 	installScript.UpdatedAt = utils.GetCurrentTime()
 
-	if req.CreateMode {
+	if params.CreateMode {
 		installScript.Name = fmt.Sprintf("%s_Copy", installScript.Name)
 		installScript.StoreID = 0
 		if err := c.workflowService.CreateScript(ctx, installScript); err != nil {
 			return nil, fmt.Errorf("failed to install script: %w", err)
 		}
 	} else {
-		existingScript, err := c.workflowService.ExistsScriptInProjectByScriptID(ctx, req.ProjectID, req.ScriptID)
+		existingScript, err := c.workflowService.ExistsScriptInProjectByScriptID(ctx, params.ProjectID, params.ScriptID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check existing script: %w", err)
 		}
@@ -99,13 +123,13 @@ func (c *Codec) InstallScript(ctx context.Context, req exportcodec.ScriptInstall
 
 // InstallWorkflow 解析 req.Raw（内部调用 DecodeWorkflow）并把导出内容持久化到数据库与文件系统。
 //
-// 迁移自 handler.InstallWorkflow 的落库与脚本还原部分：
-//  1. 先按主键 upsert 容器资产（运行配置 → 绑定行，见 installContainerAssets）；
-//  2. upsert workflow 行；
-//  3. 逐条 upsert workflow.json 里的 script 行；
-//  4. 把 workflow 目录内的脚本快照还原到本地脚本目录。
+// v1 的 workflow.json 只包含 workflow 自身元数据：
+//  1. upsert workflow 行（dag_definition.json 已随 workflow 目录从 store 同步，不在 workflow.json 内）；
+//  2. 遍历 <workflowDir>/script/*/script.json，逐个按 InstallScript 的落库逻辑安装脚本；
+//  3. 把每个脚本快照目录还原到本地脚本目录。
 //
-// workflow_id 缺失（导出文件损坏）返回 ErrWorkflowIDRequired，由调用方转 400。
+// workflow_id 缺失（导出文件损坏）返回 ErrWorkflowIDRequired，脚本 script_id 缺失返回
+// ErrScriptIDRequired，由调用方转 400。
 func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowInstallRequest) (*exportcodec.WorkflowInstallResult, error) {
 	if c.workflowService == nil {
 		return nil, fmt.Errorf("exportcodec/v1: workflow service is not configured")
@@ -119,13 +143,6 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 		return nil, exportcodec.ErrWorkflowIDRequired
 	}
 
-	// 先导入容器运行配置与绑定行（顺序见 installContainerAssets）。
-	installedSpecCount, installedDefinitionCount, assetErr := c.installContainerAssets(
-		ctx, payload.ContainerTemplateSpecs, payload.ContainerTemplateDefinitions)
-	if assetErr != nil {
-		return nil, fmt.Errorf("failed to install container templates: %w", assetErr)
-	}
-
 	wfBytes, err := json.Marshal(payload.Workflow)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode workflow body: %w", err)
@@ -136,11 +153,9 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 	}
 
 	installWorkflow.ID = 0
+	installWorkflow.WorkflowID = payload.WorkflowID
 	installWorkflow.ProjectID = req.ProjectID
 	installWorkflow.StoreID = req.StoreID
-	// if strings.TrimSpace(req.StoreMessage) != "" {
-	// 	installWorkflow.Message = req.StoreMessage
-	// }
 	// 修改创建时间为当前时间，避免覆盖原有的创建时间
 	installWorkflow.CreatedAt = utils.GetCurrentTime()
 	installWorkflow.UpdatedAt = utils.GetCurrentTime()
@@ -160,68 +175,46 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 		}
 	}
 
-	// dag_definition 不再是数据库字段：安装时把它写回工作流目录的 dag_definition.json，
-	// 与导出侧（utils.WriteWorkflowDagDefinition）口径一致 —— DecodeWorkflow 已把对象规整为字符串。
-	if rawDag, ok := payload.Workflow["dag_definition"]; ok {
-		if dagStr, ok := rawDag.(string); ok && strings.TrimSpace(dagStr) != "" {
-			if err := utils.WriteWorkflowDagDefinition(req.BaseDir, req.ProjectID, payload.WorkflowID, dagStr); err != nil {
-				return nil, fmt.Errorf("failed to write workflow dag_definition file: %w", err)
-			}
-		}
+	scriptJSONFiles, err := scriptSnapshotJSONFiles(req.WorkflowDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list script snapshots: %w", err)
 	}
 
 	installedScriptCount := 0
-	for _, scriptMap := range payload.Scripts {
-		scriptBytes, marshalErr := json.Marshal(scriptMap)
-		if marshalErr != nil {
-			return nil, fmt.Errorf("failed to decode script body: %w", marshalErr)
+	installedSpecCount := 0
+	installedDefinitionCount := 0
+	for _, scriptJSONPath := range scriptJSONFiles {
+		raw, readErr := os.ReadFile(scriptJSONPath)
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", scriptJSONPath, readErr)
 		}
-		installScript := &types.Script{}
-		if unmarshalErr := json.Unmarshal(scriptBytes, installScript); unmarshalErr != nil {
-			return nil, fmt.Errorf("failed to parse script body: %w", unmarshalErr)
+		scriptPayload, decodeErr := c.DecodeScript(raw)
+		if decodeErr != nil {
+			return nil, fmt.Errorf("invalid %s: %w", scriptJSONPath, decodeErr)
 		}
-		// 同 InstallScript：兼容旧版 workflow.json 快照里的 component_name 键。
-		if installScript.Name == "" {
-			installScript.Name = scriptNameFromExportMap(scriptMap)
-		}
-
-		installScript.ID = 0
-		installScript.ProjectID = req.ProjectID
-		installScript.StoreID = req.StoreID
-		if installScript.ComponentType == "" {
-			installScript.ComponentType = "script"
-		}
-
-		existingScript, err := c.workflowService.ExistsScriptInProjectByScriptID(ctx, req.ProjectID, installScript.ScriptID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check existing script: %w", err)
-		}
-
-		if existingScript != nil {
-			installScript.ID = existingScript.ID
-			if err := c.workflowService.UpdateScript(ctx, installScript); err != nil {
-				return nil, fmt.Errorf("failed to update installed script: %w", err)
-			}
-		} else {
-			if err := c.workflowService.CreateScript(ctx, installScript); err != nil {
-				return nil, fmt.Errorf("failed to install script: %w", err)
-			}
-		}
-
-		scriptID := strings.TrimSpace(installScript.ScriptID)
+		scriptID := strings.TrimSpace(scriptPayload.ScriptID)
 		if scriptID == "" {
-			scriptID = c.ScriptIDFromExportScript(scriptMap)
-		}
-		if scriptID != "" {
-			// 脚本文件随 workflow 目录一起从 store 同步到该版本约定的快照目录
-			// （v1 为 <workflowDir>/script/<scriptID>），这里再原样还原到脚本目录。
-			sourceScriptDir := c.ScriptSnapshotDir(req.WorkflowDir, scriptID)
-			targetScriptDir := utils.GetScriptFileDir(req.BaseDir, req.ProjectID, scriptID)
-			if copyErr := utils.CopyDirReplace(sourceScriptDir, targetScriptDir); copyErr != nil {
-				return nil, fmt.Errorf("failed to install script files: %w", copyErr)
-			}
+			return nil, exportcodec.ErrScriptIDRequired
 		}
 
+		scriptResult, installErr := c.installScriptPayload(ctx, scriptPayload, scriptInstallParams{
+			ScriptID:  scriptID,
+			ProjectID: req.ProjectID,
+			StoreID:   req.StoreID,
+		})
+		if installErr != nil {
+			return nil, fmt.Errorf("failed to install script %s: %w", scriptID, installErr)
+		}
+		installedSpecCount += scriptResult.ContainerTemplateSpecCount
+		installedDefinitionCount += scriptResult.ContainerTemplateDefinitionCount
+
+		// 脚本文件随 workflow 目录一起从 store 同步到该版本约定的快照目录
+		// （v1 为 <workflowDir>/script/<scriptID>），这里再原样还原到脚本目录。
+		sourceScriptDir := filepath.Dir(scriptJSONPath)
+		targetScriptDir := utils.GetScriptFileDir(req.BaseDir, req.ProjectID, scriptID)
+		if copyErr := utils.CopyDirReplace(sourceScriptDir, targetScriptDir); copyErr != nil {
+			return nil, fmt.Errorf("failed to install script files: %w", copyErr)
+		}
 		installedScriptCount++
 	}
 
@@ -232,6 +225,17 @@ func (c *Codec) InstallWorkflow(ctx context.Context, req exportcodec.WorkflowIns
 		ContainerTemplateSpecCount:       installedSpecCount,
 		ContainerTemplateDefinitionCount: installedDefinitionCount,
 	}, nil
+}
+
+// scriptSnapshotJSONFiles 返回 <workflowDir>/script/<scriptID>/script.json 的有序列表。
+func scriptSnapshotJSONFiles(workflowDir string) ([]string, error) {
+	pattern := filepath.Join(workflowDir, ScriptSnapshotDirName, "*", exportcodec.ScriptJSONFileName)
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
 }
 
 // installContainerAssets 按导出内容创建/更新容器运行配置与绑定行，返回各自处理的数量。

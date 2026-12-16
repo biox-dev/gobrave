@@ -31,13 +31,16 @@ import (
 // 导出文件格式版本（写入 script.json / workflow.json 顶层 version 字段的取值）。
 const (
 	// VersionV1 是第一版格式：
-	//   - script.json   = script_id + script + container_template_specs + container_template_definitions；
-	//   - workflow.json = workflow_id + workflow + scripts + container_template_specs
+	//   - script.json = version + script_id + script + container_template_specs
 	//     + container_template_definitions；
 	//     （两个容器资产列表均为按主键去重后的列表，绑定行通过 spec_id 引用运行配置，
 	//     镜像名与拉取策略直接挂在绑定行上）
-	//   - workflow 目录同时把引用的脚本目录快照到 <workflowDir>/script/<scriptID>
-	//     （排除脚本目录自身的 .git）。
+	//   - workflow.json = version + workflow_id + workflow；
+	//     dag_definition 由 workflow 目录的 dag_definition.json 承载，scripts 与容器资产
+	//     由各脚本快照目录的 script.json 承载，workflow.json 不再重复导出。
+	//   - workflow 目录把引用的脚本目录快照到 <workflowDir>/script/<scriptID>
+	//     （排除脚本目录自身的 .git），并在每个快照目录内生成该脚本的 script.json；
+	//     安装时遍历 <workflowDir>/script/*/script.json 逐个安装脚本。
 	VersionV1 = "v1"
 
 	// CurrentVersion 是写侧使用的版本：写侧总是从 Registry 取这个版本的 Codec 落盘，
@@ -132,9 +135,7 @@ type Codec interface {
 
 	// DecodeWorkflow 解析 workflow.json 的内容（raw 为文件字节），返回带 Version 的 payload。
 	//
-	// 该方法的职责边界与 DecodeScript 一致；v1 会在这里把 workflow.dag_definition
-	// 从对象规整成字符串（等价原先 handler 内的 normalizeInstalledWorkflowMap），
-	// 因为 dag_definition 落库是字符串列。
+	// 该方法的职责边界与 DecodeScript 一致：只解析，不落库。
 	DecodeWorkflow(raw []byte) (*types.WorkflowJSONExportResponse, error)
 
 	// ===== 安装侧 =====
@@ -147,25 +148,21 @@ type Codec interface {
 	InstallScript(ctx context.Context, req ScriptInstallRequest) (*ScriptInstallResult, error)
 
 	// InstallWorkflow 解析 req.Raw（内部调用本 Codec 的 DecodeWorkflow）并把导出内容持久化：
-	// 先按主键 upsert 容器资产，再 upsert workflow 行与它引用的 script 行，
-	// 最后把 workflow 目录里的脚本快照（见 ScriptSnapshotDir）还原到本地脚本目录。
+	// 先 upsert workflow 行，再遍历 workflow 目录下各脚本快照里的 script.json，
+	// 逐个按 InstallScript 的落库逻辑安装脚本，最后把快照目录还原到本地脚本目录。
 	//
-	// workflow.json 缺少 workflow_id 时返回 ErrWorkflowIDRequired，调用方据此转 400。
+	// workflow.json 缺少 workflow_id 时返回 ErrWorkflowIDRequired，脚本 script.json
+	// 缺少 script_id 时返回 ErrScriptIDRequired，调用方据此转 400。
 	InstallWorkflow(ctx context.Context, req WorkflowInstallRequest) (*WorkflowInstallResult, error)
 
 	// ===== 目录布局 =====
 
 	// ScriptSnapshotDir 返回该版本布局下 workflow 目录内承载某个脚本快照的目录。
 	//
-	// 写侧（WriteWorkflowFiles）把脚本快照进去，安装侧（InstallWorkflow）从同一位置
-	// 还原到脚本目录，两边都通过本方法取路径，避免各自写死字面量。
+	// 写侧（WriteWorkflowFiles）把脚本快照与 script.json 写入该目录，
+	// 安装侧（InstallWorkflow）从同一位置读取 script.json 并还原到脚本目录，
+	// 两边都通过本方法取路径，避免各自写死字面量。
 	ScriptSnapshotDir(workflowDir, scriptID string) string
-
-	// ScriptIDFromExportScript 从 workflow.json 的脚本条目里取脚本 ID（component_id）。
-	//
-	// 条目在 payload 里是 map（不是强类型），字段名属于该版本的格式知识，
-	// 因此由 Codec 解释；取不到时返回空字符串，由调用方决定是跳过还是报错。
-	ScriptIDFromExportScript(item map[string]any) string
 }
 
 // ScriptWriteRequest 是写脚本导出文件的入参。
@@ -249,7 +246,8 @@ type WorkflowInstallRequest struct {
 	Raw []byte
 	// ProjectID 是安装到的目标 project 主键（project.ID），同时用于推导本地目录。
 	ProjectID int64
-	// StoreID 是发布来源 store 主键。
+	// StoreID 是发布来源 store 主键。每个快照目录内有 script.json，
+	//     安装时逐个安装脚本并
 	StoreID int64
 	// StoreMessage 非空时覆盖 workflow / script 行的 message。
 	StoreMessage string

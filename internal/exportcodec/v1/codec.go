@@ -2,14 +2,19 @@
 //
 // v1 的格式约定：
 //
-//   - script.json   = version + script_id + script + container_template_specs
-//   - container_template_definitions；
-//   - workflow.json = version + workflow_id + workflow + scripts + container_template_specs
+//   - script.json = version + script_id + script + container_template_specs
 //   - container_template_definitions；
 //     （两个容器资产列表均按主键去重：绑定行通过 spec_id 引用运行配置，
 //     镜像名与拉取策略直接存在绑定行上，绑定行主键就是脚本 container_template_id 引用的值）
+//   - workflow.json = version + workflow_id + workflow；
+//     不包含 scripts / container_template_specs / container_template_definitions /
+//     dag_definition：workflow 的 DAG 定义由 workflow 目录的 dag_definition.json 承载，
+//     脚本与容器资产由 <workflowDir>/script/<scriptID>/script.json 承载。
 //   - workflow 目录同时把引用的脚本目录快照到 <workflowDir>/script/<scriptID>，
-//     且排除脚本目录自身的 .git（否则会把脚本仓库塞进 workflow 仓库）。
+//     并在每个快照目录内生成该脚本的 script.json；快照排除脚本目录自身的 .git
+//     （否则会把脚本仓库塞进 workflow 仓库）。
+//     安装时遍历 <workflowDir>/script/*/script.json，按 InstallScript 的落库逻辑
+//     逐个安装脚本并把快照目录还原到本地脚本目录。
 //
 // 本包同时负责落盘后的 git 提交：WriteCommitXxxFiles 写完文件（以及 workflow 的脚本快照）后
 // 调 utils.CommitDirChanges 把目录改动提交为一个 commit，提交身份由装配时注入；
@@ -69,28 +74,6 @@ func (c *Codec) ScriptSnapshotDir(workflowDir, scriptID string) string {
 	return ScriptSnapshotDir(workflowDir, scriptID)
 }
 
-// ScriptIDFromExportScript 从导出 payload 的脚本条目里取脚本 ID。
-//
-// v1 落库列是 component_id（types.Script.ScriptID 的 JSON tag），
-// 同时兼容 script_id 是为了让后续格式演进时读侧不必立刻改。
-func ScriptIDFromExportScript(item map[string]any) string {
-	if item == nil {
-		return ""
-	}
-	if v, ok := item["component_id"].(string); ok {
-		return strings.TrimSpace(v)
-	}
-	if v, ok := item["script_id"].(string); ok {
-		return strings.TrimSpace(v)
-	}
-	return ""
-}
-
-// ScriptIDFromExportScript 让 v1 的脚本条目字段含义可以通过 Codec 接口访问。
-func (c *Codec) ScriptIDFromExportScript(item map[string]any) string {
-	return ScriptIDFromExportScript(item)
-}
-
 // WriteScriptFiles 生成 v1 格式的 script.json 落盘到 req.ScriptDir（只落盘、不提交 git）。
 func (c *Codec) WriteScriptFiles(ctx context.Context, req exportcodec.ScriptWriteRequest) (*types.ScriptJSONExportResponse, error) {
 	if c.workflowService == nil {
@@ -122,8 +105,8 @@ func (c *Codec) WriteCommitScriptFiles(ctx context.Context, req exportcodec.Scri
 }
 
 // WriteWorkflowFiles 生成 v1 格式的 workflow.json 落盘到 req.WorkflowDir，
-// 把 workflow 引用的脚本目录快照到 <workflowDir>/script/<scriptID>（排除脚本自身的 .git）。
-// 只落盘、不提交 git。
+// 把 workflow 引用的脚本目录快照到 <workflowDir>/script/<scriptID>（排除脚本自身的 .git），
+// 并在每个快照目录内生成该脚本的 script.json。只落盘、不提交 git。
 func (c *Codec) WriteWorkflowFiles(ctx context.Context, req exportcodec.WorkflowWriteRequest) (*types.WorkflowJSONExportResponse, error) {
 	if c.workflowService == nil {
 		return nil, fmt.Errorf("exportcodec/v1: workflow service is not configured")
@@ -142,10 +125,10 @@ func (c *Codec) WriteWorkflowFiles(ctx context.Context, req exportcodec.Workflow
 		return nil, fmt.Errorf("failed to write workflow json: %w", err)
 	}
 
-	// workflow.json 只描述脚本元数据，脚本文件本身快照到 script/<scriptID>，
-	// 这样 store 仓库同时携带 workflow 与它引用的脚本，安装时可直接还原。
-	for _, scriptItem := range payload.Scripts {
-		scriptID := ScriptIDFromExportScript(scriptItem)
+	// workflow.json 只描述 workflow 自身；脚本文件与 script.json 按脚本逐个快照到 script/<scriptID>，
+	// 这样 store 仓库同时携带 workflow 与它引用的脚本，安装时可直接还原与逐个安装。
+	for _, scriptRef := range payload.Scripts {
+		scriptID := strings.TrimSpace(scriptRef.ScriptID)
 		if scriptID == "" {
 			continue
 		}
@@ -153,6 +136,13 @@ func (c *Codec) WriteWorkflowFiles(ctx context.Context, req exportcodec.Workflow
 		targetScriptDir := ScriptSnapshotDir(req.WorkflowDir, scriptID)
 		if err := utils.CopyDirReplace(sourceScriptDir, targetScriptDir, ".git"); err != nil {
 			return nil, fmt.Errorf("failed to snapshot script %s: %w", scriptID, err)
+		}
+		// 快照目录内重新生成 script.json，保证脚本元数据与容器资产随 workflow 一并导出。
+		if _, err := c.WriteScriptFiles(ctx, exportcodec.ScriptWriteRequest{
+			ScriptPK:  scriptRef.ID,
+			ScriptDir: targetScriptDir,
+		}); err != nil {
+			return nil, fmt.Errorf("failed to export script %s: %w", scriptID, err)
 		}
 	}
 
@@ -182,39 +172,12 @@ func (c *Codec) DecodeScript(raw []byte) (*types.ScriptJSONExportResponse, error
 
 // DecodeWorkflow 解析 v1 格式的 workflow.json。
 //
-// v1 在此把 workflow.dag_definition 从对象规整成字符串：导出侧会把它展开成对象，
-// 而落库列是字符串，直接反序列化到 types.Workflow 会失败。
+// v1 的 workflow.json 只包含 version + workflow_id + workflow，解析后直接落库即可；
+// dag_definition 由工作流目录的 dag_definition.json 承载，不在 workflow.json 内。
 func (c *Codec) DecodeWorkflow(raw []byte) (*types.WorkflowJSONExportResponse, error) {
 	payload := &types.WorkflowJSONExportResponse{}
 	if err := json.Unmarshal(raw, payload); err != nil {
 		return nil, err
 	}
-	if err := normalizeWorkflowDagDefinition(payload.Workflow); err != nil {
-		return nil, err
-	}
 	return payload, nil
-}
-
-// normalizeWorkflowDagDefinition 把 workflow map 里的 dag_definition 规整为字符串。
-//
-// 已经是字符串（或字段缺失/为 nil）时保持不变。
-func normalizeWorkflowDagDefinition(workflow map[string]any) error {
-	if workflow == nil {
-		return nil
-	}
-
-	dagDefinition, exists := workflow["dag_definition"]
-	if !exists || dagDefinition == nil {
-		return nil
-	}
-	if _, ok := dagDefinition.(string); ok {
-		return nil
-	}
-
-	b, err := json.Marshal(dagDefinition)
-	if err != nil {
-		return err
-	}
-	workflow["dag_definition"] = string(b)
-	return nil
 }

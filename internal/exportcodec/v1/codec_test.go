@@ -81,7 +81,8 @@ func TestWriteScriptFilesStampsVersion(t *testing.T) {
 }
 
 // TestWriteWorkflowFilesSnapshotsScripts 覆盖 v1 的目录布局约定：
-// workflow.json 落盘 + 引用的脚本快照到 <workflowDir>/script/<scriptID>，且不带脚本自身的 .git。
+// workflow.json 只保留 workflow 自身（不再导出 scripts / 容器资产 / dag_definition），
+// 引用的脚本快照到 <workflowDir>/script/<scriptID>，且每个快照目录内生成 script.json。
 func TestWriteWorkflowFilesSnapshotsScripts(t *testing.T) {
 	baseDir := t.TempDir()
 	projectID := int64(1)
@@ -92,13 +93,16 @@ func TestWriteWorkflowFilesSnapshotsScripts(t *testing.T) {
 	writeFile(t, filepath.Join(scriptDir, ".git", "HEAD"), "ref: refs/heads/main\n")
 
 	codec := NewCodec(&fakeWorkflowService{
+		script: &types.ScriptJSONExportResponse{
+			ScriptID: scriptID,
+			Script:   map[string]any{"name": "demo"},
+		},
 		workflow: &types.WorkflowJSONExportResponse{
 			WorkflowID: "wf-1",
-			Workflow:   map[string]any{"name": "demo", "dag_definition": map[string]any{"nodes": []any{}}},
-			Scripts: []map[string]any{
-				{"component_id": scriptID},
-				{"script_id": "s-2"},
-				{},
+			Workflow:   map[string]any{"name": "demo"},
+			Scripts: []types.WorkflowScriptRef{
+				{ID: 11, ScriptID: scriptID},
+				{ID: 12, ScriptID: "s-2"},
 			},
 		},
 	}, nil, testGitIdentity)
@@ -128,6 +132,15 @@ func TestWriteWorkflowFilesSnapshotsScripts(t *testing.T) {
 	if decoded["version"] != exportcodec.VersionV1 {
 		t.Fatalf("version = %#v, want %q", decoded["version"], exportcodec.VersionV1)
 	}
+	for _, omitted := range []string{"scripts", "container_template_specs", "container_template_definitions"} {
+		if _, exists := decoded[omitted]; exists {
+			t.Fatalf("workflow.json must not contain %q: %s", omitted, raw)
+		}
+	}
+	workflowMap, _ := decoded["workflow"].(map[string]any)
+	if _, exists := workflowMap["dag_definition"]; exists {
+		t.Fatalf("workflow.json must not contain workflow.dag_definition: %s", raw)
+	}
 
 	// 快照命中：文件在约定位置，且 .git 未被带进 workflow 仓库。
 	if _, err := os.Stat(filepath.Join(ScriptSnapshotDir(workflowDir, scriptID), "main.R")); err != nil {
@@ -136,9 +149,20 @@ func TestWriteWorkflowFilesSnapshotsScripts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ScriptSnapshotDir(workflowDir, scriptID), ".git")); !os.IsNotExist(err) {
 		t.Fatalf("script .git must not be snapshotted, stat err = %v", err)
 	}
-	// 源脚本目录不存在（如 s-2）时按幂等处理，不产生快照也不报错。
-	if _, err := os.Stat(ScriptSnapshotDir(workflowDir, "s-2")); !os.IsNotExist(err) {
-		t.Fatalf("missing source script should not create snapshot, stat err = %v", err)
+	// 每个脚本快照目录都必须生成 script.json（源脚本目录不存在时也生成元数据）。
+	for _, id := range []string{scriptID, "s-2"} {
+		snapshotScriptJSON := filepath.Join(ScriptSnapshotDir(workflowDir, id), exportcodec.ScriptJSONFileName)
+		snapshotRaw, readErr := os.ReadFile(snapshotScriptJSON)
+		if readErr != nil {
+			t.Fatalf("read snapshot script.json for %s: %v", id, readErr)
+		}
+		var snapshotMap map[string]any
+		if unmarshalErr := json.Unmarshal(snapshotRaw, &snapshotMap); unmarshalErr != nil {
+			t.Fatalf("unmarshal snapshot script.json for %s: %v", id, unmarshalErr)
+		}
+		if snapshotMap["version"] != exportcodec.VersionV1 {
+			t.Fatalf("snapshot %s script.json version = %#v, want %q", id, snapshotMap["version"], exportcodec.VersionV1)
+		}
 	}
 }
 
@@ -148,7 +172,7 @@ func TestDecodeWorkflowRoundTrip(t *testing.T) {
 	codec := NewCodec(&fakeWorkflowService{
 		workflow: &types.WorkflowJSONExportResponse{
 			WorkflowID: "wf-1",
-			Workflow:   map[string]any{"name": "demo", "dag_definition": map[string]any{"a": 1}},
+			Workflow:   map[string]any{"name": "demo"},
 		},
 	}, nil, testGitIdentity)
 	written, err := codec.WriteCommitWorkflowFiles(context.Background(), exportcodec.WorkflowWriteRequest{
@@ -179,9 +203,8 @@ func TestDecodeWorkflowRoundTrip(t *testing.T) {
 	if decoded.WorkflowID != "wf-1" {
 		t.Fatalf("workflow_id = %q, want wf-1", decoded.WorkflowID)
 	}
-	// dag_definition 在写侧是对象，读侧必须规整回字符串（落库列是字符串）。
-	if _, ok := decoded.Workflow["dag_definition"].(string); !ok {
-		t.Fatalf("dag_definition = %#v, want string", decoded.Workflow["dag_definition"])
+	if decoded.Workflow["name"] != "demo" {
+		t.Fatalf("workflow.name = %#v, want demo", decoded.Workflow["name"])
 	}
 }
 
