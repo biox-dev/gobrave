@@ -29,7 +29,8 @@ type ReDownloadStoreOutput struct {
 //
 // 行为（与 handler 的 POST /store/redownload 同口径）：
 //   - 打开 store 裸仓库，确认唯一远程源 origin 存在；
-//   - fetch origin 并把本地分支指向远端最新提交；
+//   - 只 fetch origin 上与 store 同名的当前分支，并把该分支指向远端最新提交
+//     （远端没有同名分支时直接报错，不会切换 store 分支）；
 //   - 更新后从仓库 HEAD 的 workflow.json / script.json 回填 store 元数据。
 //
 // 该工具会访问远程仓库并写库 / 更新磁盘仓库，因此声明 write 授权。
@@ -46,7 +47,8 @@ func ReDownloadStore(downloader runtimecontext.StoreDownloader) tool.Tool {
 - store_id（必填）：store 表主键，可传 "@store:<id>" 形式。
 
 行为：
-- 从 origin fetch 并把 store 裸仓库的本地分支指向远端最新提交；
+- 只从 origin fetch 与 store 当前分支同名的分支，并把该分支指向远端最新提交；
+- 远端没有同名分支时直接报错，不会切换 store 分支；
 - 拉取后从仓库 HEAD 的 workflow.json / script.json 回填名称 / 分类 / 封面；
 - 远端已是最新时返回 up_to_date=true（幂等成功）。
 

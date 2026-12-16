@@ -758,10 +758,10 @@ func assertStoreScriptJSON(t *testing.T, storeDir, want string) {
 	}
 }
 
-// TestFetchBareRepoFromRemoteFollowsRemoteBranch 覆盖「检查更新」的分支兜底：
-// 本地 store 的分支被 publish 改成 dev 后，远端默认分支仍是 main，此时不应报
-// reference not found，而应跟随远端实际存在的分支，并把 store 的 HEAD 一起切过去。
-func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
+// TestFetchBareRepoFromRemoteRequiresSameBranch 覆盖「检查更新只操作 store 当前分支」：
+// store 分支被 publish 改成 dev 后，远端只有 main（没有 dev），拉取应直接报错且不改动 store；
+// 把 dev 推到 origin 后再拉取才成功，并且全程不切换分支。
+func TestFetchBareRepoFromRemoteRequiresSameBranch(t *testing.T) {
 	ctx := context.Background()
 	identity := GitIdentity{Name: "gobrave", Email: "gobrave@123.com"}
 	t.Setenv("PATH", t.TempDir())
@@ -818,9 +818,9 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	}
 	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
-	// 检查更新：远端没有 dev 分支，应跟随远端唯一的分支 main，并把 store 切回 main。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); err != nil {
-		t.Fatalf("FetchBareRepoFromRemote: %v", err)
+	// 远端没有 dev 分支：检查更新应报错，且 store 分支/内容保持不变（不跟随 main）。
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); err == nil {
+		t.Fatal("FetchBareRepoFromRemote with missing branch should fail")
 	}
 	storeRepo, err := git.PlainOpen(storeDir)
 	if err != nil {
@@ -830,15 +830,26 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store head: %v", err)
 	}
-	if got := head.Name().Short(); got != "main" {
-		t.Fatalf("store branch after fetch = %q, want main", got)
+	if got := head.Name().Short(); got != "dev" {
+		t.Fatalf("store branch after failed fetch = %q, want dev", got)
 	}
-	assertStoreScriptJSON(t, storeDir, `{"v":"upstream"}`)
+	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
-	// 已经跟到远端最新：再次检查更新应报告“已是最新”。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
-		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
+	// 把 store 当前分支 dev 推到 origin 后，检查更新应成功并保持在 dev。
+	if _, _, err := PushBareRepoToRemote(ctx, storeDir, ProxySettings{}); err != nil {
+		t.Fatalf("PushBareRepoToRemote: %v", err)
 	}
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		t.Fatalf("fetch after push = %v, want NoErrAlreadyUpToDate", err)
+	}
+	headed, err := storeRepo.Head()
+	if err != nil {
+		t.Fatalf("store head: %v", err)
+	}
+	if got := headed.Name().Short(); got != "dev" {
+		t.Fatalf("store branch after fetch = %q, want dev", got)
+	}
+	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 }
 
 // redactGitURLCredentials 必须抹掉 http(s) 地址里的密码（token），否则它会随错误信息/

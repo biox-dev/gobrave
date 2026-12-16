@@ -544,34 +544,6 @@ func sourceRepoBranch(repoPath string) (string, error) {
 	return resolveRepoBranch(repo), nil
 }
 
-// pickRemoteBranch 在指定 remote 的远端分支里挑选本次要拉取的分支。
-//
-// 首选与本地同名（want）的分支；远端没有同名分支时，若远端只有一个分支就直接跟随它
-// （覆盖「本地 store 分支被 publish 改成 dev，远端默认分支仍是 main」这种情况），
-// 否则优先 main / master，都不匹配时返回带可用分支列表的错误。
-func pickRemoteBranch(repo *git.Repository, remoteName, want string) (string, error) {
-	names := referenceBranchNames(repo, "refs/remotes/"+remoteName+"/")
-	if len(names) == 0 {
-		return "", fmt.Errorf("remote %q has no branch to fetch", remoteName)
-	}
-	for _, name := range names {
-		if name == want {
-			return name, nil
-		}
-	}
-	if len(names) == 1 {
-		return names[0], nil
-	}
-	for _, candidate := range []string{defaultBranchName, plumbing.Master.Short()} {
-		for _, name := range names {
-			if name == candidate {
-				return name, nil
-			}
-		}
-	}
-	return "", fmt.Errorf("remote %q has no branch %q (available: %s)", remoteName, want, strings.Join(names, ", "))
-}
-
 // resetWorktreeToRemote 让已存在的仓库工作区与远端仓库 srcRepoPath 完全一致：
 // 重置 origin 地址 -> fetch -> 把 HEAD 切到源仓库的分支 -> reset --hard。
 //
@@ -731,15 +703,13 @@ func FindFileInGitRepo(repoPath, fileName string) (string, error) {
 	return "", fmt.Errorf("%s not found in repository %s", fileName, repoPath)
 }
 
-// FetchBareRepoFromRemote 把裸仓库更新到唯一远程源 origin 的最新提交。
+// FetchBareRepoFromRemote 只拉取 store 当前分支，并把本地分支对齐到唯一远程源 origin 的同名分支。
 //
 // 裸仓库没有工作区，Worktree().Pull 不可用（会报 worktree not available），因此等价实现为：
-// force fetch origin（刷新 refs/remotes/origin/*）后，把本地分支指向远端分支，并把 HEAD 切到该分支。
+// 只 fetch origin 的当前分支，再把本地该分支指向远端提交。
 //
-// 分支选取：优先本地 store 当前的分支（resolveRepoBranch，HEAD 悬挂也能容错）；
-// 远端没有同名分支时跟随远端实际存在的分支（只有一个分支，或 main / master），
-// 并把 store 的 HEAD 一起切过去，保证后续「publish 跟随本地分支、install 跟随 store 分支」
-// 这条链路始终自洽。
+// 分支约定与 PushBareRepoToRemote 一致：两个方向都只操作 store 当前分支（resolveRepoBranch）。
+// 远端没有同名分支时直接报错，不再回退跟随其它分支，避免在不知情下切换 store 分支。
 //
 // 远端没有新提交时返回 git.NoErrAlreadyUpToDate，与 Worktree().Pull 的语义一致，
 // 调用方可用 stderrs.Is(err, git.NoErrAlreadyUpToDate) 判断“已是最新”。
@@ -772,32 +742,26 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath string, proxy ProxySe
 		return fmt.Errorf("resolve credentials for remote %q of %q: %w", remoteName, repoPath, err)
 	}
 
+	refSpec := gitconfig.RefSpec(fmt.Sprintf("+refs/heads/%s:refs/remotes/%s/%s", branch, remoteName, branch))
 	if fetchErr := fetchFromLocalRepo(ctx, repo, &git.FetchOptions{
 		RemoteName:   remoteName,
-		RefSpecs:     []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + remoteName + "/*")},
+		RefSpecs:     []gitconfig.RefSpec{refSpec},
 		Force:        true,
 		Auth:         auth,
 		ProxyOptions: proxy.GitProxyOptions(remoteURL),
 	}); fetchErr != nil && !stderrs.Is(fetchErr, git.NoErrAlreadyUpToDate) {
-		return fmt.Errorf("fetch %q: %w", repoPath, fetchErr)
+		return fmt.Errorf("fetch branch %q from remote %q of %q: %w", branch, remoteName, repoPath, fetchErr)
 	}
 
 	remoteRef, err := repo.Reference(plumbing.NewRemoteReferenceName(remoteName, branch), true)
 	if err != nil {
-		// 远端没有与 store 同名的分支（例如 store 分支被 publish 改成 dev，
-		// 而远端默认分支仍是 main）：挑一个远端实际存在的分支跟随。
-		if branch, err = pickRemoteBranch(repo, remoteName, branch); err != nil {
-			return fmt.Errorf("resolve remote branch of %q on remote %q: %w", repoPath, remoteName, err)
-		}
-		if remoteRef, err = repo.Reference(plumbing.NewRemoteReferenceName(remoteName, branch), true); err != nil {
-			return fmt.Errorf("resolve remote branch %q of %q: %w", branch, repoPath, err)
-		}
+		return fmt.Errorf("remote %q has no branch %q (store branch is %q): %w", remoteName, branch, branch, err)
 	}
 	if headErr == nil && remoteRef.Hash() == headHash {
 		return git.NoErrAlreadyUpToDate
 	}
 
-	// 裸仓库没有工作区可以 reset，直接让本地分支指向远端提交，并把 HEAD 切到该分支。
+	// 裸仓库没有工作区可以 reset，直接让本地 branch 指向远端提交（HEAD 悬挂时顺带修正）。
 	if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewBranchReferenceName(branch), remoteRef.Hash())); err != nil {
 		return err
 	}
