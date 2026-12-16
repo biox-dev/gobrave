@@ -35,12 +35,9 @@ type downloadStoreRequest struct {
 
 // reDownloadStoreRequest 是「检查更新」（/store/redownload）的入参。
 //
-// StoreID 是 store 业务标识（workflow_id / script_id）；store 裸仓库上可以配置多个
-// remote（origin / github / gitee ...），因此要拉取哪个上游由 RemoteName 指定，
-// 为空时回退 origin。
+// StoreID 是 store 业务标识（workflow_id / script_id）；系统只操作唯一远程源 origin。
 type reDownloadStoreRequest struct {
-	StoreID    string `json:"store_id" binding:"required"`
-	RemoteName string `json:"remote_name"`
+	StoreID string `json:"store_id" binding:"required"`
 }
 
 func NewStoreHandler(storeService interfaces.StoreService, cfg *config.Config) *StoreHandler {
@@ -85,7 +82,7 @@ func (h *StoreHandler) GetStore(c *gin.Context) {
 
 	fillStorePath(h.cfg, item)
 	fillStoreDescription(h.cfg, item)
-	fillStoreRemotes(h.cfg, item)
+	fillStoreRemote(h.cfg, item)
 
 	c.JSON(http.StatusOK, item)
 }
@@ -109,7 +106,7 @@ func (h *StoreHandler) GetStoreByStoreID(c *gin.Context) {
 
 	fillStorePath(h.cfg, item)
 	fillStoreDescription(h.cfg, item)
-	fillStoreRemotes(h.cfg, item)
+	fillStoreRemote(h.cfg, item)
 
 	c.JSON(http.StatusOK, item)
 }
@@ -197,6 +194,7 @@ func (h *StoreHandler) ListStore(c *gin.Context) {
 
 	for _, item := range items {
 		fillStorePath(h.cfg, item)
+		fillStoreRemote(h.cfg, item)
 	}
 
 	c.JSON(http.StatusOK, items)
@@ -278,7 +276,7 @@ func (h *StoreHandler) ReDownloadStore(c *gin.Context) {
 		return
 	}
 
-	result, err := h.storeService.ReDownloadStore(c.Request.Context(), store.ID, req.RemoteName)
+	result, err := h.storeService.ReDownloadStore(c.Request.Context(), store.ID)
 	if err != nil {
 		c.Error(err)
 		return
@@ -286,7 +284,6 @@ func (h *StoreHandler) ReDownloadStore(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"store_id":   result.StoreID,
-		"remote":     result.Remote,
 		"up_to_date": result.UpToDate,
 		"message":    "success",
 	})
@@ -329,10 +326,11 @@ func fillStorePath(cfg *config.Config, item *types.Store) {
 const storePageFillConcurrency = 8
 
 // fillStorePathForPage 为分页结果里的每条 store 记录回填响应专属字段：
-// store_path（由 StoreID 推导）与 description（从 store 仓库 HEAD 的导出文件读取）。
+// store_path（由 StoreID 推导）、description（从 store 仓库 HEAD 的导出文件读取）与
+// remote_url（store 仓库唯一远程源 origin 的地址）。
 //
-// 两者都不落库，以磁盘上的 store 仓库为准；description 读取失败只让该条为空，
-// 不影响整页响应（见 fillStoreDescription）。
+// 三者都不落库，以磁盘上的 store 仓库为准；读取失败只让该条为空，
+// 不影响整页响应（见 fillStoreDescription / fillStoreRemote）。
 func fillStorePathForPage(cfg *config.Config, result *types.PageResult) {
 	if result == nil {
 		return
@@ -355,6 +353,7 @@ func fillStorePathForPage(cfg *config.Config, result *types.PageResult) {
 			defer func() { <-sem }()
 			fillStorePath(cfg, item)
 			fillStoreDescription(cfg, item)
+			fillStoreRemote(cfg, item)
 		}(&dto.Store)
 	}
 	wg.Wait()
@@ -374,13 +373,13 @@ func fillStoreDescription(cfg *config.Config, item *types.Store) {
 	item.Description = exportcodec.StoreDescription(resolveStoreDir(cfg, item), item.StoreType)
 }
 
-// fillStoreRemotes 把 store 裸仓库上配置的 git remote 列表写进响应的 remotes 字段。
+// fillStoreRemote 把 store 裸仓库唯一远程源 origin 的地址写进响应 remote_url 字段。
 //
-// 与 store_path 一样是响应专属字段（gorm:"-"，不落库）：发布到远程只写仓库的 remote
-// 配置，所以这里每次从磁盘实时读取，保证前端看到的 remote 与仓库真实状态一致。
-func fillStoreRemotes(cfg *config.Config, item *types.Store) {
+// 与 store_path 一样是响应专属字段（gorm:"-"，不落库）：下载与发布都只操作 origin，
+// 每次从磁盘实时读取，保证前端看到的就是仓库当前唯一的远程源。
+func fillStoreRemote(cfg *config.Config, item *types.Store) {
 	if item == nil {
 		return
 	}
-	item.Remotes = utils.ReadGitRemotes(resolveStoreDir(cfg, item))
+	item.RemoteURL = utils.ReadStoreRemoteURL(resolveStoreDir(cfg, item))
 }

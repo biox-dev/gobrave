@@ -17,8 +17,29 @@ import (
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/gin-gonic/gin"
+	git "github.com/go-git/go-git/v5"
 	"gorm.io/gorm"
 )
+
+// assertOnlyOriginRemote 断言 store 仓库只有一个名为 origin 的 remote。
+func assertOnlyOriginRemote(t *testing.T, dir, wantURL string) {
+	t.Helper()
+	repo, err := git.PlainOpen(dir)
+	if err != nil {
+		t.Fatalf("open %s: %v", dir, err)
+	}
+	remotes, err := repo.Remotes()
+	if err != nil {
+		t.Fatalf("remotes %s: %v", dir, err)
+	}
+	if len(remotes) != 1 {
+		t.Fatalf("remotes = %d, want 1 (origin)", len(remotes))
+	}
+	cfg := remotes[0].Config()
+	if cfg.Name != "origin" || len(cfg.URLs) != 1 || cfg.URLs[0] != wantURL {
+		t.Fatalf("remote = %+v, want origin -> %s", cfg, wantURL)
+	}
+}
 
 // stubStoreRemoteService 让 GetStoreByID 返回预置 store，其余方法由内嵌接口占位（不会被调用）。
 type stubStoreRemoteService struct {
@@ -126,9 +147,9 @@ func postPublishStoreRemote(t *testing.T, h *StoreHandler, body string) *httptes
 	return recorder
 }
 
-// 首次发布：url（trim 后）被写成 store 裸仓库的 remote（本地路径 -> 名 "remote"），
-// 并把 store 当前分支 push 到该远程仓库；published / pushed 如实反映推送结果。
-func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
+// 首次发布：url（trim 后）被写成 store 仓库唯一远程源 origin，
+// 并把 store 当前分支 push 到 origin；published / pushed 如实反映推送结果。
+func TestPublishStoreRemoteSetsOriginAndPushes(t *testing.T) {
 	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
 	svc := handler.storeService.(*stubStoreRemoteService)
 
@@ -142,15 +163,12 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	}
 
 	var resp struct {
-		StoreID     string            `json:"store_id"`
-		URL         string            `json:"url"`
-		Remote      string            `json:"remote"`
-		RemoteAdded bool              `json:"remote_added"`
-		Branch      string            `json:"branch"`
-		Published   bool              `json:"published"`
-		Pushed      bool              `json:"pushed"`
-		UpToDate    bool              `json:"up_to_date"`
-		Remotes     []utils.GitRemote `json:"remotes"`
+		StoreID   string `json:"store_id"`
+		URL       string `json:"url"`
+		Branch    string `json:"branch"`
+		Published bool   `json:"published"`
+		Pushed    bool   `json:"pushed"`
+		UpToDate  bool   `json:"up_to_date"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
@@ -161,12 +179,6 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	if resp.URL != remoteDir {
 		t.Fatalf("resp url = %q, want the trimmed url %q", resp.URL, remoteDir)
 	}
-	if resp.Remote != "remote" {
-		t.Fatalf("resp remote = %q, want remote", resp.Remote)
-	}
-	if !resp.RemoteAdded {
-		t.Fatal("resp remote_added = false, want true on first publish")
-	}
 	if resp.Branch != "main" {
 		t.Fatalf("resp branch = %q, want main", resp.Branch)
 	}
@@ -174,13 +186,9 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 		t.Fatalf("resp published=%v pushed=%v up_to_date=%v, want true/true/false", resp.Published, resp.Pushed, resp.UpToDate)
 	}
 
-	// 仓库配置里应该真的多了这个 remote，且与响应一致。
-	remotes := utils.ReadGitRemotes(storeDir)
-	if len(remotes) != 1 || remotes[0].Name != "remote" || remotes[0].URLs[0] != remoteDir {
-		t.Fatalf("store remotes = %+v, want a single remote pointing at %q", remotes, remoteDir)
-	}
-	if len(resp.Remotes) != 1 || resp.Remotes[0].Name != "remote" {
-		t.Fatalf("resp remotes = %+v, want the newly added remote", resp.Remotes)
+	assertOnlyOriginRemote(t, storeDir, remoteDir)
+	if got := utils.ReadStoreRemoteURL(storeDir); got != remoteDir {
+		t.Fatalf("store remote url = %q, want %q", got, remoteDir)
 	}
 
 	// 远程裸仓库真的收到了 store 的内容（README.md 来自 seedStoreBareRepo）。
@@ -193,10 +201,9 @@ func TestPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	}
 }
 
-// 同一个 url 再次发布：跳过添加（remote_added=false）但仍执行 push，且已是最新
-// （pushed=false、up_to_date=true），remote 数量不变；
-// 另一个地址则新增第二个 remote（同名冲突追加 -2），一次发布到多个远端。
-func TestPublishStoreRemoteRePublishAndMultipleRemotes(t *testing.T) {
+// 同一个 url 再次发布：继续 push，且已是最新（pushed=false、up_to_date=true）；
+// 换成另一个地址则覆盖 origin（只保留 origin 这一个 remote）。
+func TestPublishStoreRemoteRePublishAndRepointsOrigin(t *testing.T) {
 	_, handler, storeDir, remoteDir := newPublishStoreRemoteFixture(t)
 	body := fmt.Sprintf(`{"store_id":"test-store","url":%q}`, remoteDir)
 
@@ -210,40 +217,28 @@ func TestPublishStoreRemoteRePublishAndMultipleRemotes(t *testing.T) {
 	}
 
 	var resp struct {
-		RemoteAdded bool `json:"remote_added"`
-		Published   bool `json:"published"`
-		Pushed      bool `json:"pushed"`
-		UpToDate    bool `json:"up_to_date"`
+		Published bool `json:"published"`
+		Pushed    bool `json:"pushed"`
+		UpToDate  bool `json:"up_to_date"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if resp.RemoteAdded {
-		t.Fatal("resp remote_added = true, want false when the url is already configured")
-	}
 	if !resp.Published {
-		t.Fatal("resp published = false, want true (push reuses the existing remote)")
+		t.Fatal("resp published = false, want true (push reuses the existing origin)")
 	}
 	if resp.Pushed || !resp.UpToDate {
 		t.Fatalf("resp pushed=%v up_to_date=%v, want false/true when nothing changed", resp.Pushed, resp.UpToDate)
 	}
-	if remotes := utils.ReadGitRemotes(storeDir); len(remotes) != 1 {
-		t.Fatalf("store remotes = %+v, want still 1 remote", remotes)
-	}
+	assertOnlyOriginRemote(t, storeDir, remoteDir)
 
-	// 第二个远端（另一个本地裸仓库）：新增 remote，名称为 remote-2。
+	// 换成另一个本地裸仓库：origin 指向新地址，仓库仍只有 origin。
 	second := newRemoteBareRepo(t)
 	recorder = postPublishStoreRemote(t, handler, fmt.Sprintf(`{"store_id":"test-store","url":%q}`, second))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("second remote publish status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
-	remotes := utils.ReadGitRemotes(storeDir)
-	if len(remotes) != 2 {
-		t.Fatalf("store remotes = %+v, want two remotes", remotes)
-	}
-	if remotes[0].Name != "remote" || remotes[1].Name != "remote-2" {
-		t.Fatalf("store remotes = %+v, want remote then remote-2 (sorted by name)", remotes)
-	}
+	assertOnlyOriginRemote(t, storeDir, second)
 
 	// 两个远端都收到了内容。
 	for _, dir := range []string{remoteDir, second} {
@@ -281,8 +276,8 @@ func TestPublishStoreRemoteRejectsInvalidInput(t *testing.T) {
 			if svc.getCalls != 0 {
 				t.Fatalf("GetStoreByID calls = %d, want 0", svc.getCalls)
 			}
-			if remotes := utils.ReadGitRemotes(storeDir); len(remotes) != 0 {
-				t.Fatalf("store remotes = %+v, want none", remotes)
+			if got := utils.ReadStoreRemoteURL(storeDir); got != "" {
+				t.Fatalf("store remote url = %q, want empty", got)
 			}
 		})
 	}

@@ -1175,7 +1175,7 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 	dagDefinition, _ := utils.ReadWorkflowDagDefinitionFile(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
 
 	// GitState 从磁盘 git 元数据实时推导：本地未提交改动 / 本地领先 store / store 领先本地，
-	// 以及 store 裸仓库上配置的远程仓库列表（remotes，发布到远程时写入）。
+	// 以及 store 裸仓库唯一远程源 origin 的地址（remote_url）。
 	gitState := utils.ReadGitSyncState(workflowPath, storePath)
 
 	workflowVersion := &types.WorkflowVersion{
@@ -1244,7 +1244,7 @@ func (h *WorkflowHandler) GetScriptById(c *gin.Context) {
 	ioSchema, _ := utils.ReadScriptIOSchemaFile(h.cfg.Storage.BaseDir, project.ID, script.ScriptID)
 
 	// GitState 从磁盘 git 元数据实时推导：本地未提交改动 / 本地领先 store / store 领先本地，
-	// 以及 store 裸仓库上配置的远程仓库列表（remotes，发布到远程时写入）。
+	// 以及 store 裸仓库唯一远程源 origin 的地址（remote_url）。
 	gitState := utils.ReadGitSyncState(scriptDir, storePath)
 
 	scriptVersion := &types.ScriptVersion{

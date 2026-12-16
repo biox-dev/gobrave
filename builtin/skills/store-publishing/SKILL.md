@@ -105,12 +105,11 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 - `store_id`：第二步 `publish_workflow` / `publish_script` 返回的 `store_id`；
 - `url`：用户在第三步选定的完整仓库地址（必须是 `<owner>/<repo>` 形态）。
 
-工具行为：把 `url` 写为 store 裸仓库的 git remote（按主机名命名，如 github / gitee / gitlab，
-同名冲突追加序号），并把 store 当前分支 force push 到该 remote。同一个 `url` 再次发布会复用已有
-remote 并继续 push（适合「改了组件再发布一次」）。
+工具行为：每个 store 只有一个远程源，名称为 `origin`。工具把 `url` 写成 `origin` 的地址
+（覆盖旧地址并清理遗留的其他 remote），并把 store 当前分支 force push 到 `origin`。
+同一个 `url` 再次发布仍会继续 push（适合「改了组件再发布一次」）。
 
-返回字段：`store_id`、`url`、`remote`、`remote_added`、`branch`、`published`、`pushed`、
-`up_to_date`、`message`、`remotes`。
+返回字段：`store_id`、`url`、`branch`、`published`、`pushed`、`up_to_date`、`message`。
 
 错误处理：
 
@@ -128,9 +127,8 @@ remote 并继续 push（适合「改了组件再发布一次」）。
 发布成功后向用户简要汇报：
 
 - 发布到 store 的组件类型与 `store_id`；
-- 远程仓库地址 `url`、remote 名称 `remote`、分支 `branch`；
-- `pushed=true`（推了新提交）还是 `up_to_date=true`（远端已最新，幂等成功）；
-- 如果 store 仓库已配置多个 remote，可说明 `remotes` 列表。
+- 唯一远程源 `origin` 的地址 `url`、分支 `branch`；
+- `pushed=true`（推了新提交）还是 `up_to_date=true`（远端已最新，幂等成功）。
 
 ---
 

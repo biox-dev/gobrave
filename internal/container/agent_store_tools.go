@@ -396,54 +396,42 @@ func (s *storeTools) PublishStoreRemote(ctx context.Context, in runtimecontext.S
 		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to inspect store directory: %w", statErr)
 	}
 
-	remote, added, err := utils.EnsureGitRemote(storeDir, remoteURL)
+	changed, err := utils.SetStoreRemoteURL(storeDir, remoteURL)
 	if err != nil {
 		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to configure store remote: %w", err)
 	}
 
-	// 把 store 裸仓库的当前分支推送到该 remote。同一个 url 已配置过（added=false）时
-	// 仍然要 push：那正是「组件改完再发布一次」的主路径。
 	proxy := utils.ProxySettings{}
 	if s.cfg != nil {
 		proxy = utils.ProxySettings{}.FromConfig(s.cfg.Proxy)
 	}
-	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, remote.Name, proxy)
+	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, proxy)
 	if pushErr != nil {
 		if stderrs.Is(pushErr, utils.ErrGitRepoHasNoCommit) {
-			// store 裸仓库还没有任何提交（只建了 store、没发布过组件），没有内容可推送。
 			return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: store git repository has no commit, publish the component first")
 		}
 		return runtimecontext.StorePublishRemoteResult{}, fmt.Errorf("publish_store_remote: failed to push store to remote: %w", pushErr)
 	}
 
 	upToDate := !pushed
-	message := "remote added and store pushed"
+	message := "store pushed to origin"
 	switch {
-	case added && upToDate:
-		message = "remote added; store is already up to date on the remote"
-	case !added && upToDate:
-		message = "remote already configured and already up to date"
-	case !added:
-		message = "remote already configured, store pushed"
-	}
-
-	rawRemotes := utils.ReadGitRemotes(storeDir)
-	remotes := make([]runtimecontext.StoreGitRemote, 0, len(rawRemotes))
-	for _, item := range rawRemotes {
-		remotes = append(remotes, runtimecontext.StoreGitRemote{Name: item.Name, URLs: item.URLs})
+	case changed && upToDate:
+		message = "origin updated; store is already up to date"
+	case changed:
+		message = "origin updated and store pushed"
+	case upToDate:
+		message = "origin already configured and already up to date"
 	}
 
 	return runtimecontext.StorePublishRemoteResult{
-		StoreID:     store.ID,
-		URL:         remoteURL,
-		Remote:      remote.Name,
-		RemoteAdded: added,
-		Branch:      branch,
-		Published:   true,
-		Pushed:      pushed,
-		UpToDate:    upToDate,
-		Message:     message,
-		Remotes:     remotes,
+		StoreID:   store.ID,
+		URL:       remoteURL,
+		Branch:    branch,
+		Published: true,
+		Pushed:    pushed,
+		UpToDate:  upToDate,
+		Message:   message,
 	}, nil
 }
 
@@ -708,8 +696,8 @@ func (s *storeTools) GetStore(ctx context.Context, storeID int64) (runtimecontex
 
 // toStoreDetail 把 store 记录转成工具返回的完整详情。
 //
-// store_path / description / remotes 与 handler 一致：都从磁盘上的 store 裸仓库实时推导，
-// 不落库（description 取仓库 HEAD 的 workflow.json / script.json，remotes 取 git 配置）。
+// store_path / description / remote_url 与 handler 一致：都从磁盘上的 store 裸仓库实时推导，
+// 不落库（description 取仓库 HEAD 的 workflow.json / script.json，remote_url 取 origin 地址）。
 func (s *storeTools) toStoreDetail(store *types.Store) runtimecontext.StoreDetail {
 	storePath := s.storeDir(store)
 	return runtimecontext.StoreDetail{
@@ -723,22 +711,10 @@ func (s *storeTools) toStoreDetail(store *types.Store) runtimecontext.StoreDetai
 		StorePath:   storePath,
 		Img:         store.Img,
 		Log:         store.Log,
-		Remotes:     toRuntimeStoreRemotes(utils.ReadGitRemotes(storePath)),
+		RemoteURL:   utils.ReadStoreRemoteURL(storePath),
 		CreatedAt:   store.CreatedAt,
 		UpdatedAt:   store.UpdatedAt,
 	}
-}
-
-// toRuntimeStoreRemotes 把 utils.GitRemote 转成工具输出类型。
-func toRuntimeStoreRemotes(remotes []utils.GitRemote) []runtimecontext.StoreGitRemote {
-	if len(remotes) == 0 {
-		return nil
-	}
-	out := make([]runtimecontext.StoreGitRemote, 0, len(remotes))
-	for _, remote := range remotes {
-		out = append(out, runtimecontext.StoreGitRemote{Name: remote.Name, URLs: remote.URLs})
-	}
-	return out
 }
 
 // DownloadStore 从远程 git 仓库下载一个 store（复用 service 层的 DownloadStore）。
@@ -759,18 +735,17 @@ func (s *storeTools) DownloadStore(ctx context.Context, in runtimecontext.StoreD
 	}, nil
 }
 
-// ReDownloadStore 从 store 裸仓库已配置的 remote 拉取最新提交（复用 service 层的 ReDownloadStore）。
+// ReDownloadStore 从 store 裸仓库唯一远程源 origin 拉取最新提交（复用 service 层的 ReDownloadStore）。
 func (s *storeTools) ReDownloadStore(ctx context.Context, in runtimecontext.StoreReDownloadInput) (runtimecontext.StoreReDownloadResult, error) {
 	if s.storeSvc == nil {
 		return runtimecontext.StoreReDownloadResult{}, fmt.Errorf("redownload_store: store service is not configured")
 	}
-	result, err := s.storeSvc.ReDownloadStore(ctx, in.StoreID, in.RemoteName)
+	result, err := s.storeSvc.ReDownloadStore(ctx, in.StoreID)
 	if err != nil {
 		return runtimecontext.StoreReDownloadResult{}, wrapStoreToolError("redownload_store", err)
 	}
 	return runtimecontext.StoreReDownloadResult{
 		StoreID:  result.StoreID,
-		Remote:   result.Remote,
 		UpToDate: result.UpToDate,
 		Message:  "success",
 	}, nil

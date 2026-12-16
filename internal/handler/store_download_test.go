@@ -138,10 +138,9 @@ func TestDownloadStoreClonesToTempAndPublishesBareStore(t *testing.T) {
 		t.Fatalf("main.R = %q", string(content))
 	}
 
-	// store 上保留指向上游的 origin，供 ReDownloadStore 更新。
-	remotes := utils.ReadGitRemotes(wantStorePath)
-	if len(remotes) != 1 || remotes[0].Name != git.DefaultRemoteName || len(remotes[0].URLs) != 1 || remotes[0].URLs[0] != upstreamDir {
-		t.Fatalf("store remotes = %+v, want origin -> %s", remotes, upstreamDir)
+	// store 上保留唯一远程源 origin 指向上游，供 ReDownloadStore 更新。
+	if got := utils.ReadStoreRemoteURL(wantStorePath); got != upstreamDir {
+		t.Fatalf("store remote url = %q, want %q", got, upstreamDir)
 	}
 
 	// 临时目录在结束后应被清理。

@@ -19,20 +19,17 @@ type Store struct {
 	Name      string `json:"name" gorm:"type:varchar(255)"`
 	Origin    string `json:"origin" gorm:"type:varchar(255)"`
 	// URL 字段已删除：store 不再保存「远程仓库地址」。
-	// 发布到远程（PublishStoreRemote）只把地址写进 store 裸仓库的 git remote 配置，
-	// 下载来源地址同样可以从 clone 生成的 origin remote 读回，因此地址不再落库，
-	// 避免数据库与仓库真实配置两份状态漂移。
-	// 需要展示时读 Remotes（由磁盘实时推导）。
+	// 约定每个 store 只有一个远程源：origin。下载源与发布目标共用该 remote，
+	// 地址保存在 store 裸仓库的 git 配置里；需要展示时读 RemoteURL（由磁盘实时推导）。
 	// Status    string `json:"status" gorm:"type:varchar(255);index"`
 	// StorePath 是 StoreID 按当前 storage.base_dir 解析出的绝对目录（<base_dir>/store/<store_id>），
 	// 只在响应里返回、不落库（gorm:"-"），避免 base_dir 迁移后库内路径失效。
 	StorePath string `json:"store_path,omitempty" gorm:"-"`
-	// Remotes 是 store 裸仓库上配置的远程仓库列表（github / gitee / origin ...），
-	// 与 StorePath 一样只在响应里返回、不落库（gorm:"-"）：发布到远程时写入的是
-	// store 仓库的 git remote 配置，读取侧统一通过 utils.ReadGitRemotes 实时推导。
-	Remotes []utils.GitRemote `json:"remotes,omitempty" gorm:"-"`
+	// RemoteURL 是 store 裸仓库唯一远程源（origin）的地址，
+	// 与 StorePath 一样只在响应里返回、不落库（gorm:"-"），读取侧通过 utils.ReadStoreRemoteURL 实时推导。
+	RemoteURL string `json:"remote_url,omitempty" gorm:"-"`
 	// Description 是 store 仓库 HEAD 提交里 workflow.json / script.json 记录的 description，
-	// 与 StorePath / Remotes 一样只在响应里返回、不落库（gorm:"-"）：
+	// 与 StorePath / RemoteURL 一样只在响应里返回、不落库（gorm:"-"）：
 	// store 表没有该列，读取侧由 handler.fillStoreDescription 从仓库内容实时推导，
 	// 重新发布后自动跟着变，避免数据库与仓库两份状态漂移。
 	Description string         `json:"description" gorm:"-"`
@@ -93,7 +90,6 @@ type StoreDownloadResult struct {
 // StoreReDownloadResult 是更新 store 的结果。
 type StoreReDownloadResult struct {
 	StoreID  int64
-	Remote   string
 	UpToDate bool
 }
 

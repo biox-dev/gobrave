@@ -15,7 +15,7 @@ type StoreService interface {
 	ListStore(ctx context.Context) ([]*types.Store, error)
 	PageStore(ctx context.Context, userID int64, pagination *types.Pagination, query *types.StorePageQuery) (*types.PageResult, error)
 	DownloadStore(ctx context.Context, input types.StoreDownloadInput) (*types.StoreDownloadResult, error)
-	ReDownloadStore(ctx context.Context, storeID int64, remoteName string) (*types.StoreReDownloadResult, error)
+	ReDownloadStore(ctx context.Context, storeID int64) (*types.StoreReDownloadResult, error)
 }
 
 type StoreRepository interface {

@@ -731,37 +731,34 @@ func FindFileInGitRepo(repoPath, fileName string) (string, error) {
 	return "", fmt.Errorf("%s not found in repository %s", fileName, repoPath)
 }
 
-// FetchBareRepoFromRemote 把裸仓库更新到指定 remote 的最新提交。
+// FetchBareRepoFromRemote 把裸仓库更新到唯一远程源 origin 的最新提交。
 //
 // 裸仓库没有工作区，Worktree().Pull 不可用（会报 worktree not available），因此等价实现为：
-// force fetch <remoteName>（刷新 refs/remotes/<remoteName>/*）后，把本地分支指向远端分支，
-// 并把 HEAD 切到该分支。remoteName 为空时回退 storeRemoteName（origin）。
+// force fetch origin（刷新 refs/remotes/origin/*）后，把本地分支指向远端分支，并把 HEAD 切到该分支。
 //
 // 分支选取：优先本地 store 当前的分支（resolveRepoBranch，HEAD 悬挂也能容错）；
 // 远端没有同名分支时跟随远端实际存在的分支（只有一个分支，或 main / master），
 // 并把 store 的 HEAD 一起切过去，保证后续「publish 跟随本地分支、install 跟随 store 分支」
 // 这条链路始终自洽。
 //
-// store 裸仓库上可以配置多个远端（origin / github / gitee ...，见 ReadGitRemotes），
-// 「检查更新」（/store/redownload）因此可以指定从哪个 remote 拉取。
-//
 // 远端没有新提交时返回 git.NoErrAlreadyUpToDate，与 Worktree().Pull 的语义一致，
 // 调用方可用 stderrs.Is(err, git.NoErrAlreadyUpToDate) 判断“已是最新”。
-func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string, proxy ProxySettings) error {
+func FetchBareRepoFromRemote(ctx context.Context, repoPath string, proxy ProxySettings) error {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
 	if repoPath == "" {
 		return stderrs.New("git repository path is empty")
 	}
-	remoteName = strings.TrimSpace(remoteName)
-	if remoteName == "" {
-		remoteName = storeRemoteName
-	}
 
 	repo, err := git.PlainOpen(repoPath)
 	if err != nil {
 		return err
+	}
+	remoteName := storeRemoteName
+	remoteURL := RemoteURL(repo, remoteName)
+	if remoteURL == "" {
+		return fmt.Errorf("remote %q is not configured on %q", remoteName, repoPath)
 	}
 
 	branch := resolveRepoBranch(repo)
@@ -770,7 +767,7 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string, p
 
 	// 远端是 ssh 地址时必须显式带凭据，否则 go-git 会回落到 ssh-agent 并报出
 	// “error creating SSH agent”（见 resolveSSHAuth 的说明）。本地路径返回 nil，匿名即可。
-	auth, err := ResolveGitAuth(RemoteURL(repo, remoteName))
+	auth, err := ResolveGitAuth(remoteURL)
 	if err != nil {
 		return fmt.Errorf("resolve credentials for remote %q of %q: %w", remoteName, repoPath, err)
 	}
@@ -780,7 +777,7 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string, p
 		RefSpecs:     []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + remoteName + "/*")},
 		Force:        true,
 		Auth:         auth,
-		ProxyOptions: proxy.GitProxyOptions(RemoteURL(repo, remoteName)),
+		ProxyOptions: proxy.GitProxyOptions(remoteURL),
 	}); fetchErr != nil && !stderrs.Is(fetchErr, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("fetch %q: %w", repoPath, fetchErr)
 	}
@@ -863,131 +860,69 @@ func RepoPathFromGitURL(rawURL string) (string, error) {
 	return filepath.Join(owner, repo), nil
 }
 
-// GitRemote 是仓库中配置的一个 git remote：名称 + 全部地址。
+// ReadStoreRemoteURL 读取 store 仓库唯一远程源 origin 的地址。
 //
-// 同一 remote 可以配置多个 URL（git 的 remote.<name>.url 可重复），因此这里用切片表达。
-// store 表不再保存「目标远程地址」列，发布到远程时写入的信息全部保存在 store 裸仓库的
-// remote 配置里，读取侧（git_state.remotes）也从这里实时推导，不落库。
-type GitRemote struct {
-	Name string   `json:"name"`
-	URLs []string `json:"urls"`
-}
-
-// ReadGitRemotes 读取仓库配置里的 remote 列表（按名称排序，输出稳定）。
-//
-// 目录不存在、不是仓库或没有 remote 时返回 nil（不报错），
-// 便于接口在「从未发布 / 从未配置远程」的情况下安全返回。
-func ReadGitRemotes(repoPath string) []GitRemote {
+// 目录不存在、不是仓库或 origin 未配置时返回空串（不报错）。
+func ReadStoreRemoteURL(repoPath string) string {
 	repoPath = strings.TrimSpace(repoPath)
 	if repoPath == "" {
-		return nil
+		return ""
 	}
 	repo, err := git.PlainOpen(repoPath)
-	if err != nil {
-		return nil
-	}
-	remotes, err := repo.Remotes()
-	if err != nil {
-		return nil
-	}
-
-	result := make([]GitRemote, 0, len(remotes))
-	for _, remote := range remotes {
-		if remote == nil {
-			continue
-		}
-		cfg := remote.Config()
-		if cfg == nil {
-			continue
-		}
-		urls := make([]string, 0, len(cfg.URLs))
-		for _, raw := range cfg.URLs {
-			if trimmed := strings.TrimSpace(raw); trimmed != "" {
-				urls = append(urls, trimmed)
-			}
-		}
-		if len(urls) == 0 {
-			continue
-		}
-		result = append(result, GitRemote{Name: cfg.Name, URLs: urls})
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result
-}
-
-// EnsureGitRemote 保证 repoPath 仓库里存在指向 remoteURL 的 remote。
-//
-//   - remoteURL 已经配置在某个 remote 上：直接复用该 remote，added=false（跳过添加）；
-//   - 否则按地址主机名推导 remote 名（github.com → github、gitee.com → gitee，
-//     其余取主机名首段，取不到时用 "remote"），同名被其它地址占用时追加 "-2"、"-3"…
-//     保证名称唯一，added=true。
-//
-// 只写仓库配置、不做任何网络操作；真正的 push 由调用方后续实现。
-// store 是裸仓库，配置文件就是仓库本身，因此这里对裸仓库同样适用。
-func EnsureGitRemote(repoPath, remoteURL string) (remote GitRemote, added bool, err error) {
-	repoPath = strings.TrimSpace(repoPath)
-	remoteURL = strings.TrimSpace(remoteURL)
-	if repoPath == "" {
-		return GitRemote{}, false, stderrs.New("git repository path is empty")
-	}
-	if remoteURL == "" {
-		return GitRemote{}, false, stderrs.New("git remote url is empty")
-	}
-
-	repo, err := git.PlainOpen(repoPath)
-	if err != nil {
-		return GitRemote{}, false, err
-	}
-
-	existing := ReadGitRemotes(repoPath)
-	for _, item := range existing {
-		for _, configured := range item.URLs {
-			if configured == remoteURL {
-				return item, false, nil
-			}
-		}
-	}
-
-	name := uniqueGitRemoteName(gitRemoteNameFromURL(remoteURL), existing)
-	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{
-		Name: name,
-		URLs: []string{remoteURL},
-	}); err != nil {
-		return GitRemote{}, false, err
-	}
-	return GitRemote{Name: name, URLs: []string{remoteURL}}, true, nil
-}
-
-// gitRemoteNameFromURL 把 git 地址映射成一个可读的 remote 名：
-// github.com → github、gitee.com → gitee、gitlab.example.com → gitlab，
-// 解析不出主机名时回退 "remote"。
-func gitRemoteNameFromURL(rawURL string) string {
-	host := gitRemoteHost(rawURL)
-	if host == "" {
-		return "remote"
-	}
-	name := host
-	if idx := strings.Index(name, "."); idx > 0 {
-		name = name[:idx]
-	}
-	return name
-}
-
-// gitRemoteHost 从 ssh（git@host:owner/repo.git、ssh://git@host/owner/repo.git）
-// 或 http(s) 地址里取出主机名，取不到时返回空串。
-func gitRemoteHost(rawURL string) string {
-	rawURL = strings.TrimSpace(rawURL)
-	if strings.HasPrefix(rawURL, "git@") {
-		rest := strings.TrimPrefix(rawURL, "git@")
-		if idx := strings.Index(rest, ":"); idx > 0 {
-			return rest[:idx]
-		}
-	}
-	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
 	}
-	return parsed.Hostname()
+	return strings.TrimSpace(RemoteURL(repo, storeRemoteName))
+}
+
+// SetStoreRemoteURL 把 store 仓库的唯一远程源设置为 origin。
+//
+// 仓库上历史遗留的其它 remote（github / gitee ...）会全部清理，只保留 origin。
+// 返回地址是否发生变化（地址未变且没有冗余 remote 时为 false）。
+func SetStoreRemoteURL(repoPath, remoteURL string) (changed bool, err error) {
+	repoPath = strings.TrimSpace(repoPath)
+	remoteURL = strings.TrimSpace(remoteURL)
+	if repoPath == "" {
+		return false, stderrs.New("git repository path is empty")
+	}
+	if remoteURL == "" {
+		return false, stderrs.New("git remote url is empty")
+	}
+
+	repo, err := git.PlainOpen(repoPath)
+	if err != nil {
+		return false, err
+	}
+	remotes, err := repo.Remotes()
+	if err != nil {
+		return false, err
+	}
+	changed = len(remotes) != 1
+	for _, remote := range remotes {
+		cfg := remote.Config()
+		if cfg == nil || cfg.Name != storeRemoteName || len(cfg.URLs) != 1 || strings.TrimSpace(cfg.URLs[0]) != remoteURL {
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+
+	for _, remote := range remotes {
+		if cfg := remote.Config(); cfg != nil {
+			if delErr := repo.DeleteRemote(cfg.Name); delErr != nil && !stderrs.Is(delErr, git.ErrRemoteNotFound) {
+				return false, delErr
+			}
+		}
+	}
+	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{
+		Name:  storeRemoteName,
+		URLs:  []string{remoteURL},
+		Fetch: []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + storeRemoteName + "/*")},
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // redactGitURLCredentials 去掉 http(s) 地址里的密码，只保留用户名。
@@ -1004,54 +939,15 @@ func redactGitURLCredentials(rawURL string) string {
 	return parsed.String()
 }
 
-// uniqueGitRemoteName 保证 remote 名合法且不与已有 remote 冲突：
-// 非法字符替换为 "-"，名称被占用时追加 "-2"、"-3"…
-func uniqueGitRemoteName(name string, existing []GitRemote) string {
-	name = sanitizeGitRemoteName(name)
-	if name == "" {
-		name = "remote"
-	}
-
-	used := make(map[string]bool, len(existing))
-	for _, item := range existing {
-		used[item.Name] = true
-	}
-	if !used[name] {
-		return name
-	}
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d", name, i)
-		if !used[candidate] {
-			return candidate
-		}
-	}
-}
-
-// sanitizeGitRemoteName 只保留 git remote 名允许的字符（字母/数字/.-_），
-// 其余（含空格、斜杠）统一替换为 "-"。
-func sanitizeGitRemoteName(name string) string {
-	name = strings.ToLower(strings.TrimSpace(name))
-	var b strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
 // ErrGitRepoHasNoCommit 表示仓库还没有任何提交（HEAD 未出生），没有内容可以推送。
 // 调用方（发布到远程）应据此提示「先把组件发布到 store」而不是当成 500。
 var ErrGitRepoHasNoCommit = stderrs.New("git repository has no commit to push")
 
-// PushBareRepoToRemote 把 store 裸仓库「当前分支」推送到已配置的 remote。
+// PushBareRepoToRemote 把 store 裸仓库「当前分支」推送到唯一远程源 origin。
 //
 // 与 PushDirToRepo（推本地路径的 store 镜像）不同，这里推的是用户填写的真正远程地址
 // （github / gitee / gitlab，或测试用的本地路径），等价于
-// `git push --force <remote> <branch>`：
+// `git push --force origin <branch>`：
 //
 //   - 分支跟随 store 当前使用的分支（resolveRepoBranch，HEAD 悬挂也能容错），并推成远端
 //     同名分支。store 是组件的发布镜像，远端分支必须与本地完全一致，因此用 "+" 前缀
@@ -1063,27 +959,22 @@ var ErrGitRepoHasNoCommit = stderrs.New("git repository has no commit to push")
 //     交给 go-git 匿名（匿名 ssh 不存在，见 resolveSSHAuth）。
 //
 // 仓库还没有提交（组件尚未发布到 store）时返回 ErrGitRepoHasNoCommit。
-func PushBareRepoToRemote(ctx context.Context, repoPath, remoteName string, proxy ProxySettings) (branch string, pushed bool, err error) {
+func PushBareRepoToRemote(ctx context.Context, repoPath string, proxy ProxySettings) (branch string, pushed bool, err error) {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
-	remoteName = strings.TrimSpace(remoteName)
-	if repoPath == "" || remoteName == "" {
-		return "", false, stderrs.New("git repository path and remote name must not be empty")
+	if repoPath == "" {
+		return "", false, stderrs.New("git repository path must not be empty")
 	}
 
 	repo, err := git.PlainOpen(repoPath)
 	if err != nil {
 		return "", false, err
 	}
-
-	remote, err := repo.Remote(remoteName)
-	if err != nil {
-		return "", false, fmt.Errorf("resolve remote %q of %q: %w", remoteName, repoPath, err)
-	}
-	remoteURL := ""
-	if cfg := remote.Config(); cfg != nil && len(cfg.URLs) > 0 {
-		remoteURL = strings.TrimSpace(cfg.URLs[0])
+	remoteName := storeRemoteName
+	remoteURL := RemoteURL(repo, remoteName)
+	if remoteURL == "" {
+		return "", false, fmt.Errorf("remote %q is not configured on %q", remoteName, repoPath)
 	}
 
 	branch = resolveRepoBranch(repo)

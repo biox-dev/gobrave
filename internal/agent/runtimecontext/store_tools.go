@@ -124,28 +124,17 @@ type StorePublishRemoteInput struct {
 	URL     string
 }
 
-// StoreGitRemote 是 store 裸仓库上配置的一个 git remote（名称 + 地址列表）。
-type StoreGitRemote struct {
-	Name string   `json:"name"`
-	URLs []string `json:"urls"`
-}
-
-// StorePublishRemoteResult 是把 store 推送到远程仓库的结果。
+// StorePublishRemoteResult 是把 store 推送到唯一远程源 origin 的结果。
 //
-// RemoteAdded 表示本次是否新增了 remote（同一个 URL 已配置过时为 false，但仍会执行 push）；
-// Pushed 为 true 表示本次真的推了新提交；UpToDate 为 true 表示远端已与本地一致；
-// Remotes 是 store 仓库当前的 remote 列表，便于展示已配置的远程仓库。
+// Pushed 为 true 表示本次真的推了新提交；UpToDate 为 true 表示远端已与本地一致。
 type StorePublishRemoteResult struct {
-	StoreID     int64            `json:"store_id,string"`
-	URL         string           `json:"url"`
-	Remote      string           `json:"remote"`
-	RemoteAdded bool             `json:"remote_added"`
-	Branch      string           `json:"branch"`
-	Published   bool             `json:"published"`
-	Pushed      bool             `json:"pushed"`
-	UpToDate    bool             `json:"up_to_date"`
-	Message     string           `json:"message,omitempty"`
-	Remotes     []StoreGitRemote `json:"remotes,omitempty"`
+	StoreID   int64  `json:"store_id,string"`
+	URL       string `json:"url"`
+	Branch    string `json:"branch"`
+	Published bool   `json:"published"`
+	Pushed    bool   `json:"pushed"`
+	UpToDate  bool   `json:"up_to_date"`
+	Message   string `json:"message,omitempty"`
 }
 
 // StoreRemotePublisher 抽象「把 store 发布到远程 git 仓库」的写能力。
@@ -194,22 +183,22 @@ type StoreComponentInstaller interface {
 
 // StoreDetail 是单条 store 的完整详情（get_store 的返回）。
 //
-// 与 handler.GetStore 同口径：StorePath / Description / Remotes 从磁盘上的 store
+// 与 handler.GetStore 同口径：StorePath / Description / RemoteURL 从磁盘上的 store
 // 裸仓库实时推导（不落库）。
 type StoreDetail struct {
-	StoreID     int64            `json:"store_id,string"`
-	StoreType   string           `json:"store_type"`
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Origin      string           `json:"origin,omitempty"`
-	Category    string           `json:"category,omitempty"`
-	Tags        []string         `json:"tags,omitempty"`
-	StorePath   string           `json:"store_path,omitempty"`
-	Img         string           `json:"img,omitempty"`
-	Log         string           `json:"log,omitempty"`
-	Remotes     []StoreGitRemote `json:"remotes,omitempty"`
-	CreatedAt   time.Time        `json:"created_at,omitempty"`
-	UpdatedAt   time.Time        `json:"updated_at,omitempty"`
+	StoreID     int64     `json:"store_id,string"`
+	StoreType   string    `json:"store_type"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Origin      string    `json:"origin,omitempty"`
+	Category    string    `json:"category,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	StorePath   string    `json:"store_path,omitempty"`
+	Img         string    `json:"img,omitempty"`
+	Log         string    `json:"log,omitempty"`
+	RemoteURL   string    `json:"remote_url,omitempty"`
+	CreatedAt   time.Time `json:"created_at,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at,omitempty"`
 }
 
 // StoreGetter 抽象「按主键查看 store 详情」的只读能力（get_store）。
@@ -233,18 +222,14 @@ type StoreDownloadResult struct {
 	Message string `json:"message,omitempty"`
 }
 
-// StoreReDownloadInput 是「检查更新」（从已配置的 remote 拉取 store）的入参。
-//
-// RemoteName 为空时回退 origin；store 仓库没有该 remote 时应返回可读错误。
+// StoreReDownloadInput 是「检查更新」（从唯一远程源 origin 拉取 store）的入参。
 type StoreReDownloadInput struct {
-	StoreID    int64
-	RemoteName string
+	StoreID int64
 }
 
 // StoreReDownloadResult 是更新 store 的结果。
 type StoreReDownloadResult struct {
 	StoreID  int64  `json:"store_id,string"`
-	Remote   string `json:"remote"`
 	UpToDate bool   `json:"up_to_date"`
 	Message  string `json:"message,omitempty"`
 }

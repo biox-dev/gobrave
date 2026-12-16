@@ -14,7 +14,6 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 	git "github.com/go-git/go-git/v5"
-	gitconfig "github.com/go-git/go-git/v5/config"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -113,8 +112,8 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		_ = os.RemoveAll(storePath)
 		return nil, apperrors.NewInternalServerError("failed to publish repository to store").WithDetails(pushErr.Error())
 	}
-	// 保留指向上游的 origin，供 ReDownloadStore 检查更新。
-	if err := setStoreOriginRemote(storePath, repoURL); err != nil {
+	// 唯一远程源 origin 指向下载源，供 ReDownloadStore 检查更新。
+	if _, err := utils.SetStoreRemoteURL(storePath, repoURL); err != nil {
 		_ = os.RemoveAll(storePath)
 		return nil, apperrors.NewInternalServerError("failed to configure store remote").WithDetails(err.Error())
 	}
@@ -132,8 +131,8 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 	}, nil
 }
 
-// ReDownloadStore 从 store 裸仓库已配置的 remote 拉取最新提交并刷新元数据。
-func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64, requestedRemote string) (*types.StoreReDownloadResult, error) {
+// ReDownloadStore 从 store 裸仓库的唯一远程源 origin 拉取最新提交并刷新元数据。
+func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64) (*types.StoreReDownloadResult, error) {
 	if storeID <= 0 {
 		return nil, apperrors.NewValidationError("store_id is required")
 	}
@@ -157,14 +156,12 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64, reque
 		return nil, apperrors.NewValidationError("store path is not a directory")
 	}
 
-	// 指定从哪个 remote 拉取：store 仓库上可能配置了多个远端（origin / github / gitee ...），
-	// 请求未指定时回退 origin；remote 不存在直接返回 400，而不是让 go-git 报底层错误。
-	remoteName, err := resolveStoreRemoteName(targetPath, requestedRemote)
-	if err != nil {
-		return nil, apperrors.NewValidationError(err.Error())
+	// 系统只操作唯一远程源 origin；未配置时直接返回 400，而不是让 go-git 报底层错误。
+	if utils.ReadStoreRemoteURL(targetPath) == "" {
+		return nil, apperrors.NewValidationError("store repository has no origin remote: nothing to update from")
 	}
 
-	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, remoteName, s.proxySettings())
+	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, s.proxySettings())
 	upToDate := stderrs.Is(pullErr, git.NoErrAlreadyUpToDate)
 	if pullErr != nil && !upToDate {
 		item.Log = pullErr.Error()
@@ -193,7 +190,6 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64, reque
 
 	return &types.StoreReDownloadResult{
 		StoreID:  item.ID,
-		Remote:   remoteName,
 		UpToDate: upToDate,
 	}, nil
 }
@@ -231,46 +227,6 @@ func storeDirExists(path string) (bool, error) {
 	} else {
 		return false, err
 	}
-}
-
-// setStoreOriginRemote 在 store 裸仓库上记录下载源（origin），供 ReDownloadStore 更新。
-func setStoreOriginRemote(storePath, remoteURL string) error {
-	repo, err := git.PlainOpen(storePath)
-	if err != nil {
-		return err
-	}
-	if err := repo.DeleteRemote(git.DefaultRemoteName); err != nil && !stderrs.Is(err, git.ErrRemoteNotFound) {
-		return err
-	}
-	_, err = repo.CreateRemote(&gitconfig.RemoteConfig{
-		Name:  git.DefaultRemoteName,
-		URLs:  []string{remoteURL},
-		Fetch: []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + git.DefaultRemoteName + "/*")},
-	})
-	return err
-}
-
-// resolveStoreRemoteName 校验「检查更新」要用的 remote 名：
-// 为空时回退 origin（git.DefaultRemoteName），并确认该 remote 确实配置在 store 仓库上。
-func resolveStoreRemoteName(repoPath, requested string) (string, error) {
-	name := strings.TrimSpace(requested)
-	if name == "" {
-		name = git.DefaultRemoteName
-	}
-
-	remotes := utils.ReadGitRemotes(repoPath)
-	available := make([]string, 0, len(remotes))
-	for _, remote := range remotes {
-		if remote.Name == name {
-			return name, nil
-		}
-		available = append(available, remote.Name)
-	}
-
-	if len(available) == 0 {
-		return "", fmt.Errorf("store repository has no remote: nothing to update from")
-	}
-	return "", fmt.Errorf("remote %q is not configured on the store repository (available: %s)", name, strings.Join(available, ", "))
 }
 
 // detectStoreType 根据仓库 HEAD 提交里的导出文件识别 store_type。

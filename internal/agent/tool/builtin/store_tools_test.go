@@ -261,15 +261,12 @@ func (f *fakeStoreRemotePublisher) PublishStoreRemote(_ context.Context, in runt
 
 func TestPublishStoreRemoteParsesStoreReferenceAndURL(t *testing.T) {
 	p := &fakeStoreRemotePublisher{result: runtimecontext.StorePublishRemoteResult{
-		StoreID:     12,
-		URL:         "https://github.com/biox-dev/demo.git",
-		Remote:      "github",
-		RemoteAdded: true,
-		Branch:      "main",
-		Published:   true,
-		Pushed:      true,
-		Message:     "remote added and store pushed",
-		Remotes:     []runtimecontext.StoreGitRemote{{Name: "github", URLs: []string{"https://github.com/biox-dev/demo.git"}}},
+		StoreID:   12,
+		URL:       "https://github.com/biox-dev/demo.git",
+		Branch:    "main",
+		Published: true,
+		Pushed:    true,
+		Message:   "store pushed to origin",
 	}}
 
 	out, err := PublishStoreRemote(p).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12","url":"  https://github.com/biox-dev/demo.git  "}`))
@@ -283,11 +280,8 @@ func TestPublishStoreRemoteParsesStoreReferenceAndURL(t *testing.T) {
 	if p.in == nil || p.in.StoreID != 12 || p.in.URL != "https://github.com/biox-dev/demo.git" {
 		t.Fatalf("publish remote input = %+v", p.in)
 	}
-	if res.StoreID != 12 || res.Remote != "github" || !res.RemoteAdded || !res.Published || !res.Pushed {
+	if res.StoreID != 12 || !res.Published || !res.Pushed {
 		t.Fatalf("output = %+v", res)
-	}
-	if len(res.Remotes) != 1 || res.Remotes[0].Name != "github" {
-		t.Fatalf("remotes = %+v", res.Remotes)
 	}
 }
 
@@ -340,7 +334,7 @@ func TestGetStoreParsesReferenceAndReturnsDetail(t *testing.T) {
 		StoreType: "script",
 		Name:      "demo",
 		StorePath: "/data/store/abc",
-		Remotes:   []runtimecontext.StoreGitRemote{{Name: "origin", URLs: []string{"https://github.com/biox-dev/demo.git"}}},
+		RemoteURL: "https://github.com/biox-dev/demo.git",
 	}}
 
 	out, err := GetStore(g).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12"}`))
@@ -354,7 +348,7 @@ func TestGetStoreParsesReferenceAndReturnsDetail(t *testing.T) {
 	if g.gotID != 12 {
 		t.Fatalf("store id = %d, want 12", g.gotID)
 	}
-	if res.StoreID != 12 || res.StorePath != "/data/store/abc" || len(res.Remotes) != 1 {
+	if res.StoreID != 12 || res.StorePath != "/data/store/abc" || res.RemoteURL != "https://github.com/biox-dev/demo.git" {
 		t.Fatalf("output = %+v", res)
 	}
 }
@@ -442,12 +436,11 @@ func TestDownloadStoreRejectsInvalidInput(t *testing.T) {
 func TestReDownloadStoreParsesInput(t *testing.T) {
 	d := &fakeStoreDownloader{reDownloadRes: runtimecontext.StoreReDownloadResult{
 		StoreID:  12,
-		Remote:   "mirror",
 		UpToDate: true,
 		Message:  "success",
 	}}
 
-	out, err := ReDownloadStore(d).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12","remote_name":"  mirror  "}`))
+	out, err := ReDownloadStore(d).Execute(context.Background(), json.RawMessage(`{"store_id":"@store:12"}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -455,10 +448,10 @@ func TestReDownloadStoreParsesInput(t *testing.T) {
 	if res.Error != "" {
 		t.Fatalf("unexpected error: %s", res.Error)
 	}
-	if d.reDownloadIn == nil || d.reDownloadIn.StoreID != 12 || d.reDownloadIn.RemoteName != "mirror" {
+	if d.reDownloadIn == nil || d.reDownloadIn.StoreID != 12 {
 		t.Fatalf("redownload input = %+v", d.reDownloadIn)
 	}
-	if res.StoreID != 12 || res.Remote != "mirror" || !res.UpToDate {
+	if res.StoreID != 12 || !res.UpToDate {
 		t.Fatalf("output = %+v", res)
 	}
 }

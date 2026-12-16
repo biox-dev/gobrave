@@ -14,8 +14,6 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
-	git "github.com/go-git/go-git/v5"
-	gitconfig "github.com/go-git/go-git/v5/config"
 	"gorm.io/datatypes"
 )
 
@@ -257,11 +255,11 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish store remote: %v", err)
 	}
-	if out.URL != remoteDir || out.Remote != "remote" || !out.RemoteAdded || !out.Published || !out.Pushed || out.UpToDate {
+	if out.URL != remoteDir || !out.Published || !out.Pushed || out.UpToDate {
 		t.Fatalf("output = %+v", out)
 	}
-	if out.Message == "" || len(out.Remotes) != 1 || out.Remotes[0].Name != "remote" {
-		t.Fatalf("output = %+v", out)
+	if out.Message == "" || utils.ReadStoreRemoteURL(storeDir) != remoteDir {
+		t.Fatalf("output = %+v, remote_url = %q", out, utils.ReadStoreRemoteURL(storeDir))
 	}
 	content, err := utils.ReadFileFromGitRepo(remoteDir, "README.md")
 	if err != nil {
@@ -276,7 +274,7 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("republish store remote: %v", err)
 	}
-	if out.RemoteAdded || out.Pushed || !out.UpToDate || len(out.Remotes) != 1 {
+	if out.Pushed || !out.UpToDate || utils.ReadStoreRemoteURL(storeDir) != remoteDir {
 		t.Fatalf("republish output = %+v", out)
 	}
 }
@@ -399,20 +397,7 @@ func TestStoreToolsReDownloadStoreWithoutRemote(t *testing.T) {
 	tools := newStoreTools(storeSvc, nil, nil, nil, cfg)
 
 	_, err := tools.ReDownloadStore(context.Background(), runtimecontext.StoreReDownloadInput{StoreID: 12})
-	if err == nil || !strings.Contains(err.Error(), "no remote") {
-		t.Fatalf("err = %v, want readable no remote error", err)
-	}
-
-	// 配置了 origin 但指定了不存在的 remote：报可读的 not configured 错误。
-	repo, err := git.PlainOpen(storeDir)
-	if err != nil {
-		t.Fatalf("open store repo: %v", err)
-	}
-	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{"https://github.com/biox-dev/demo.git"}}); err != nil {
-		t.Fatalf("CreateRemote: %v", err)
-	}
-	_, err = tools.ReDownloadStore(context.Background(), runtimecontext.StoreReDownloadInput{StoreID: 12, RemoteName: "nope"})
-	if err == nil || !strings.Contains(err.Error(), "not configured") {
-		t.Fatalf("err = %v, want readable not configured error", err)
+	if err == nil || !strings.Contains(err.Error(), "no origin remote") {
+		t.Fatalf("err = %v, want readable no origin remote error", err)
 	}
 }

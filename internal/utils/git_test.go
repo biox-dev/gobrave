@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	git "github.com/go-git/go-git/v5"
-	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
@@ -444,9 +443,8 @@ func repoHeadHash(t *testing.T, dir string) plumbing.Hash {
 }
 
 // TestFetchBareRepoFromRemote 覆盖「裸仓库 pull」的语义（ReDownloadStore 用）：
-// 裸仓库没有工作区，不能 Worktree().Pull，fetch 指定 remote 后本地分支应跟到远端同名分支，
+// 裸仓库没有工作区，不能 Worktree().Pull，fetch 唯一远程源 origin 后本地分支应跟到远端同名分支，
 // 且无更新时返回 git.NoErrAlreadyUpToDate（与 PullContext 一致）。
-// remoteName 为空时回退 origin（下载 store 时 clone 出来的默认上游）。
 func TestFetchBareRepoFromRemote(t *testing.T) {
 	ctx := context.Background()
 	identity := GitIdentity{Name: "gobrave", Email: "gobrave@123.com"}
@@ -491,18 +489,12 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 		t.Fatalf("cloned head = %s, want %s", got, repoHeadHash(t, storeDir))
 	}
 
-	// 远端无新提交：报告“已是最新”，不报错（remoteName 为空 => 回退 origin）。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	// 远端无新提交：报告“已是最新”，不报错。
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("fetch without changes = %v, want NoErrAlreadyUpToDate", err)
 	}
 
-	// store 裸仓库上可以有多个远端：再挂一个名为 github 的 remote 指向同一上游，
-	// 覆盖「指定 remote 拉取」（/store/redownload 的 remote_name）。
-	if _, err := cloneRepo.CreateRemote(&gitconfig.RemoteConfig{Name: "github", URLs: []string{storeDir}}); err != nil {
-		t.Fatalf("CreateRemote github: %v", err)
-	}
-
-	// 源更新并再次 push 到远端后，从 github 拉取应把本地分支前移，且文件内容随之更新。
+	// 源更新并再次 push 到远端后，从 origin 拉取应把本地分支前移，且文件内容随之更新。
 	if err := os.WriteFile(filepath.Join(originDir, "main.R"), []byte("print('v2')\n"), 0o644); err != nil {
 		t.Fatalf("rewrite main.R: %v", err)
 	}
@@ -513,8 +505,8 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 		t.Fatalf("PushDirToRepo v2: %v", err)
 	}
 
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "github", ProxySettings{}); err != nil {
-		t.Fatalf("FetchBareRepoFromRemote github: %v", err)
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); err != nil {
+		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	if got, want := repoHeadHash(t, cloneDir), repoHeadHash(t, storeDir); got != want {
 		t.Fatalf("cloned head after fetch = %s, want %s", got, want)
@@ -527,12 +519,12 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 		t.Fatalf("main.R after fetch = %q, want v2", string(content))
 	}
 
-	// origin 与 github 指向同一上游，此时已无更新。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "origin", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	// 此时已无更新。
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
 	}
 
-	// 源再次更新后，默认（remoteName 为空）也应拉到最新。
+	// 源再次更新后也应拉到最新。
 	if err := os.WriteFile(filepath.Join(originDir, "main.R"), []byte("print('v3')\n"), 0o644); err != nil {
 		t.Fatalf("rewrite main.R to v3: %v", err)
 	}
@@ -542,8 +534,8 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	if _, err := PushDirToRepo(ctx, originDir, storeDir); err != nil {
 		t.Fatalf("PushDirToRepo v3: %v", err)
 	}
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "", ProxySettings{}); err != nil {
-		t.Fatalf("FetchBareRepoFromRemote default remote: %v", err)
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); err != nil {
+		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	content, err = ReadFileFromGitRepo(cloneDir, "main.R")
 	if err != nil {
@@ -827,7 +819,7 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
 	// 检查更新：远端没有 dev 分支，应跟随远端唯一的分支 main，并把 store 切回 main。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, "", ProxySettings{}); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	storeRepo, err := git.PlainOpen(storeDir)
@@ -844,7 +836,7 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"upstream"}`)
 
 	// 已经跟到远端最新：再次检查更新应报告“已是最新”。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, "", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
 	}
 }
