@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-git/go-git/v5/plumbing/transport"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -57,6 +58,38 @@ func (ProxySettings) FromConfig(src ProxySource) ProxySettings {
 // 仅配置了 no_proxy、却没有配置 http_proxy / https_proxy 时同样视为未配置代理。
 func (s ProxySettings) IsEmpty() bool {
 	return strings.TrimSpace(s.HTTPProxy) == "" && strings.TrimSpace(s.HTTPSProxy) == ""
+}
+
+// GitProxyOptions 把出站代理设置翻译成 go-git 传输层使用的代理参数。
+//
+// go-git 的 CloneOptions / FetchOptions / PushOptions 只接受单个代理地址
+// （transport.ProxyOptions），不支持按协议/主机选择，因此这里复用 ProxyFunc
+// 先按目标地址选出实际代理：
+//   - 非 http/https 地址（ssh / file / 本地路径）不走 HTTP 代理，返回零值；
+//   - 命中 no_proxy 或未配置代理时返回零值（go-git 直连）；
+//   - 选中代理后，把账号密码从 URL 中拆到 Username / Password 字段，
+//     不把凭据留在 URL 里（go-git 的 FullURL 会用这两个字段重新拼用户信息）。
+func (s ProxySettings) GitProxyOptions(remoteURL string) transport.ProxyOptions {
+	if s.IsEmpty() {
+		return transport.ProxyOptions{}
+	}
+	parsed, err := url.Parse(strings.TrimSpace(remoteURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return transport.ProxyOptions{}
+	}
+	proxyURL, err := s.ProxyFunc()(parsed)
+	if err != nil || proxyURL == nil {
+		return transport.ProxyOptions{}
+	}
+	opts := transport.ProxyOptions{URL: proxyURL.String()}
+	if proxyURL.User != nil {
+		opts.Username = proxyURL.User.Username()
+		opts.Password, _ = proxyURL.User.Password()
+		clean := *proxyURL
+		clean.User = nil
+		opts.URL = clean.String()
+	}
+	return opts
 }
 
 // ProxyFunc 返回按目标 URL 选择代理的函数。

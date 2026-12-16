@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+
+	"github.com/go-git/go-git/v5/plumbing/transport"
 )
 
 // mustParseURL 是测试辅助：解析失败直接终止用例。
@@ -163,5 +165,45 @@ func TestProxySettingsFromConfig(t *testing.T) {
 
 	if got := (ProxySettings{}).FromConfig(nil); !got.IsEmpty() {
 		t.Errorf("FromConfig(nil) = %+v, want empty", got)
+	}
+}
+
+// TestProxySettingsGitProxyOptions 校验 go-git 代理参数翻译：
+// 按目标协议/主机选出代理，非 http(S) 地址与 no_proxy 命中时返回零值，
+// 代理 URL 里的账号密码拆到 Username / Password 字段。
+func TestProxySettingsGitProxyOptions(t *testing.T) {
+	s := ProxySettings{
+		HTTPProxy:  "http://user:pass@10.110.1.11:7890",
+		HTTPSProxy: "http://10.110.1.12:7890",
+		NoProxy:    "internal.example.com",
+	}
+
+	got := s.GitProxyOptions("https://github.com/owner/repo.git")
+	if got.URL != "http://10.110.1.12:7890" || got.Username != "" || got.Password != "" {
+		t.Fatalf("https remote proxy = %+v, want http://10.110.1.12:7890", got)
+	}
+
+	got = s.GitProxyOptions("http://example.com/owner/repo.git")
+	if got.URL != "http://10.110.1.11:7890" || got.Username != "user" || got.Password != "pass" {
+		t.Fatalf("http remote proxy = %+v, want proxy without inline credentials", got)
+	}
+	if full, err := got.FullURL(); err != nil || full.User == nil || full.User.Username() != "user" {
+		t.Fatalf("FullURL = %v, %v; want user restored", full, err)
+	}
+
+	for _, remote := range []string{
+		"http://internal.example.com/owner/repo.git",
+		"git@github.com:owner/repo.git",
+		"ssh://git@github.com/owner/repo.git",
+		"file:///tmp/repo",
+		"/tmp/owner_repo",
+	} {
+		if got := s.GitProxyOptions(remote); got != (transport.ProxyOptions{}) {
+			t.Errorf("GitProxyOptions(%q) = %+v, want zero", remote, got)
+		}
+	}
+
+	if got := (ProxySettings{}).GitProxyOptions("https://github.com/owner/repo.git"); got != (transport.ProxyOptions{}) {
+		t.Errorf("empty settings proxy = %+v, want zero", got)
 	}
 }

@@ -747,7 +747,7 @@ func FindFileInGitRepo(repoPath, fileName string) (string, error) {
 //
 // 远端没有新提交时返回 git.NoErrAlreadyUpToDate，与 Worktree().Pull 的语义一致，
 // 调用方可用 stderrs.Is(err, git.NoErrAlreadyUpToDate) 判断“已是最新”。
-func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string) error {
+func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string, proxy ProxySettings) error {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
@@ -776,10 +776,11 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath, remoteName string) e
 	}
 
 	if fetchErr := fetchFromLocalRepo(ctx, repo, &git.FetchOptions{
-		RemoteName: remoteName,
-		RefSpecs:   []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + remoteName + "/*")},
-		Force:      true,
-		Auth:       auth,
+		RemoteName:   remoteName,
+		RefSpecs:     []gitconfig.RefSpec{gitconfig.RefSpec("+refs/heads/*:refs/remotes/" + remoteName + "/*")},
+		Force:        true,
+		Auth:         auth,
+		ProxyOptions: proxy.GitProxyOptions(RemoteURL(repo, remoteName)),
 	}); fetchErr != nil && !stderrs.Is(fetchErr, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("fetch %q: %w", repoPath, fetchErr)
 	}
@@ -1062,7 +1063,7 @@ var ErrGitRepoHasNoCommit = stderrs.New("git repository has no commit to push")
 //     交给 go-git 匿名（匿名 ssh 不存在，见 resolveSSHAuth）。
 //
 // 仓库还没有提交（组件尚未发布到 store）时返回 ErrGitRepoHasNoCommit。
-func PushBareRepoToRemote(ctx context.Context, repoPath, remoteName string) (branch string, pushed bool, err error) {
+func PushBareRepoToRemote(ctx context.Context, repoPath, remoteName string, proxy ProxySettings) (branch string, pushed bool, err error) {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
@@ -1102,9 +1103,10 @@ func PushBareRepoToRemote(ctx context.Context, repoPath, remoteName string) (bra
 	// "+" 前缀 = 允许非快进更新；分支名原样写入远端（store 分支跟随本地工作目录）。
 	refSpec := gitconfig.RefSpec(fmt.Sprintf("+%s:%s", branchRef, branchRef))
 	if err := repo.PushContext(ctx, &git.PushOptions{
-		RemoteName: remoteName,
-		RefSpecs:   []gitconfig.RefSpec{refSpec},
-		Auth:       auth,
+		RemoteName:   remoteName,
+		RefSpecs:     []gitconfig.RefSpec{refSpec},
+		Auth:         auth,
+		ProxyOptions: proxy.GitProxyOptions(remoteURL),
 	}); err != nil {
 		if stderrs.Is(err, git.NoErrAlreadyUpToDate) {
 			return branch, false, nil

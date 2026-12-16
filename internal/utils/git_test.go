@@ -492,7 +492,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	}
 
 	// 远端无新提交：报告“已是最新”，不报错（remoteName 为空 => 回退 origin）。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ""); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, "", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("fetch without changes = %v, want NoErrAlreadyUpToDate", err)
 	}
 
@@ -513,7 +513,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 		t.Fatalf("PushDirToRepo v2: %v", err)
 	}
 
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "github"); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, "github", ProxySettings{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote github: %v", err)
 	}
 	if got, want := repoHeadHash(t, cloneDir), repoHeadHash(t, storeDir); got != want {
@@ -528,7 +528,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	}
 
 	// origin 与 github 指向同一上游，此时已无更新。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, "origin"); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, "origin", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
 	}
 
@@ -542,7 +542,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	if _, err := PushDirToRepo(ctx, originDir, storeDir); err != nil {
 		t.Fatalf("PushDirToRepo v3: %v", err)
 	}
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ""); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, "", ProxySettings{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote default remote: %v", err)
 	}
 	content, err = ReadFileFromGitRepo(cloneDir, "main.R")
@@ -827,7 +827,7 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
 	// 检查更新：远端没有 dev 分支，应跟随远端唯一的分支 main，并把 store 切回 main。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ""); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, "", ProxySettings{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	storeRepo, err := git.PlainOpen(storeDir)
@@ -844,7 +844,7 @@ func TestFetchBareRepoFromRemoteFollowsRemoteBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"upstream"}`)
 
 	// 已经跟到远端最新：再次检查更新应报告“已是最新”。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ""); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, "", ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
 	}
 }

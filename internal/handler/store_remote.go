@@ -95,7 +95,11 @@ func (h *StoreHandler) PublishStoreRemote(c *gin.Context) {
 
 	// 把 store 裸仓库的当前分支推送到该 remote。同一个 url 已配置过（added=false）时
 	// 仍然要 push：那正是「组件改完再发布一次」的主路径。
-	branch, pushed, pushErr := utils.PushBareRepoToRemote(c.Request.Context(), storeDir, remote.Name)
+	proxy := utils.ProxySettings{}
+	if h.cfg != nil {
+		proxy = utils.ProxySettings{}.FromConfig(h.cfg.Proxy)
+	}
+	branch, pushed, pushErr := utils.PushBareRepoToRemote(c.Request.Context(), storeDir, remote.Name, proxy)
 	if pushErr != nil {
 		if stderrs.Is(pushErr, utils.ErrGitRepoHasNoCommit) {
 			// store 裸仓库还没有任何提交（只建了 store、没发布过组件），没有内容可推送。

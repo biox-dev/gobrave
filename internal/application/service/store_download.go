@@ -87,8 +87,9 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 	defer os.RemoveAll(tmpPath)
 
 	if _, cloneErr := git.PlainCloneContext(ctx, tmpPath, false, &git.CloneOptions{
-		URL:  repoURL,
-		Auth: auth,
+		URL:          repoURL,
+		Auth:         auth,
+		ProxyOptions: s.proxySettings().GitProxyOptions(repoURL),
 	}); cloneErr != nil {
 		return nil, apperrors.NewInternalServerError("git clone failed").WithDetails(cloneErr.Error())
 	}
@@ -183,7 +184,7 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64, reque
 		return nil, apperrors.NewValidationError(err.Error())
 	}
 
-	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, remoteName)
+	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, remoteName, s.proxySettings())
 	upToDate := stderrs.Is(pullErr, git.NoErrAlreadyUpToDate)
 	if pullErr != nil && !upToDate {
 		item.Log = pullErr.Error()
@@ -215,6 +216,14 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64, reque
 		Remote:   remoteName,
 		UpToDate: upToDate,
 	}, nil
+}
+
+// proxySettings 返回配置中的出站代理设置；cfg 或 proxy 段缺失时为直连。
+func (s *storeService) proxySettings() utils.ProxySettings {
+	if s.cfg == nil {
+		return utils.ProxySettings{}
+	}
+	return utils.ProxySettings{}.FromConfig(s.cfg.Proxy)
 }
 
 // storeStorageBaseDir 返回去除首尾空白后的 storage.base_dir，未配置时返回空串。
