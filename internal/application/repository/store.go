@@ -42,7 +42,6 @@ func (r *storeRepository) UpdateStore(ctx context.Context, item *types.Store) er
 		"store_id":   item.StoreID,
 		"store_type": item.StoreType,
 		"name":       item.Name,
-		"origin":     item.Origin,
 		"category":   item.Category,
 		"tags":       item.Tags,
 		"img":        item.Img,

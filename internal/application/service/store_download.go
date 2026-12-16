@@ -79,7 +79,6 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 	item := &types.Store{
 		StoreType: storeType,
 		Name:      repoPath,
-		Origin:    "remote",
 		Tags:      datatypes.JSON([]byte("[]")),
 	}
 

@@ -38,9 +38,8 @@ func GetStore(getter runtimecontext.StoreGetter) tool.Tool {
 		`按 store_id 查看组件仓库（store）单条详情。
 
 返回：store_id、store_type（workflow / script）、name、description（store 裸仓库里
-workflow.json / script.json 记录的组件描述）、origin（local=本地发布，remote=远程下载）、
-category、tags、store_path（store 裸仓库目录）、img、log、remote_url（唯一远程源
-origin 的地址）、created_at / updated_at。
+workflow.json / script.json 记录的组件描述）、category、tags、store_path（store 裸仓库目录）、
+img、log、remote_url（唯一远程源 origin 的地址）、created_at / updated_at。
 
 不确定 store_id 时先用 page_store 搜索可安装的组件。store_id 可传 "@store:<id>" 形式。`,
 		tool.Schema("按 ID 查看 store 的入参", map[string]any{

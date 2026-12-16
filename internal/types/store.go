@@ -17,7 +17,6 @@ type Store struct {
 	// workflow script
 	StoreType string `json:"store_type" gorm:"type:varchar(255);index"`
 	Name      string `json:"name" gorm:"type:varchar(255)"`
-	Origin    string `json:"origin" gorm:"type:varchar(255)"`
 	// URL 字段已删除：store 不再保存「远程仓库地址」。
 	// 约定每个 store 只有一个远程源：origin。下载源与发布目标共用该 remote，
 	// 地址保存在 store 裸仓库的 git 配置里；需要展示时读 RemoteURL（由磁盘实时推导）。

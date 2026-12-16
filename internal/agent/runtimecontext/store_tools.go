@@ -49,7 +49,6 @@ type StoreItem struct {
 	StoreType   string   `json:"store_type"`
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
-	Origin      string   `json:"origin,omitempty"`
 	Category    string   `json:"category,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	StorePath   string   `json:"store_path,omitempty"`
@@ -190,7 +189,6 @@ type StoreDetail struct {
 	StoreType   string    `json:"store_type"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
-	Origin      string    `json:"origin,omitempty"`
 	Category    string    `json:"category,omitempty"`
 	Tags        []string  `json:"tags,omitempty"`
 	StorePath   string    `json:"store_path,omitempty"`
