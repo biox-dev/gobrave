@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
@@ -12,10 +13,11 @@ import (
 type storeService struct {
 	storeRepo      interfaces.StoreRepository
 	projectService interfaces.ProjectService
+	cfg            *config.Config
 }
 
-func NewStoreService(storeRepo interfaces.StoreRepository, projectService interfaces.ProjectService) interfaces.StoreService {
-	return &storeService{storeRepo: storeRepo, projectService: projectService}
+func NewStoreService(storeRepo interfaces.StoreRepository, projectService interfaces.ProjectService, cfg *config.Config) interfaces.StoreService {
+	return &storeService{storeRepo: storeRepo, projectService: projectService, cfg: cfg}
 }
 
 func (s *storeService) CreateStore(ctx context.Context, item *types.Store) error {

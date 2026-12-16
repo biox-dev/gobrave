@@ -11,39 +11,17 @@ import (
 	"strings"
 	"testing"
 
+	appservice "github.com/biox-dev/gobrave/internal/application/service"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/middleware"
 	"github.com/biox-dev/gobrave/internal/types"
-	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/gin-gonic/gin"
 	git "github.com/go-git/go-git/v5"
 	gitconfig "github.com/go-git/go-git/v5/config"
-	"gorm.io/gorm"
 )
 
 const reDownloadStoreID = 12
-
-// stubReDownloadStoreService 让 GetStoreByID 返回预置 store，
-// 并接住 ReDownloadStore 末尾的 UpdateStore 回写（记录调用次数）。
-type stubReDownloadStoreService struct {
-	interfaces.StoreService
-	store       *types.Store
-	updateCalls int
-}
-
-func (s *stubReDownloadStoreService) GetStoreByID(_ context.Context, id int64) (*types.Store, error) {
-	if s.store == nil || s.store.ID != id {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return s.store, nil
-}
-
-func (s *stubReDownloadStoreService) UpdateStore(_ context.Context, store *types.Store) error {
-	s.updateCalls++
-	s.store = store
-	return nil
-}
 
 // repoHeadOf 返回仓库 HEAD 的 commit hash。
 func repoHeadOf(t *testing.T, dir string) string {
@@ -106,11 +84,11 @@ func newReDownloadFixture(t *testing.T) (handler *StoreHandler, storeDir, upstre
 	// 上游要带上 script.json：ReDownloadStore 拉取后会用它回填 store 元数据（hydrateStoreMetadataFromStoreFiles）。
 	upstreamDir = newBareRepoWithFile(t, root, "upstream", map[string]string{
 		"main.R":      "print('upstream')\n",
-		"script.json": `{"version":"v1","script":{"component_name":"upstream-demo"}}`,
+		"script.json": `{"version":"v1","script_id":"upstream-demo","script":{"component_name":"upstream-demo"}}`,
 	}, "upstream v1")
 	mirrorDir = newBareRepoWithFile(t, root, "mirror", map[string]string{
 		"main.R":      "print('mirror')\n",
-		"script.json": `{"version":"v1","script":{"component_name":"mirror-demo"}}`,
+		"script.json": `{"version":"v1","script_id":"mirror-demo","script":{"component_name":"mirror-demo"}}`,
 	}, "mirror v1")
 
 	store := &types.Store{ID: reDownloadStoreID, StoreType: "script", Name: "demo", PathName: "test-store"}
@@ -126,9 +104,11 @@ func newReDownloadFixture(t *testing.T) (handler *StoreHandler, storeDir, upstre
 		t.Fatalf("CreateRemote mirror: %v", err)
 	}
 
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
+	storeRecordRepo := &stubStoreRepository{store: store}
 	handler = &StoreHandler{
-		storeService: &stubReDownloadStoreService{store: store},
-		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
+		storeService: appservice.NewStoreService(storeRecordRepo, nil, cfg),
+		cfg:          cfg,
 	}
 	return handler, storeDir, upstreamDir, mirrorDir
 }
@@ -254,7 +234,7 @@ func TestReDownloadStoreWithoutRemote(t *testing.T) {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
 	handler := &StoreHandler{
-		storeService: &stubReDownloadStoreService{store: store},
+		storeService: appservice.NewStoreService(&stubStoreRepository{store: store}, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}),
 		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}
 

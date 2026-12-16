@@ -23,9 +23,9 @@ type Store struct {
 	// 避免数据库与仓库真实配置两份状态漂移。
 	// 需要展示时读 Remotes（由磁盘实时推导）。
 	// Status    string `json:"status" gorm:"type:varchar(255);index"`
-	// PathName 是 store 目录在 storage.base_dir/store 下的相对标识，只在首次创建 store 时
-	// 由 utils.GenerateStorePathName 生成随机串并固定下来：既不随 workflow_id / script_id 变化，
-	// 也不来自下载源地址（历史数据可能仍是 workflow/script ID 或 "<owner>/<repo>"，原样沿用）。
+	// PathName 是 store 目录在 storage.base_dir/store 下的相对标识：
+	//   - 本地 publish（workflow / script）首次创建时由 utils.GenerateStorePathName 生成随机串并固定；
+	//   - 从 git 下载时取 URL 派生的单层 "<owner>_<repo>"，便于按目录判断是否已下载。
 	// 绝对路径一律不落库，需要时用 utils.GetWorkflowOrScriptStoreDir(baseDir, PathName) 解析。
 	PathName string `json:"path_name" gorm:"type:varchar(255)"`
 	// StorePath 是 PathName 按当前 storage.base_dir 解析出的绝对目录，只在响应里返回。
@@ -64,6 +64,31 @@ type StoreDTO struct {
 	Store
 	Installed   bool   `json:"installed"`
 	InstalledID string `json:"installed_id,omitempty"`
+}
+
+// StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
+type StoreDownloadInput struct {
+	URL       string
+	StoreType string
+	Name      string
+	Origin    string
+	Category  string
+	Img       string
+	Tags      any
+}
+
+// StoreDownloadResult 是下载 store 的结果。
+type StoreDownloadResult struct {
+	StoreID  int64
+	Path     string
+	PathName string
+}
+
+// StoreReDownloadResult 是更新 store 的结果。
+type StoreReDownloadResult struct {
+	StoreID  int64
+	Remote   string
+	UpToDate bool
 }
 
 func (Store) TableName() string {

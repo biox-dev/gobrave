@@ -844,6 +844,9 @@ func RepoPathFromGitURL(rawURL string) (string, error) {
 		if p == "" {
 			continue
 		}
+		if p == "." || p == ".." {
+			return "", fmt.Errorf("invalid git url: %s", rawURL)
+		}
 		cleanParts = append(cleanParts, p)
 	}
 	if len(cleanParts) < 2 {

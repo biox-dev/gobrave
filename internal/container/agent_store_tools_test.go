@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
+	appservice "github.com/biox-dev/gobrave/internal/application/service"
 	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/exportcodec"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -55,6 +56,40 @@ func (f *fakeStoreService) GetStoreByID(_ context.Context, id int64) (*types.Sto
 	}
 	cloned := *item
 	return &cloned, nil
+}
+
+// fakeDownloadStoreRepository 是仓储层最小 fake：供真实 storeService 在工具层测试中使用。
+type fakeDownloadStoreRepository struct {
+	interfaces.StoreRepository
+	stores map[int64]*types.Store
+}
+
+func (f *fakeDownloadStoreRepository) CreateStore(_ context.Context, item *types.Store) error {
+	if item.ID == 0 {
+		item.ID = 77
+	}
+	return nil
+}
+
+func (f *fakeDownloadStoreRepository) GetStoreByID(_ context.Context, id int64) (*types.Store, error) {
+	if f.stores == nil {
+		return nil, errFakeNotFound
+	}
+	item, ok := f.stores[id]
+	if !ok {
+		return nil, errFakeNotFound
+	}
+	cloned := *item
+	return &cloned, nil
+}
+
+func (f *fakeDownloadStoreRepository) UpdateStore(_ context.Context, item *types.Store) error {
+	if f.stores == nil {
+		f.stores = make(map[int64]*types.Store)
+	}
+	cloned := *item
+	f.stores[item.ID] = &cloned
+	return nil
 }
 
 func newStoreToolsForTest(storeSvc interfaces.StoreService) *storeTools {
@@ -309,43 +344,36 @@ func TestStoreToolsGetStoreMapsDetail(t *testing.T) {
 	}
 }
 
-func TestStoreToolsDownloadStoreReturnsExistingByRemoteURL(t *testing.T) {
+func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
 	baseDir := t.TempDir()
-	store := &types.Store{ID: 12, StoreType: "script", Name: "demo", PathName: "existing"}
-	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, "existing")
-	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
-		t.Fatalf("EnsureBareGitRepo: %v", err)
-	}
-	repo, err := git.PlainOpen(storeDir)
-	if err != nil {
-		t.Fatalf("open store repo: %v", err)
-	}
 	repoURL := "https://github.com/biox-dev/demo.git"
-	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{repoURL}}); err != nil {
-		t.Fatalf("CreateRemote: %v", err)
+	repoPath, err := utils.RepoPathFromGitURL(repoURL)
+	if err != nil {
+		t.Fatalf("RepoPathFromGitURL: %v", err)
+	}
+	pathName := strings.ReplaceAll(filepath.ToSlash(repoPath), "/", "_")
+	storeDir := utils.GetWorkflowOrScriptStoreDir(baseDir, pathName)
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		t.Fatalf("prepare existing store dir: %v", err)
 	}
 
-	svc := &fakeStoreService{
-		stores:     map[int64]*types.Store{12: store},
-		listStores: []*types.Store{store},
-	}
-	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{}, nil, cfg)
+	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
-	out, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
+	_, err = tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
 		URL:       "  " + repoURL + "  ",
 		StoreType: "script",
 	})
-	if err != nil {
-		t.Fatalf("download store: %v", err)
-	}
-	if !out.AlreadyExists || out.StoreID != 12 || out.Path != storeDir || out.PathName != "existing" {
-		t.Fatalf("output = %+v", out)
+	if err == nil || !strings.Contains(err.Error(), "ReDownloadStore") {
+		t.Fatalf("err = %v, want existing directory error with ReDownloadStore hint", err)
 	}
 }
 
 func TestStoreToolsDownloadStoreValidatesInput(t *testing.T) {
-	svc := &fakeStoreService{}
-	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}})
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{}, nil, cfg)
+	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{}); err == nil {
 		t.Fatalf("expected url required error")
@@ -369,8 +397,11 @@ func TestStoreToolsReDownloadStoreWithoutRemote(t *testing.T) {
 	if _, err := utils.EnsureBareGitRepo(storeDir); err != nil {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
-	tools := newStoreTools(&fakeStoreService{stores: map[int64]*types.Store{12: store}}, nil, nil, nil,
-		&config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
+	storeSvc := appservice.NewStoreService(&fakeDownloadStoreRepository{
+		stores: map[int64]*types.Store{12: store},
+	}, nil, cfg)
+	tools := newStoreTools(storeSvc, nil, nil, nil, cfg)
 
 	_, err := tools.ReDownloadStore(context.Background(), runtimecontext.StoreReDownloadInput{StoreID: 12})
 	if err == nil || !strings.Contains(err.Error(), "no remote") {

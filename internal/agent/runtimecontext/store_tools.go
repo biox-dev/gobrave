@@ -223,7 +223,7 @@ type StoreGetter interface {
 // StoreDownloadInput 是从远程 git 仓库下载 store 的入参。
 //
 // URL 是上游仓库地址，必须是 "<owner>/<repo>" 形态；StoreType 必填 workflow / script。
-// 目录名由后端随机生成（GenerateStorePathName），不从 URL 推导。
+// 目录名取 URL 派生的单层 "<owner>_<repo>"：目录已存在时直接报错，提示用 ReDownloadStore 更新。
 type StoreDownloadInput struct {
 	URL       string
 	StoreType string
@@ -235,15 +235,11 @@ type StoreDownloadInput struct {
 }
 
 // StoreDownloadResult 是下载 store 的结果。
-//
-// AlreadyExists 为 true 时表示该仓库地址对应的 store 已存在（按 store 裸仓库的
-// remote 地址去重），此时不应重复 clone。
 type StoreDownloadResult struct {
-	StoreID       int64  `json:"store_id,string"`
-	AlreadyExists bool   `json:"already_exists"`
-	Path          string `json:"path,omitempty"`
-	PathName      string `json:"path_name,omitempty"`
-	Message       string `json:"message,omitempty"`
+	StoreID  int64  `json:"store_id,string"`
+	Path     string `json:"path,omitempty"`
+	PathName string `json:"path_name,omitempty"`
+	Message  string `json:"message,omitempty"`
 }
 
 // StoreReDownloadInput 是「检查更新」（从已配置的 remote 拉取 store）的入参。
