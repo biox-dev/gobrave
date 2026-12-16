@@ -525,18 +525,36 @@ type StorageConfig struct {
 	BaseDir string `yaml:"base_dir" json:"base_dir"`
 }
 
-// GitConfig 是版本仓库（脚本/工作流目录）的提交身份配置。
+// GitConfig 是版本仓库（脚本/工作流目录）的提交身份与远端凭据配置。
 // SaveScript 等在初始化 git 仓库并提交变更时用它构造 commit 的 author/committer。
 type GitConfig struct {
 	User  string `yaml:"user"  json:"user"`
 	Email string `yaml:"email" json:"email"`
+
+	// AccessToken 是 https 远端（github / gitee / gitlab 等）推送/拉取使用的
+	// Personal Access Token。remote 地址本身已经内嵌凭据
+	// （https://<user>:<token>@host/owner/repo.git）时以地址为准，不使用该值。
+	// 留空时回退到环境变量 GOBRAVE_GIT_ACCESS_TOKEN。
+	AccessToken string `yaml:"access_token" json:"access_token"`
+	// Username 是 access_token 对应的用户名。留空时使用
+	// DefaultGitTokenUsername（github 的 PAT 场景为 x-access-token）。
+	// gitee 等要求用户名的平台需要显式配置成自己的账号名。
+	Username string `yaml:"username" json:"username"`
 }
 
 // 默认 git 提交身份：config.yml 未配置 git 段或字段为空时使用。
 const (
 	DefaultGitUser  = "gobrave"
 	DefaultGitEmail = "gobrave@123.com"
+
+	// DefaultGitTokenUsername 是 https 地址未写用户名、且 git.username 为空时的
+	// PAT 用户名兜底：GitHub 接受任意用户名 + PAT，x-access-token 是官方推荐写法。
+	DefaultGitTokenUsername = "x-access-token"
 )
+
+// envGitAccessToken 是 git.access_token 的环境变量兜底，避免把 token 明文写进
+// config.yml。
+const envGitAccessToken = "GOBRAVE_GIT_ACCESS_TOKEN"
 
 // DefaultGitConfig 返回 git 段在代码中的默认配置。
 // LoadConfig 与可视化配置共用它，保证 config.yml 缺失/缺段时的默认值一致。
@@ -559,6 +577,29 @@ func ResolveGitIdentity(cfg *Config) (string, string) {
 		email = v
 	}
 	return name, email
+}
+
+// ResolveGitAccessToken 返回 https 远端推送/拉取使用的 Personal Access Token。
+// 优先 config.yml 的 git.access_token，其次环境变量 GOBRAVE_GIT_ACCESS_TOKEN；
+// 都没有时返回空串（匿名访问）。
+func ResolveGitAccessToken(cfg *Config) string {
+	if cfg != nil && cfg.Git != nil {
+		if v := strings.TrimSpace(cfg.Git.AccessToken); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(envGitAccessToken))
+}
+
+// ResolveGitAccessTokenUsername 返回 Personal Access Token 对应的用户名。
+// cfg 为 nil、git 段缺失或字段为空时回退到 DefaultGitTokenUsername。
+func ResolveGitAccessTokenUsername(cfg *Config) string {
+	if cfg != nil && cfg.Git != nil {
+		if v := strings.TrimSpace(cfg.Git.Username); v != "" {
+			return v
+		}
+	}
+	return DefaultGitTokenUsername
 }
 
 // ProxyConfig 只负责出站 HTTP 代理的配置解析与字段绑定。

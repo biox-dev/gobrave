@@ -490,7 +490,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	}
 
 	// 远端无新提交：报告“已是最新”，不报错。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}, GitCredentials{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("fetch without changes = %v, want NoErrAlreadyUpToDate", err)
 	}
 
@@ -505,7 +505,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 		t.Fatalf("PushDirToRepo v2: %v", err)
 	}
 
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}, GitCredentials{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	if got, want := repoHeadHash(t, cloneDir), repoHeadHash(t, storeDir); got != want {
@@ -520,7 +520,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	}
 
 	// 此时已无更新。
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}, GitCredentials{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("second fetch = %v, want NoErrAlreadyUpToDate", err)
 	}
 
@@ -534,7 +534,7 @@ func TestFetchBareRepoFromRemote(t *testing.T) {
 	if _, err := PushDirToRepo(ctx, originDir, storeDir); err != nil {
 		t.Fatalf("PushDirToRepo v3: %v", err)
 	}
-	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}); err != nil {
+	if err := FetchBareRepoFromRemote(ctx, cloneDir, ProxySettings{}, GitCredentials{}); err != nil {
 		t.Fatalf("FetchBareRepoFromRemote: %v", err)
 	}
 	content, err = ReadFileFromGitRepo(cloneDir, "main.R")
@@ -819,7 +819,7 @@ func TestFetchBareRepoFromRemoteRequiresSameBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
 	// 远端没有 dev 分支：检查更新应报错，且 store 分支/内容保持不变（不跟随 main）。
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); err == nil {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}, GitCredentials{}); err == nil {
 		t.Fatal("FetchBareRepoFromRemote with missing branch should fail")
 	}
 	storeRepo, err := git.PlainOpen(storeDir)
@@ -836,10 +836,10 @@ func TestFetchBareRepoFromRemoteRequiresSameBranch(t *testing.T) {
 	assertStoreScriptJSON(t, storeDir, `{"v":"dev"}`)
 
 	// 把 store 当前分支 dev 推到 origin 后，检查更新应成功并保持在 dev。
-	if _, _, err := PushBareRepoToRemote(ctx, storeDir, ProxySettings{}); err != nil {
+	if _, _, err := PushBareRepoToRemote(ctx, storeDir, ProxySettings{}, GitCredentials{}); err != nil {
 		t.Fatalf("PushBareRepoToRemote: %v", err)
 	}
-	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
+	if err := FetchBareRepoFromRemote(ctx, storeDir, ProxySettings{}, GitCredentials{}); !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		t.Fatalf("fetch after push = %v, want NoErrAlreadyUpToDate", err)
 	}
 	headed, err := storeRepo.Head()
@@ -934,6 +934,62 @@ func TestResolveGitAuth(t *testing.T) {
 	// ssh 且完全没有可用凭据：必须报错，不能返回 nil（nil 会触发 go-git 的 agent 回落）。
 	if _, err := ResolveGitAuth("git@github.com:owner/repo.git"); err == nil {
 		t.Fatal("ResolveGitAuth(ssh without credentials) = nil error, want actionable error")
+	}
+}
+
+// TestResolveGitAuthWithCredentials 覆盖配置下发的 Personal Access Token：
+// https 地址本身不带用户名时用配置凭据组 BasicAuth，地址自带凭据时以地址为准；
+// token 为空 / 本地路径时仍是匿名。
+func TestResolveGitAuthWithCredentials(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(envSSHAuthSock, "")
+	t.Setenv(envGitSSHKey, "")
+
+	creds := GitCredentials{Token: "ghp_secret"}
+	auth, err := ResolveGitAuthWithCredentials("https://github.com/owner/repo.git", creds)
+	if err != nil {
+		t.Fatalf("ResolveGitAuthWithCredentials error = %v", err)
+	}
+	basic, ok := auth.(*githttp.BasicAuth)
+	if !ok {
+		t.Fatalf("ResolveGitAuthWithCredentials = %T, want *http.BasicAuth", auth)
+	}
+	if basic.Username != defaultGitTokenUsername || basic.Password != "ghp_secret" {
+		t.Fatalf("basic auth = %s/%s, want %s/ghp_secret", basic.Username, basic.Password, defaultGitTokenUsername)
+	}
+
+	// 显式用户名（gitee 等要求账号名的平台）。
+	auth, err = ResolveGitAuthWithCredentials("https://gitee.com/owner/repo.git", GitCredentials{Username: "alice", Token: "token"})
+	if err != nil {
+		t.Fatalf("ResolveGitAuthWithCredentials(gitee) error = %v", err)
+	}
+	if basic, ok = auth.(*githttp.BasicAuth); !ok || basic.Username != "alice" || basic.Password != "token" {
+		t.Fatalf("gitee basic auth = %#v, want alice/token", auth)
+	}
+
+	// 地址自带凭据时以地址为准（配置不覆盖单个仓库的凭据）。
+	auth, err = ResolveGitAuthWithCredentials("https://bob:embedded@github.com/owner/repo.git", creds)
+	if err != nil {
+		t.Fatalf("ResolveGitAuthWithCredentials(embedded) error = %v", err)
+	}
+	if basic, ok = auth.(*githttp.BasicAuth); !ok || basic.Username != "bob" || basic.Password != "embedded" {
+		t.Fatalf("embedded basic auth = %#v, want bob/embedded", auth)
+	}
+
+	// 本地路径忽略配置凭据，保持匿名（单测/本地远端不受影响）。
+	if auth, err := ResolveGitAuthWithCredentials("/tmp/remote.git", creds); err != nil || auth != nil {
+		t.Fatalf("local path auth = %v (err=%v), want nil", auth, err)
+	}
+
+	// token 为空：仍然匿名，不能带空密码的 BasicAuth。
+	for _, raw := range []string{"https://github.com/owner/repo.git", "/tmp/remote.git", "file:///tmp/remote.git"} {
+		auth, err := ResolveGitAuthWithCredentials(raw, GitCredentials{})
+		if err != nil {
+			t.Fatalf("ResolveGitAuthWithCredentials(%q) error = %v", raw, err)
+		}
+		if auth != nil {
+			t.Fatalf("ResolveGitAuthWithCredentials(%q) = %v, want nil (anonymous)", raw, auth)
+		}
 	}
 }
 

@@ -153,6 +153,51 @@ func TestGitConfigDefaultsAndResolve(t *testing.T) {
 	}
 }
 
+// TestResolveGitAccessToken 校验 https 远端 Personal Access Token 的取值优先级：
+// config.yml 的 git.access_token 优先，其次环境变量 GOBRAVE_GIT_ACCESS_TOKEN，
+// 都没有时为空串（匿名）；用户名留空时回退到 DefaultGitTokenUsername。
+func TestResolveGitAccessToken(t *testing.T) {
+	t.Setenv(envGitAccessToken, "")
+
+	if got := ResolveGitAccessToken(nil); got != "" {
+		t.Fatalf("ResolveGitAccessToken(nil) = %q, want empty", got)
+	}
+	cfg := &Config{Git: &GitConfig{}}
+	if got := ResolveGitAccessToken(cfg); got != "" {
+		t.Fatalf("default access token = %q, want empty", got)
+	}
+	if got := ResolveGitAccessTokenUsername(cfg); got != DefaultGitTokenUsername {
+		t.Fatalf("default username = %q, want %q", got, DefaultGitTokenUsername)
+	}
+
+	// 环境变量兜底。
+	t.Setenv(envGitAccessToken, "ghp_from_env")
+	if got := ResolveGitAccessToken(cfg); got != "ghp_from_env" {
+		t.Fatalf("env access token = %q, want ghp_from_env", got)
+	}
+
+	// config 优先于环境变量，且首尾空白被忽略。
+	cfg.Git.AccessToken = "  ghp_from_config  "
+	if got := ResolveGitAccessToken(cfg); got != "ghp_from_config" {
+		t.Fatalf("config access token = %q, want ghp_from_config", got)
+	}
+	if got := ResolveGitAccessToken(&Config{Git: &GitConfig{AccessToken: "   "}}); got != "ghp_from_env" {
+		t.Fatalf("blank config access token = %q, want env fallback", got)
+	}
+
+	// yaml 解析：git.access_token / git.username 正确绑定。
+	cfg = defaultConfig(LoadOptions{})
+	if err := applyConfigData(cfg, []byte("git:\n  access_token: ghp_yaml\n  username: alice\n"), LoadOptions{}); err != nil {
+		t.Fatalf("applyConfigData: %v", err)
+	}
+	if got := ResolveGitAccessToken(cfg); got != "ghp_yaml" {
+		t.Fatalf("yaml access token = %q, want ghp_yaml", got)
+	}
+	if got := ResolveGitAccessTokenUsername(cfg); got != "alice" {
+		t.Fatalf("yaml username = %q, want alice", got)
+	}
+}
+
 // TestResolveDatabaseLogLevel 校验 database.log_level 的默认值与归一化规则：
 // 未配置 / 空值 / 非法值都收敛到 warn，别名 warning 视作 warn，大小写与空白被忽略。
 func TestResolveDatabaseLogLevel(t *testing.T) {

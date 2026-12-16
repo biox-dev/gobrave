@@ -713,7 +713,9 @@ func FindFileInGitRepo(repoPath, fileName string) (string, error) {
 //
 // 远端没有新提交时返回 git.NoErrAlreadyUpToDate，与 Worktree().Pull 的语义一致，
 // 调用方可用 stderrs.Is(err, git.NoErrAlreadyUpToDate) 判断“已是最新”。
-func FetchBareRepoFromRemote(ctx context.Context, repoPath string, proxy ProxySettings) error {
+//
+// creds 是配置下发的 https Personal Access Token，用于地址本身不带凭据的私有仓库。
+func FetchBareRepoFromRemote(ctx context.Context, repoPath string, proxy ProxySettings, creds GitCredentials) error {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
@@ -736,8 +738,9 @@ func FetchBareRepoFromRemote(ctx context.Context, repoPath string, proxy ProxySe
 	headHash, headErr := headCommitHash(repo)
 
 	// 远端是 ssh 地址时必须显式带凭据，否则 go-git 会回落到 ssh-agent 并报出
-	// “error creating SSH agent”（见 resolveSSHAuth 的说明）。本地路径返回 nil，匿名即可。
-	auth, err := ResolveGitAuth(remoteURL)
+	// “error creating SSH agent”（见 resolveSSHAuth 的说明）。https 地址未内嵌凭据时
+	// 回退到配置的 Personal Access Token；本地路径返回 nil，匿名即可。
+	auth, err := ResolveGitAuthWithCredentials(remoteURL, creds)
 	if err != nil {
 		return fmt.Errorf("resolve credentials for remote %q of %q: %w", remoteName, repoPath, err)
 	}
@@ -918,12 +921,13 @@ var ErrGitRepoHasNoCommit = stderrs.New("git repository has no commit to push")
 //     （允许非快进更新）覆盖远端历史 —— GitHub 建仓时自动生成的 README 提交会被顶掉；
 //   - 远端分支已经是同一个提交时 go-git 返回 git.NoErrAlreadyUpToDate，这里转成
 //     (false, nil)：没有新内容可推送属于幂等成功，调用方据此提示「已是最新」而不是报错；
-//   - 认证方式由 remote 地址推导（见 ResolveGitAuth），本地路径 / file:// 走匿名，
-//     因此单测可以直接把临时裸仓库当远端；ssh 地址取不到凭据时返回明确错误而不是
-//     交给 go-git 匿名（匿名 ssh 不存在，见 resolveSSHAuth）。
+//   - 认证方式由 remote 地址推导（见 ResolveGitAuthWithCredentials），本地路径 /
+//     file:// 走匿名，因此单测可以直接把临时裸仓库当远端；https 地址未内嵌凭据时
+//     回退到配置的 Personal Access Token（creds）；ssh 地址取不到凭据时返回明确错误
+//     而不是交给 go-git 匿名（匿名 ssh 不存在，见 resolveSSHAuth）。
 //
 // 仓库还没有提交（组件尚未发布到 store）时返回 ErrGitRepoHasNoCommit。
-func PushBareRepoToRemote(ctx context.Context, repoPath string, proxy ProxySettings) (branch string, pushed bool, err error) {
+func PushBareRepoToRemote(ctx context.Context, repoPath string, proxy ProxySettings, creds GitCredentials) (branch string, pushed bool, err error) {
 	ensureLocalGitTransport()
 
 	repoPath = strings.TrimSpace(repoPath)
@@ -949,8 +953,7 @@ func PushBareRepoToRemote(ctx context.Context, repoPath string, proxy ProxySetti
 		}
 		return branch, false, err
 	}
-
-	auth, err := ResolveGitAuth(remoteURL)
+	auth, err := ResolveGitAuthWithCredentials(remoteURL, creds)
 	if err != nil {
 		return branch, false, fmt.Errorf("resolve credentials for remote %q (%s): %w", remoteName, redactGitURLCredentials(remoteURL), err)
 	}
@@ -990,18 +993,44 @@ const defaultSSHUser = "git"
 // 顺序与 OpenSSH 客户端一致：ed25519 → ecdsa → rsa。
 var defaultSSHKeyFiles = []string{"id_ed25519", "id_ecdsa", "id_rsa"}
 
+// GitCredentials 是配置文件下发的 https 远端静态凭据（Personal Access Token）。
+//
+// 只在 remote 是 http(s) 地址且地址本身没有内嵌用户名时生效：地址里已经写了
+// https://<user>:<token>@host/owner/repo.git 时以地址为准，避免全局配置覆盖掉每个
+// 仓库各自的凭据。Token 为空时等同于没有配置（匿名访问）。
+type GitCredentials struct {
+	// Username 是 token 对应的用户名；为空时用 defaultGitTokenUsername。
+	Username string
+	// Token 是 Personal Access Token（github / gitee / gitlab 均按密码提交）。
+	Token string
+}
+
+// defaultGitTokenUsername 是 https 地址未写用户名、也没有配置 git.username 时的兜底。
+// GitHub 接受任意用户名 + PAT，x-access-token 是官方推荐写法；gitee 等要求用户名的
+// 平台需要显式配置 username。
+const defaultGitTokenUsername = "x-access-token"
+
 // ResolveGitAuth 根据 git 地址推导传输层认证方式，push / fetch / clone 共用。
 //
-// 认证配置有意保持「零配置」：没有专门的凭据配置段，凭据要么写在 remote 地址里，要么
-// 交给进程环境。
+// 等价于不带配置凭据的 ResolveGitAuthWithCredentials，保持既有调用方（只依赖地址本身
+// 携带的凭据）的语义不变。
+func ResolveGitAuth(remoteURL string) (transport.AuthMethod, error) {
+	return ResolveGitAuthWithCredentials(remoteURL, GitCredentials{})
+}
+
+// ResolveGitAuthWithCredentials 根据 git 地址与配置凭据推导传输层认证方式。
+//
+// 凭据来源按优先级：
 //
 //   - http(s) 地址里带用户名（https://<user>:<token>@github.com/owner/repo.git）：
-//     用 BasicAuth 把 token 当密码提交。github / gitee / gitlab 的 personal access token
-//     都是这种用法，也是本服务无需额外配置即可带上凭据的方式；
+//     用 BasicAuth 把 token 当密码提交，忽略 creds；
+//   - http(s) 地址不带用户名、但 creds.Token 非空（config.yml 的 git.access_token 或
+//     环境变量 GOBRAVE_GIT_ACCESS_TOKEN）：用 creds.Username（默认 x-access-token）+
+//     token 组 BasicAuth；
 //   - ssh 地址（git@host:owner/repo.git、ssh://git@host/owner/repo.git）：见 resolveSSHAuth；
 //   - 其余（本地路径 / file:// / 不带凭据的 https 公共仓库）：返回 nil，由 go-git 匿名访问，
 //     认证失败时 go-git 会返回 ErrAuthenticationRequired / ErrAuthorizationFailed。
-func ResolveGitAuth(remoteURL string) (transport.AuthMethod, error) {
+func ResolveGitAuthWithCredentials(remoteURL string, creds GitCredentials) (transport.AuthMethod, error) {
 	if strings.TrimSpace(remoteURL) == "" {
 		return nil, nil
 	}
@@ -1014,10 +1043,17 @@ func ResolveGitAuth(remoteURL string) (transport.AuthMethod, error) {
 
 	switch endpoint.Protocol {
 	case "http", "https":
-		if endpoint.User == "" {
-			return nil, nil
+		if endpoint.User != "" {
+			return &githttp.BasicAuth{Username: endpoint.User, Password: endpoint.Password}, nil
 		}
-		return &githttp.BasicAuth{Username: endpoint.User, Password: endpoint.Password}, nil
+		if token := strings.TrimSpace(creds.Token); token != "" {
+			username := strings.TrimSpace(creds.Username)
+			if username == "" {
+				username = defaultGitTokenUsername
+			}
+			return &githttp.BasicAuth{Username: username, Password: token}, nil
+		}
+		return nil, nil
 	case "ssh":
 		return resolveSSHAuth(endpoint)
 	}

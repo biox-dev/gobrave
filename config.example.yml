@@ -74,11 +74,20 @@ git:
   # 留空时回退到默认值 gobrave / gobrave@123.com
   user: gobrave
   email: gobrave@123.com
+  # https 远端（github / gitee / gitlab）推送/拉取使用的 Personal Access Token。
+  # 用于「发布到远程」「下载/更新 store」等 https 地址本身不带凭据的场景；
+  # 地址里已经写了 https://<user>:<token>@host/owner/repo.git 时以地址为准。
+  # 留空时回退到环境变量 GOBRAVE_GIT_ACCESS_TOKEN（推荐用环境变量避免明文落盘）。
+  # GitHub token：Settings → Developer settings → Personal access tokens，
+  #   fine-grained 需给目标仓库 Contents: Read and write。
+  access_token: ""
+  # access_token 对应的用户名；留空时默认 x-access-token（GitHub 推荐写法）。
+  # gitee 等要求账号名的平台需显式填写自己的账号名。
+  username: ""
   # ssh 远端（git@gitee.com:owner/repo.git）的凭据由进程环境提供，不在这里配置：
   #   GIT_SSH_KEY             私钥文件路径；留空时依次尝试 ssh-agent（SSH_AUTH_SOCK）
   #                           与 ~/.ssh/id_ed25519 / id_ecdsa / id_rsa
   #   GIT_SSH_KEY_PASSPHRASE  私钥口令，私钥未加密时留空
-  # https 远端可把 token 写进地址（https://<user>:<token>@gitee.com/owner/repo.git）。
 
 realtime:
   # ws | sse

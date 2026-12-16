@@ -6,9 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	apperrors "github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
+	transport "github.com/go-git/go-git/v5/plumbing/transport"
 )
 
 // PublishStoreRemote 把 store 裸仓库发布到唯一远程源 origin。
@@ -56,10 +58,13 @@ func (s *storeService) PublishStoreRemote(ctx context.Context, in types.StorePub
 		return nil, apperrors.NewInternalServerError("failed to configure store remote").WithDetails(err.Error())
 	}
 
-	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, s.proxySettings())
+	branch, pushed, pushErr := utils.PushBareRepoToRemote(ctx, storeDir, s.proxySettings(), s.gitCredentials())
 	if pushErr != nil {
 		if stderrs.Is(pushErr, utils.ErrGitRepoHasNoCommit) {
 			return nil, apperrors.NewConflictError("store git repository has no commit, publish the component first")
+		}
+		if stderrs.Is(pushErr, transport.ErrAuthenticationRequired) || stderrs.Is(pushErr, transport.ErrAuthorizationFailed) {
+			return nil, apperrors.NewInternalServerError("failed to push store to remote: remote requires authentication, configure git.access_token (Personal Access Token) in config.yml or set GOBRAVE_GIT_ACCESS_TOKEN").WithDetails(pushErr.Error())
 		}
 		return nil, apperrors.NewInternalServerError("failed to push store to remote").WithDetails(pushErr.Error())
 	}
@@ -85,6 +90,19 @@ func (s *storeService) PublishStoreRemote(ctx context.Context, in types.StorePub
 		UpToDate:  upToDate,
 		Message:   message,
 	}, nil
+}
+
+// gitCredentials 返回配置中的 https 远端凭据（Personal Access Token）；
+// access_token（及环境变量 GOBRAVE_GIT_ACCESS_TOKEN）为空时返回零值，即匿名访问。
+func (s *storeService) gitCredentials() utils.GitCredentials {
+	token := config.ResolveGitAccessToken(s.cfg)
+	if token == "" {
+		return utils.GitCredentials{}
+	}
+	return utils.GitCredentials{
+		Username: config.ResolveGitAccessTokenUsername(s.cfg),
+		Token:    token,
+	}
 }
 
 // resolveStoreForPublishRemote 按主键或业务 StoreID 查 store。

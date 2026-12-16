@@ -47,8 +47,9 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("failed to prepare store directory").WithDetails(err.Error())
 	}
 
-	// ssh 地址必须显式带凭据（go-git 不会像 OpenSSH 那样自动读默认私钥）。
-	auth, err := utils.ResolveGitAuth(repoURL)
+	// ssh 地址必须显式带凭据（go-git 不会像 OpenSSH 那样自动读默认私钥）；https 地址
+	// 未内嵌凭据时回退到配置的 Personal Access Token。
+	auth, err := utils.ResolveGitAuthWithCredentials(repoURL, s.gitCredentials())
 	if err != nil {
 		return nil, apperrors.NewInternalServerError("failed to resolve git credentials").WithDetails(err.Error())
 	}
@@ -160,7 +161,7 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64) (*typ
 		return nil, apperrors.NewValidationError("store repository has no origin remote: nothing to update from")
 	}
 
-	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, s.proxySettings())
+	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, s.proxySettings(), s.gitCredentials())
 	upToDate := stderrs.Is(pullErr, git.NoErrAlreadyUpToDate)
 	if pullErr != nil && !upToDate {
 		item.Log = pullErr.Error()
