@@ -194,18 +194,18 @@ func TestListProjectAnalysisNodesTool(t *testing.T) {
 		browser.filters.ScriptID != "7" || browser.filters.Status != "success" || browser.filters.Limit != 5 {
 		t.Fatalf("filters = %#v", browser.filters)
 	}
-	// 未传 current_session：默认只列当前会话创建（会话 ID 取自执行事实）。
-	if browser.filters.SessionID != 42 {
-		t.Fatalf("default session filter = %d, want 42", browser.filters.SessionID)
+	// 未传 current_session：默认不按会话过滤，列出整个项目的节点。
+	if browser.filters.SessionID != 0 {
+		t.Fatalf("default session filter = %d, want 0", browser.filters.SessionID)
 	}
 
-	// current_session=false：不按会话过滤。
+	// current_session=true：只列当前会话创建（会话 ID 取自执行事实）。
 	browser.filters = runtimecontext.AnalysisNodeListFilters{}
-	if _, err := ListProjectAnalysisNodes(browser).Execute(ctx, json.RawMessage(`{"current_session":false}`)); err != nil {
-		t.Fatalf("execute current_session=false: %v", err)
+	if _, err := ListProjectAnalysisNodes(browser).Execute(ctx, json.RawMessage(`{"current_session":true}`)); err != nil {
+		t.Fatalf("execute current_session=true: %v", err)
 	}
-	if browser.filters.SessionID != 0 {
-		t.Fatalf("session filter = %d, want 0 when current_session=false", browser.filters.SessionID)
+	if browser.filters.SessionID != 42 {
+		t.Fatalf("session filter = %d, want 42 when current_session=true", browser.filters.SessionID)
 	}
 
 	// 空列表：给出可操作提示（create_analysis_node_*）。

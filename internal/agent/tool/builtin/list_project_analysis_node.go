@@ -23,8 +23,8 @@ type ListProjectAnalysisNodesInput struct {
 	Status     string `json:"status,omitempty"`      // 按节点状态过滤，如 success / failed / running
 	// CurrentSession 控制是否只列当前 Agent 会话创建的节点。
 	//
-	// nil / true 表示按当前会话过滤（默认）；false 表示不按会话过滤，列出整个项目的节点。
-	// 用指针区分「未传」与「显式传 false」，保证默认值是真。
+	// nil / false 表示不按会话过滤（默认），列出整个项目的节点；true 表示只列当前会话创建的节点。
+	// 用指针区分「未传」与「显式传 true」，保证默认值是假。
 	CurrentSession *bool `json:"current_session,omitempty"`
 	Limit          int   `json:"limit,omitempty"` // 返回条数上限，留空取默认值
 }
@@ -49,12 +49,12 @@ type ListProjectAnalysisNodesOutput struct {
 func listProjectAnalysisNodesDescription() string {
 	return `## 用途
 
-列出当前激活项目下的分析节点（analysis_nodes），默认只列**当前 Agent 会话创建**的节点，按创建 id 倒序、最多返回 50 条。每个节点都带「属于哪次分析运行」与运行状态，便于先看本会话产出的节点。
+列出当前激活项目下的分析节点（analysis_nodes），默认列出**整个项目**的节点（不按会话过滤），按创建 id 倒序、最多返回 50 条。每个节点都带「属于哪次分析运行」与运行状态。
 
 ## 适用场景
 
 - 用户问「这个项目有哪些节点 / 某个脚本在哪些分析里跑过 / 哪些节点失败了」时，先用本工具按条件拉清单；
-- 需要盘点整个项目的节点（含其他会话 / 手动创建的）时，显式传 current_session=false；
+- 需要只看当前 Agent 会话创建的节点时，显式传 current_session=true；
 - 想要找到节点再深入查看时：用本工具拿到 analysis_node_id，再用 get_analysis_node 看节点详情、params.json / 工作目录 / 输出目录以及系统自动登记的产物文件（output_files），用 run_analysis_node 重跑。
 
 ## 返回字段
@@ -74,7 +74,7 @@ func listProjectAnalysisNodesDescription() string {
 - **workflow_id**：只看某个工作流各次运行产生的节点；
 - **script_id**：按脚本汇总节点（跨分析运行，适合「这个脚本都跑过哪些节点」）；
 - **status**：按节点状态过滤（如只列 failed）；
-- **current_session**：是否只列当前 Agent 会话创建的节点（默认 true）；传 false 时不按会话过滤；
+- **current_session**：是否只列当前 Agent 会话创建的节点（默认 false）；传 true 时只列当前会话；
 - **limit**：返回条数上限（默认 50，最大 200）。
 
 ## 后续工具
@@ -101,7 +101,7 @@ func ListProjectAnalysisNodes(browser runtimecontext.AnalysisNodeBrowser) tool.T
 			"workflow_id":     tool.StringProperty("只列该工作流（pipeline_components_relation.id）各次运行的节点，字符串以保精度；留空不过滤。"),
 			"script_id":       tool.StringProperty("只列该脚本（pipeline_components.id）的节点（跨分析运行），字符串以保精度；留空不过滤。"),
 			"status":          tool.StringProperty("按节点状态过滤，如 success / failed / running；留空不过滤。"),
-			"current_session": tool.BooleanProperty("是否只列当前 Agent 会话创建的节点，可选，默认 true；传 false 时列出整个项目的节点。"),
+			"current_session": tool.BooleanProperty("是否只列当前 Agent 会话创建的节点，可选，默认 false；传 true 时只列当前会话创建的节点。"),
 			"limit":           tool.IntegerProperty("返回条数上限，留空默认 50，最大 200。"),
 		}),
 		func(ctx context.Context, in ListProjectAnalysisNodesInput) (ListProjectAnalysisNodesOutput, error) {
@@ -130,10 +130,10 @@ func ListProjectAnalysisNodes(browser runtimecontext.AnalysisNodeBrowser) tool.T
 				return ListProjectAnalysisNodesOutput{}, err
 			}
 
-			// 默认只看当前会话：会话 ID 取自执行事实，模型无法伪造；
-			// 会话未知（0）时降级为不过滤，避免误返回空列表。
+			// 默认不按会话过滤（列出整个项目）；显式传 true 时只列当前会话创建的节点：
+			// 会话 ID 取自执行事实，模型无法伪造；会话未知（0）时降级为不过滤，避免误返回空列表。
 			var sessionID int64
-			if in.CurrentSession == nil || *in.CurrentSession {
+			if in.CurrentSession != nil && *in.CurrentSession {
 				sessionID = tool.SessionIDFrom(ctx)
 			}
 
@@ -162,7 +162,7 @@ func ListProjectAnalysisNodes(browser runtimecontext.AnalysisNodeBrowser) tool.T
 			}
 			out.Nodes = append(out.Nodes, nodes...)
 			if out.Total == 0 {
-				out.Message = "当前项目下没有符合条件的分析节点。可以用 create_analysis_node_agent 创建命令节点，或在工作流运行后用 create_analysis_node_script 添加脚本节点；如果节点由其他会话或手动创建，可传 current_session=false 后再查。"
+				out.Message = "当前项目下没有符合条件的分析节点。可以用 create_analysis_node_agent 创建命令节点，或在工作流运行后用 create_analysis_node_script 添加脚本节点；如果只看当前会话创建的节点，可传 current_session=true 后再查。"
 			} else if out.Truncated {
 				out.Message = fmt.Sprintf("已按上限返回 %d 条，可能还有更多节点；可用 analysis_id / workflow_id / script_id / status 等过滤条件缩小范围。", limit)
 			}
