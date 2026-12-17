@@ -476,7 +476,7 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 			if err := encoder.Encode(map[string]interface{}{
 				"analysis_id":           fmt.Sprint(saved.ID),
 				"parse_analysis_result": parseAnalysisResult,
-				"dag_definition_file":   findWorkflow.DagDefinitionFile(h.config.Storage.BaseDir),
+				"dag_definition_file":   findWorkflow.DagDefinitionFile(),
 				"dag_definition":        dagDefinition,
 				"scheduler":             orchestrator.Name(),
 				"dag_runtime":           dagRuntime,

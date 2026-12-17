@@ -268,18 +268,23 @@ func (s publishStubProjectService) GetProjectByID(_ context.Context, _ int64) (*
 
 type publishStubStoreService struct {
 	interfaces.StoreService
-	store  *types.Store
-	nextID int64
+	store   *types.Store
+	baseDir string
+	nextID  int64
 }
 
 func (s *publishStubStoreService) CreateStore(_ context.Context, item *types.Store) error {
 	s.nextID++
 	item.ID = s.nextID
+	item.SetBaseDir(s.baseDir)
 	s.store = item
 	return nil
 }
 
 func (s *publishStubStoreService) GetStoreByID(_ context.Context, _ int64) (*types.Store, error) {
+	if s.store != nil {
+		s.store.SetBaseDir(s.baseDir)
+	}
 	return s.store, nil
 }
 
@@ -287,10 +292,12 @@ func (s *publishStubStoreService) GetStoreByStoreID(_ context.Context, storeID s
 	if s.store == nil || s.store.StoreID != storeID {
 		return nil, gorm.ErrRecordNotFound
 	}
+	s.store.SetBaseDir(s.baseDir)
 	return s.store, nil
 }
 
 func (s *publishStubStoreService) UpdateStore(_ context.Context, item *types.Store) error {
+	item.SetBaseDir(s.baseDir)
 	s.store = item
 	return nil
 }
@@ -348,7 +355,7 @@ func TestPublishScriptAlreadyUpToDate(t *testing.T) {
 	h := &WorkflowHandler{
 		workflowService: wfService,
 		projectService:  publishStubProjectService{project: &types.Project{ID: 7}},
-		storeService:    &publishStubStoreService{},
+		storeService:    &publishStubStoreService{baseDir: baseDir},
 		exportCodecs:    reg,
 		cfg:             &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}

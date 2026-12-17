@@ -287,14 +287,14 @@ func (h *WorkflowHandler) SaveScript(c *gin.Context) {
 		}
 	}
 
-	scriptDir := item.Dir(h.cfg.Storage.BaseDir)
+	scriptDir := item.Dir()
 	// io_schema 落盘到脚本目录的 io_schema.json；该文件是 IOSchema 的唯一数据源，
 	// 读取侧统一通过 utils.ReadScriptIOSchema 从该文件获取。
 	if err := utils.WriteScriptIOSchema(h.cfg.Storage.BaseDir, project.ID, item.ScriptID, req.IOSchema); err != nil {
 		c.Error(errors.NewInternalServerError("failed to write io_schema file").WithDetails(err.Error()))
 		return
 	}
-	scriptFilePath := item.MainFile(h.cfg.Storage.BaseDir)
+	scriptFilePath := item.MainFile()
 	// 如果不存在脚本文件，则创建一个空的脚本文件
 	if _, err := os.Stat(scriptFilePath); os.IsNotExist(err) {
 		if err := os.MkdirAll(scriptDir, 0o755); err != nil {

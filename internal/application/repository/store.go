@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -11,13 +12,34 @@ import (
 
 type storeRepository struct {
 	db *gorm.DB
+	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
+	// 目录由实体自身的 Dir 方法推导。
+	baseDir string
 }
 
-func NewStoreRepository(db *gorm.DB) interfaces.StoreRepository {
-	return &storeRepository{db: db}
+func NewStoreRepository(db *gorm.DB, cfg *config.Config) interfaces.StoreRepository {
+	return &storeRepository{db: db, baseDir: resolveStorageBaseDir(cfg)}
+}
+
+func (r *storeRepository) resolveStore(item *types.Store) *types.Store {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *storeRepository) resolveStores(items []*types.Store) []*types.Store {
+	for _, item := range items {
+		r.resolveStore(item)
+	}
+	return items
 }
 
 func (r *storeRepository) CreateStore(ctx context.Context, item *types.Store) error {
+	if item != nil {
+		item.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(item).Error
 }
 
@@ -26,7 +48,7 @@ func (r *storeRepository) GetStoreByID(ctx context.Context, id int64) (*types.St
 	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveStore(item), nil
 }
 
 func (r *storeRepository) GetStoreByStoreID(ctx context.Context, storeID string) (*types.Store, error) {
@@ -34,10 +56,13 @@ func (r *storeRepository) GetStoreByStoreID(ctx context.Context, storeID string)
 	if err := r.db.WithContext(ctx).Where("store_id = ?", storeID).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveStore(item), nil
 }
 
 func (r *storeRepository) UpdateStore(ctx context.Context, item *types.Store) error {
+	if item != nil {
+		item.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Model(&types.Store{}).Where("id = ?", item.ID).Updates(map[string]interface{}{
 		"store_id":   item.StoreID,
 		"store_type": item.StoreType,
@@ -59,7 +84,7 @@ func (r *storeRepository) ListStore(ctx context.Context) ([]*types.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveStores(items), nil
 }
 
 func (r *storeRepository) PageStore(ctx context.Context, pagination *types.Pagination, query *types.StorePageQuery) ([]*types.Store, int64, error) {
@@ -114,7 +139,7 @@ func (r *storeRepository) PageStore(ctx context.Context, pagination *types.Pagin
 		return []*types.Store{}, total, nil
 	}
 
-	return items, total, nil
+	return r.resolveStores(items), total, nil
 }
 
 func (r *storeRepository) ListInstalledWorkflowMap(ctx context.Context, activeProjectID int64, workflowIDs []string) (map[string]int64, error) {

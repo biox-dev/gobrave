@@ -50,8 +50,9 @@ func (w *projectReportWriter) PlanCreate(_ context.Context, in runtimecontext.Pr
 	}
 
 	// 报告 ID 在计划阶段就分配：diff 预览需要真实的目标文件路径，Apply 沿用同一个 ID。
-	report := &types.ProjectReport{ID: utils.GenerateID(), ProjectID: in.ProjectID}
-	file, err := w.outputFile(report)
+	// 此时报告尚未落库、拿不到 repository 注入的 baseDir，按纯路径函数推导目标文件。
+	reportID := utils.GenerateID()
+	file, err := w.outputFileFor(in.ProjectID, reportID)
 	if err != nil {
 		return runtimecontext.ProjectReportWritePlan{}, err
 	}
@@ -62,8 +63,8 @@ func (w *projectReportWriter) PlanCreate(_ context.Context, in runtimecontext.Pr
 	}
 	return runtimecontext.ProjectReportWritePlan{
 		UserID:    in.UserID,
-		ReportID:  report.ID,
-		ProjectID: report.ProjectID,
+		ReportID:  reportID,
+		ProjectID: in.ProjectID,
 		Title:     title,
 		FilePath:  file,
 		After:     content,
@@ -239,7 +240,19 @@ func (w *projectReportWriter) outputFile(report *types.ProjectReport) (string, e
 	if baseDir == "" {
 		return "", errors.New("storage base dir is empty")
 	}
-	return report.OutputFile(baseDir), nil
+	return report.OutputFile(), nil
+}
+
+// outputFileFor 按项目 / 报告主键推导目标文件路径，供报告实体尚未落库的预览场景使用。
+func (w *projectReportWriter) outputFileFor(projectID, reportID int64) (string, error) {
+	if w.cfg == nil || w.cfg.Storage == nil {
+		return "", errors.New("storage config is missing")
+	}
+	baseDir := strings.TrimSpace(w.cfg.Storage.BaseDir)
+	if baseDir == "" {
+		return "", errors.New("storage base dir is empty")
+	}
+	return types.ProjectReportOutputFilePath(baseDir, projectID, reportID), nil
 }
 
 // available 校验写能力是否已装配。

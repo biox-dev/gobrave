@@ -68,8 +68,6 @@ type ChatService struct {
 	uiActions runtimecontext.UIActionPusher
 	// projects 用于校验会话 / 任务的项目成员可见性。
 	projects coreinterfaces.ProjectService
-	// baseDir 是存储根目录（config.Storage.BaseDir）：会话工作目录 = <项目目录>/sessions/<sessionID>。
-	baseDir string
 
 	mu    sync.Mutex
 	locks map[int64]*sync.Mutex // sessionID → 会话级轮次锁
@@ -80,13 +78,12 @@ type ChatService struct {
 //
 // 构造时把自己的轮次收尾挂到 AgentService 的任务终态回调上：即使 Provider 没有
 // 补发 done / error 事件，任务进入终态也会释放会话锁、写入兜底消息。
-func NewChatService(agent *AgentService, sessions SessionService, messages MessageService, projects coreinterfaces.ProjectService, baseDir string, uiActions ...runtimecontext.UIActionPusher) *ChatService {
+func NewChatService(agent *AgentService, sessions SessionService, messages MessageService, projects coreinterfaces.ProjectService, uiActions ...runtimecontext.UIActionPusher) *ChatService {
 	s := &ChatService{
 		agent:    agent,
 		sessions: sessions,
 		messages: messages,
 		projects: projects,
-		baseDir:  baseDir,
 		locks:    make(map[int64]*sync.Mutex),
 		turns:    make(map[int64]*turnState),
 	}
@@ -208,7 +205,7 @@ func (s *ChatService) CreateTurn(ctx context.Context, in TurnInput) (*Task, Sess
 	}
 	// 思考模式 / 推理强度由 Profile 在 run 时覆盖（见 applyProfileOverrides）。
 	// 会话工作目录：<项目目录>/sessions/<sessionID>，必须创建成功，否则本轮直接失败。
-	workingDir, dirErr := sess.EnsureWorkingDir(s.baseDir)
+	workingDir, dirErr := sess.EnsureWorkingDir()
 	if dirErr != nil {
 		l.Unlock()
 		return nil, Session{}, fmt.Errorf("failed to resolve session working directory: %w", dirErr)

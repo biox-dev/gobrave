@@ -451,7 +451,7 @@ func (s *projectService) projectReportPaths(report *types.ProjectReport) (string
 	if baseDir == "" {
 		return "", "", errors.New("storage base dir is empty or not configured")
 	}
-	return report.WorkspaceDir(baseDir), report.OutputFile(baseDir), nil
+	return report.WorkspaceDir(), report.OutputFile(), nil
 }
 
 // projectReportDirByID 按报告主键解析报告工作目录（内部先做归属校验）。

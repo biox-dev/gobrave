@@ -140,8 +140,7 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64) (*typ
 		return nil, storeOpDataError(err, "failed to get store")
 	}
 
-	baseDir := s.storeStorageBaseDir()
-	targetPath := resolveStoreDir(baseDir, item)
+	targetPath := resolveStoreDir(item)
 	if targetPath == "" {
 		return nil, apperrors.NewValidationError("store path is empty")
 	}
@@ -473,12 +472,12 @@ func (s *storeService) storeStorageBaseDir() string {
 	return strings.TrimSpace(s.cfg.Storage.BaseDir)
 }
 
-// resolveStoreDir 推导 store 的绝对目录：storage.base_dir/store/<store_id>。
-func resolveStoreDir(baseDir string, item *types.Store) string {
+// resolveStoreDir 返回 store 注入 baseDir 后推导出的绝对目录。
+func resolveStoreDir(item *types.Store) string {
 	if item == nil {
 		return ""
 	}
-	return item.Dir(baseDir)
+	return item.Dir()
 }
 
 // storeDirExists 判断路径是否已经存在。

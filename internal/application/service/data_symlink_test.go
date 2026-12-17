@@ -9,6 +9,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
+	"github.com/biox-dev/gobrave/internal/utils"
 	"gorm.io/gorm"
 )
 
@@ -20,12 +21,15 @@ type fakeDatasetRepo struct {
 	dataset *types.Dataset
 	files   []*types.File
 	nextID  int64
+	// baseDir 模拟 repository 读取时注入 storage.base_dir。
+	baseDir string
 }
 
 func (r *fakeDatasetRepo) GetDatasetByID(_ context.Context, id int64) (*types.Dataset, error) {
 	if r.dataset == nil || r.dataset.ID != id {
 		return nil, gorm.ErrRecordNotFound
 	}
+	r.dataset.SetBaseDir(r.baseDir)
 	return r.dataset, nil
 }
 
@@ -105,7 +109,7 @@ func TestImportDatasetDirFilesFollowsSymlinks(t *testing.T) {
 	)
 
 	dataset := &types.Dataset{ID: datasetID}
-	datasetDir := dataset.WorkspaceDir(baseDir, projectID)
+	datasetDir := utils.GetDatasetDir(baseDir, projectID, datasetID)
 	mustWriteFile(t, filepath.Join(datasetDir, "real", "a.txt"), "aaa")
 	mustWriteFile(t, filepath.Join(datasetDir, "real", "b.txt"), "bb")
 
@@ -121,7 +125,7 @@ func TestImportDatasetDirFilesFollowsSymlinks(t *testing.T) {
 	// A broken link: reported, import continues.
 	mustSymlink(t, filepath.Join(external, "missing.tsv"), filepath.Join(datasetDir, "broken.tsv"))
 
-	repo := &fakeDatasetRepo{dataset: dataset}
+	repo := &fakeDatasetRepo{dataset: dataset, baseDir: baseDir}
 	svc := &dataService{dataRepo: repo, baseDir: baseDir}
 
 	result, err := svc.ImportDatasetDirFiles(ctx, datasetID, projectID, types.RoleDefault)

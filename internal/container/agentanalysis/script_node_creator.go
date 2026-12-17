@@ -96,10 +96,8 @@ func (c *scriptNodeCreator) CreateAnalysisNode(ctx context.Context, in runtimeco
 		ParamsPath:     node.ParamsFile(),
 		RequestParam:   in.RequestParam,
 	}
-	if baseDir := c.storageBaseDir(); baseDir != "" {
-		result.ScriptFilePath = script.MainFile(baseDir)
-		result.IOSchemaPath = script.IOSchemaFile(baseDir)
-	}
+	result.ScriptFilePath = script.MainFile()
+	result.IOSchemaPath = script.IOSchemaFile()
 	return result, nil
 }
 

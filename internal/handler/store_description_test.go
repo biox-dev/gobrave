@@ -94,6 +94,9 @@ func TestFillStorePathForPageFillsDescription(t *testing.T) {
 
 	existing := &types.StoreDTO{Store: types.Store{ID: 1, StoreType: "workflow", StoreID: "wf-path"}}
 	missing := &types.StoreDTO{Store: types.Store{ID: 2, StoreType: "workflow", StoreID: "no-such-path"}}
+	// 模拟 repository 读取时注入 storage.base_dir。
+	existing.Store.SetBaseDir(baseDir)
+	missing.Store.SetBaseDir(baseDir)
 	result := &types.PageResult{Data: []*types.StoreDTO{existing, missing, nil}}
 
 	fillStorePathForPage(cfg, result)

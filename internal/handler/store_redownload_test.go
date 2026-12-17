@@ -96,7 +96,7 @@ func newReDownloadFixture(t *testing.T) (handler *StoreHandler, storeDir, upstre
 	}
 
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
-	storeRecordRepo := &stubStoreRepository{store: store}
+	storeRecordRepo := &stubStoreRepository{store: store, baseDir: baseDir}
 	handler = &StoreHandler{
 		storeService: appservice.NewStoreService(storeRecordRepo, nil, cfg),
 		cfg:          cfg,
@@ -221,7 +221,7 @@ func TestReDownloadStoreWithoutOrigin(t *testing.T) {
 		t.Fatalf("EnsureBareGitRepo: %v", err)
 	}
 	handler := &StoreHandler{
-		storeService: appservice.NewStoreService(&stubStoreRepository{store: store}, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}),
+		storeService: appservice.NewStoreService(&stubStoreRepository{store: store, baseDir: baseDir}, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}),
 		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}
 

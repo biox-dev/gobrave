@@ -577,7 +577,7 @@ func (s *storeTools) storeDir(store *types.Store) string {
 	if store == nil {
 		return ""
 	}
-	return store.Dir(s.storageBaseDir())
+	return store.Dir()
 }
 
 // writeCodec 返回写侧 Codec（当前版本）。

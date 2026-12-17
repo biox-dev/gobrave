@@ -102,8 +102,8 @@ func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types
 	// 脚本路径统一绝对化，供软链与 run script 构造共用。
 	// 主文件名 / io_schema.json 均取自脚本目录（types.Script 的逐文件方法），
 	// 不再在本地维护一份 mainFileByScriptType，避免与脚本创建侧的口径漂移。
-	scriptDir := script.Dir(p.baseDir())
-	scriptPath := script.MainFile(p.baseDir())
+	scriptDir := script.Dir()
+	scriptPath := script.MainFile()
 	if !filepath.IsAbs(scriptPath) {
 		scriptPath = filepath.Join(p.baseDir(), scriptPath)
 	}
@@ -133,7 +133,7 @@ func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types
 	}
 
 	// synlink io_schema.json：同样在目标失效或指向错误时重建。
-	ioSchemaPath := script.IOSchemaFile(p.baseDir())
+	ioSchemaPath := script.IOSchemaFile()
 	scriptWorkspaceIoSchemaPath := filepath.Join(node.Dir(), utils.IOSchemaFileName)
 	if _, err := os.Lstat(ioSchemaPath); err == nil {
 		if err := ensureSymlink(scriptWorkspaceIoSchemaPath, ioSchemaPath); err != nil {

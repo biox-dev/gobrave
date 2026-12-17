@@ -95,13 +95,12 @@ func (b *projectResourceBrowser) ListScriptsByProject(ctx context.Context, proje
 		return nil, fmt.Errorf("list_project_scripts: failed to list scripts: %w", err)
 	}
 
-	baseDir := b.storageBaseDir()
 	out := make([]runtimecontext.ScriptBrief, 0, len(scripts))
 	for _, script := range scripts {
 		if script == nil {
 			continue
 		}
-		out = append(out, b.toScriptBrief(baseDir, script))
+		out = append(out, b.toScriptBrief(script))
 	}
 	return out, nil
 }
@@ -136,9 +135,8 @@ func (b *projectResourceBrowser) GetScriptByID(ctx context.Context, projectID in
 		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: script %d does not belong to the active project %d", script.Script.ID, projectID)
 	}
 
-	baseDir := b.storageBaseDir()
 	return runtimecontext.ScriptDetail{
-		ScriptBrief:   b.toScriptBrief(baseDir, script.Script),
+		ScriptBrief:   b.toScriptBrief(script.Script),
 		ReadmeContent: script.ReadmeContent,
 		RemoteURL:     script.StoreRemoteURL,
 	}, nil
@@ -173,15 +171,14 @@ func (b *projectResourceBrowser) ReadScriptFile(ctx context.Context, projectID i
 		return runtimecontext.ResourceFileContent{}, fmt.Errorf("read script file: script %d does not belong to the active project %d", script.ID, projectID)
 	}
 
-	baseDir := b.storageBaseDir()
 	path := ""
 	switch file {
 	case runtimecontext.ResourceFileScript:
-		path = script.MainFile(baseDir)
+		path = script.MainFile()
 	case runtimecontext.ResourceFileIOSchema:
-		path = script.IOSchemaFile(baseDir)
+		path = script.IOSchemaFile()
 	case runtimecontext.ResourceFileReadme:
-		path = script.ReadmeFile(baseDir)
+		path = script.ReadmeFile()
 	}
 	data, err := readFileIfExists(path)
 	if err != nil {
@@ -538,13 +535,12 @@ func (b *projectResourceBrowser) ReadWorkflowFile(ctx context.Context, projectID
 		return runtimecontext.ResourceFileContent{}, fmt.Errorf("read workflow file: workflow %d does not belong to the active project %d", workflow.ID, projectID)
 	}
 
-	baseDir := b.storageBaseDir()
 	path := ""
 	switch file {
 	case runtimecontext.ResourceFileDagDefinition:
-		path = workflow.DagDefinitionFile(baseDir)
+		path = workflow.DagDefinitionFile()
 	case runtimecontext.ResourceFileReadme:
-		path = workflow.ReadmeFile(baseDir)
+		path = workflow.ReadmeFile()
 	}
 	data, err := readFileIfExists(path)
 	if err != nil {
@@ -702,9 +698,9 @@ func (b *projectResourceBrowser) workflowBrief(baseDir string, workflow *types.W
 		Description:       workflow.Description,
 		Category:          workflow.Category,
 		ProjectID:         workflow.ProjectID,
-		WorkflowDir:       workflow.Dir(baseDir),
-		DagDefinitionPath: workflow.DagDefinitionFile(baseDir),
-		ReadmeFile:        workflow.ReadmeFile(baseDir),
+		WorkflowDir:       workflow.Dir(),
+		DagDefinitionPath: workflow.DagDefinitionFile(),
+		ReadmeFile:        workflow.ReadmeFile(),
 	}
 	if dagDefinition, err := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); err == nil {
 		nodes, _ := dagDefinition["nodes"].([]any)
@@ -798,16 +794,11 @@ func (b *projectResourceBrowser) GetDatasetByID(ctx context.Context, projectID i
 	if baseDir == "" {
 		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: storage base dir is not configured", toolName)
 	}
-	absBaseDir, err := utils.ResolveExternalPath(baseDir)
-	if err != nil {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: failed to resolve storage base dir: %w", toolName, err)
-	}
-
 	return runtimecontext.DatasetBrief{
 		DatasetID:   dataset.ID,
 		DatasetName: dataset.DatasetName,
 		Description: dataset.Description,
-		Path:        dataset.WorkspaceDir(absBaseDir, projectID),
+		Path:        dataset.WorkspaceDir(projectID),
 	}, nil
 }
 
@@ -816,15 +807,11 @@ func (b *projectResourceBrowser) toDatasetBrief(toolName string, projectID int64
 	if dataset == nil || dataset.ID == 0 {
 		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: dataset is invalid", toolName)
 	}
-	absBaseDir, err := utils.ResolveExternalPath(b.storageBaseDir())
-	if err != nil {
-		return runtimecontext.DatasetBrief{}, fmt.Errorf("%s: failed to resolve storage base dir: %w", toolName, err)
-	}
 	return runtimecontext.DatasetBrief{
 		DatasetID:   dataset.ID,
 		DatasetName: dataset.DatasetName,
 		Description: dataset.Description,
-		Path:        dataset.WorkspaceDir(absBaseDir, projectID),
+		Path:        dataset.WorkspaceDir(projectID),
 	}, nil
 }
 
@@ -1280,10 +1267,6 @@ func (b *projectResourceBrowser) resolveDatasetFilePath(ctx context.Context, too
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path), nil
 	}
-	absBaseDir, err := utils.ResolveExternalPath(b.storageBaseDir())
-	if err != nil {
-		return "", fmt.Errorf("%s: failed to resolve storage base dir: %w", toolName, err)
-	}
 	dataset, err := b.dataSvc.GetDatasetByID(ctx, datasetID)
 	if err != nil {
 		return "", fmt.Errorf("%s: failed to load dataset: %w", toolName, err)
@@ -1291,7 +1274,7 @@ func (b *projectResourceBrowser) resolveDatasetFilePath(ctx context.Context, too
 	if dataset == nil || dataset.ID == 0 {
 		return "", fmt.Errorf("%s: dataset %d not found", toolName, datasetID)
 	}
-	return filepath.Join(dataset.WorkspaceDir(absBaseDir, projectID), path), nil
+	return filepath.Join(dataset.WorkspaceDir(projectID), path), nil
 }
 
 // GetReportByID 按主键读取项目报告及其正文（get_report）。
@@ -1338,27 +1321,23 @@ func (b *projectResourceBrowser) GetReportByID(ctx context.Context, userID int64
 		ReportID:  report.ID,
 		ProjectID: report.ProjectID,
 		Title:     report.Title,
-		FilePath:  report.OutputFile(b.storageBaseDir()),
+		FilePath:  report.OutputFile(),
 		Content:   content,
 	}, nil
 }
 
 // toScriptBrief 把 Script 记录转换成工具回传的摘要（补齐磁盘路径）。
-func (b *projectResourceBrowser) toScriptBrief(baseDir string, script *types.Script) runtimecontext.ScriptBrief {
-	brief := runtimecontext.ScriptBrief{
+func (b *projectResourceBrowser) toScriptBrief(script *types.Script) runtimecontext.ScriptBrief {
+	return runtimecontext.ScriptBrief{
 		ScriptID:            script.ID,
 		ContainerTemplateID: script.ContainerTemplateID,
 		ScriptName:          script.Name,
 		Description:         script.Description,
 		ScriptType:          script.ScriptType,
+		ScriptFilePath:      script.MainFile(),
+		IOSchemaPath:        script.IOSchemaFile(),
+		ReadmeFile:          script.ReadmeFile(),
 	}
-	if baseDir == "" {
-		return brief
-	}
-	brief.ScriptFilePath = script.MainFile(baseDir)
-	brief.IOSchemaPath = script.IOSchemaFile(baseDir)
-	brief.ReadmeFile = script.ReadmeFile(baseDir)
-	return brief
 }
 
 // storageBaseDir 返回 storage.base_dir；未配置时回退 "."（与 repository 口径一致）。

@@ -1,6 +1,8 @@
 package types
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -37,6 +39,27 @@ type Script struct {
 	// Message   string    `json:"message" gorm:"type:longtext"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；所有目录都由它 + 本行的自身字段推导（见 Dir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *Script) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *Script) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (Script) TableName() string {
@@ -50,29 +73,54 @@ func (t *Script) BeforeCreate(_ *gorm.DB) error {
 }
 
 // Dir 返回脚本目录（<base>/data/<project>/pipeline/script/<scriptID>）。
-func (t *Script) Dir(baseDir string) string {
+//
+// 与 AnalysisNode.Dir 同构：除注入的 baseDir 外，其余输入全部是自身字段。
+// 缺少 baseDir 或任一主键时返回空串，避免产生悬空的相对路径。
+func (t *Script) Dir() string {
+	if t == nil {
+		return ""
+	}
+	baseDir := strings.TrimSpace(t.baseDir)
+	if baseDir == "" || t.ProjectID <= 0 || strings.TrimSpace(t.ScriptID) == "" {
+		return ""
+	}
 	return utils.GetScriptFileDir(baseDir, t.ProjectID, t.ScriptID)
 }
 
 // MainFileName 返回脚本主文件名（main.R / main.py / main.sh / main.ipynb / main.qmd），
 // 由脚本类型决定。需要绝对路径时用 MainFile。
 func (t *Script) MainFileName() string {
+	if t == nil {
+		return ""
+	}
 	return utils.ScriptMainFileName(t.ScriptType)
 }
 
 // MainFile 返回脚本主文件的绝对路径。
-func (t *Script) MainFile(baseDir string) string {
-	return utils.ScriptMainFilePath(baseDir, t.ProjectID, t.ScriptType, t.ScriptID)
+func (t *Script) MainFile() string {
+	dir, name := t.Dir(), t.MainFileName()
+	if dir == "" || name == "" {
+		return ""
+	}
+	return filepath.Join(dir, name)
 }
 
 // IOSchemaFile 返回脚本目录下 io_schema.json 的绝对路径。
-func (t *Script) IOSchemaFile(baseDir string) string {
-	return utils.ScriptIOSchemaPath(baseDir, t.ProjectID, t.ScriptID)
+func (t *Script) IOSchemaFile() string {
+	dir := t.Dir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, utils.IOSchemaFileName)
 }
 
 // ReadmeFile 返回脚本目录下 README.md 的绝对路径。
-func (t *Script) ReadmeFile(baseDir string) string {
-	return utils.ScriptReadmePath(baseDir, t.ProjectID, t.ScriptID)
+func (t *Script) ReadmeFile() string {
+	dir := t.Dir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, utils.ReadmeFileName)
 }
 
 type Workflow struct {
@@ -102,6 +150,27 @@ type Workflow struct {
 	// Message   string    `json:"message" gorm:"type:longtext"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；所有目录都由它 + 本行的自身字段推导（见 Dir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *Workflow) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *Workflow) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (t *Workflow) BeforeCreate(_ *gorm.DB) error {
@@ -115,18 +184,35 @@ func (Workflow) TableName() string {
 }
 
 // Dir 返回工作流目录（<base>/data/<project>/pipeline/workflow/<workflowID>）。
-func (t *Workflow) Dir(baseDir string) string {
+//
+// 缺少 baseDir 或任一主键时返回空串，避免产生悬空的相对路径。
+func (t *Workflow) Dir() string {
+	if t == nil {
+		return ""
+	}
+	baseDir := strings.TrimSpace(t.baseDir)
+	if baseDir == "" || t.ProjectID <= 0 || strings.TrimSpace(t.WorkflowID) == "" {
+		return ""
+	}
 	return utils.GetWorkflowFileDir(baseDir, t.ProjectID, t.WorkflowID)
 }
 
 // DagDefinitionFile 返回工作流目录下 dag_definition.json 的绝对路径。
-func (t *Workflow) DagDefinitionFile(baseDir string) string {
-	return utils.WorkflowDagDefinitionPath(baseDir, t.ProjectID, t.WorkflowID)
+func (t *Workflow) DagDefinitionFile() string {
+	dir := t.Dir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, utils.DagDefinitionFileName)
 }
 
 // ReadmeFile 返回工作流目录下 README.md 的绝对路径。
-func (t *Workflow) ReadmeFile(baseDir string) string {
-	return utils.WorkflowReadmePath(baseDir, t.ProjectID, t.WorkflowID)
+func (t *Workflow) ReadmeFile() string {
+	dir := t.Dir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, utils.ReadmeFileName)
 }
 
 // ScriptContainerSnapshot is a read model for analysis node visualization.

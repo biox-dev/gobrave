@@ -19,10 +19,14 @@ import (
 // stubStoreService 只实现本测试用到的 GetStoreByID，其余方法由内嵌接口占位（不会被调用）。
 type stubStoreService struct {
 	interfaces.StoreService
-	store *types.Store
+	store   *types.Store
+	baseDir string
 }
 
 func (s stubStoreService) GetStoreByID(_ context.Context, _ int64) (*types.Store, error) {
+	if s.store != nil {
+		s.store.SetBaseDir(s.baseDir)
+	}
 	return s.store, nil
 }
 
@@ -44,7 +48,7 @@ func getStoreImage(t *testing.T, baseDir string, store *types.Store) *httptest.R
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	h := &StoreHandler{
-		storeService: stubStoreService{store: store},
+		storeService: stubStoreService{store: store, baseDir: baseDir},
 		cfg:          &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}},
 	}
 	engine.GET("/api/v1/store/:storeId/image", func(c *gin.Context) {

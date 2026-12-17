@@ -41,7 +41,7 @@ func (s *storeService) PublishStoreRemote(ctx context.Context, in types.StorePub
 	if baseDir == "" {
 		return nil, apperrors.NewInternalServerError("storage base dir is not configured")
 	}
-	storeDir := resolveStoreDir(baseDir, store)
+	storeDir := resolveStoreDir(store)
 	if storeDir == "" {
 		return nil, apperrors.NewInternalServerError("store path is not configured")
 	}

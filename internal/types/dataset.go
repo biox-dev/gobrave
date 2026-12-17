@@ -37,6 +37,27 @@ type Dataset struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；目录由它 + 本行的自身字段推导（见 WorkspaceDir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *Dataset) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *Dataset) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (Dataset) TableName() string {
@@ -45,14 +66,22 @@ func (Dataset) TableName() string {
 
 // WorkspaceDir 返回数据集工作目录（<baseDir>/data/<projectId>/dataset/<datasetId>）。
 //
-// 路径推导只保留这一处，调用方（service / agent 工具）不再各自拼 utils.GetDatasetDir，
-// 也不再把推导结果缓存进实体字段。
-func (t *Dataset) WorkspaceDir(baseDir string, projectID int64) string {
+// 与 AnalysisNode.Dir 同构：除注入的 baseDir（以及绑定项目的 projectID）外，
+// 其余输入全部是自身字段。共享数据集不带 project 段，projectID 可为 0。
+// 缺少 baseDir 或主键时返回空串，避免产生悬空的相对路径。
+func (t *Dataset) WorkspaceDir(projectID int64) string {
 	if t == nil {
+		return ""
+	}
+	baseDir := strings.TrimSpace(t.baseDir)
+	if baseDir == "" || t.ID <= 0 {
 		return ""
 	}
 	if t.Shared {
 		return utils.GetSharedDatasetDir(baseDir, t.ID)
+	}
+	if projectID <= 0 {
+		return ""
 	}
 	return utils.GetDatasetDir(baseDir, projectID, t.ID)
 }
@@ -128,6 +157,26 @@ type ProjectDataset struct {
 	DatasetID int64 `json:"dataset_id,string" gorm:"index;not null"`
 
 	CreatedAt time.Time `json:"created_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *ProjectDataset) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *ProjectDataset) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (ProjectDataset) TableName() string {
@@ -137,11 +186,16 @@ func (ProjectDataset) TableName() string {
 // WorkspaceDir 返回绑定数据集的工作目录
 // （<baseDir>/data/<projectId>/dataset/<datasetId>）。
 //
-// 与 Dataset.WorkspaceDir 同构：路径只按 ProjectID / DatasetID 推导，不落库。
+// 与 Dataset.WorkspaceDir 同构：路径只按注入的 baseDir + ProjectID / DatasetID 推导，
+// 不落库。缺少 baseDir 或任一主键时返回空串。
 // 注意：共享数据集（Dataset.Shared=true）的目录在 <baseDir>/shared/dataset/<id>，
 // 只有拿到 Dataset 实体才能确定，因此需要绝对路径时优先用 Dataset.WorkspaceDir。
-func (t *ProjectDataset) WorkspaceDir(baseDir string) string {
+func (t *ProjectDataset) WorkspaceDir() string {
 	if t == nil {
+		return ""
+	}
+	baseDir := strings.TrimSpace(t.baseDir)
+	if baseDir == "" || t.ProjectID <= 0 || t.DatasetID <= 0 {
 		return ""
 	}
 	return utils.GetDatasetDir(baseDir, t.ProjectID, t.DatasetID)

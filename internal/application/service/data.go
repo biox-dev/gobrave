@@ -98,7 +98,7 @@ func (s *dataService) EnsureDatasetDir(ctx context.Context, datasetID int64, pro
 		return "", err
 	}
 
-	return dataset.WorkspaceDir(s.baseDir, projectID), nil
+	return dataset.WorkspaceDir(projectID), nil
 }
 
 // ensureDatasetDir creates the dataset workspace directory (Dataset.WorkspaceDir)
@@ -111,7 +111,7 @@ func (s *dataService) ensureDatasetDir(dataset *types.Dataset, projectID int64) 
 		return gorm.ErrRecordNotFound
 	}
 
-	dir := dataset.WorkspaceDir(s.baseDir, projectID)
+	dir := dataset.WorkspaceDir(projectID)
 	info, err := os.Stat(dir)
 	switch {
 	case err == nil && info.IsDir():
@@ -149,12 +149,7 @@ func (s *dataService) datasetDir(ctx context.Context, datasetID int64, projectID
 		return "", fmt.Errorf("storage base dir is required")
 	}
 
-	absBaseDir, err := utils.ResolveExternalPath(baseDir)
-	if err != nil {
-		return "", err
-	}
-
-	return dataset.WorkspaceDir(absBaseDir, projectID), nil
+	return dataset.WorkspaceDir(projectID), nil
 }
 
 // ListDatasetDirFiles returns the dataset workspace directory path and every
@@ -870,7 +865,7 @@ func (s *dataService) AddFileToDataset(ctx context.Context, req *types.AddFileTo
 		size = info.Size()
 		// If copy is requested, copy file to analysis_result dir with timestamp prefix
 		if req.IsCopy {
-			destDir := dataset.WorkspaceDir(absBaseDir, req.ProjectID)
+			destDir := dataset.WorkspaceDir(req.ProjectID)
 			if err := os.MkdirAll(destDir, 0755); err != nil {
 				return nil, fmt.Errorf("failed to create destination directory: %w", err)
 			}
@@ -1025,14 +1020,10 @@ func (s *dataService) UploadFileToDataset(
 	if baseDir == "" {
 		return nil, fmt.Errorf("storage base dir is required")
 	}
-	absBaseDir, err := utils.ResolveExternalPath(baseDir)
-	if err != nil {
-		return nil, err
-	}
 
 	// Keep the uploaded file inside the dataset workspace directory (or inside
 	// the opened folder when parentID is set).
-	destDir, err := s.datasetEntryDir(ctx, datasetID, dataset.WorkspaceDir(absBaseDir, projectID), parentID)
+	destDir, err := s.datasetEntryDir(ctx, datasetID, dataset.WorkspaceDir(projectID), parentID)
 	if err != nil {
 		return nil, err
 	}

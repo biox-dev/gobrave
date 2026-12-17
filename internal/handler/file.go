@@ -800,11 +800,10 @@ func (h *FileHandler) resolveSessionRootDir(c *gin.Context, userID int64, rawSes
 	if err := ensureProjectAccessible(c.Request.Context(), h.projectService, sess.ProjectID, userID); err != nil {
 		return nil, err
 	}
-	baseDir, err := h.storageBaseDir()
-	if err != nil {
+	if _, err := h.storageBaseDir(); err != nil {
 		return nil, err
 	}
-	rootDir, err := sess.EnsureWorkingDir(baseDir)
+	rootDir, err := sess.EnsureWorkingDir()
 	if err != nil {
 		return nil, appErrors.NewInternalServerError("failed to resolve session working dir").WithDetails(err.Error())
 	}

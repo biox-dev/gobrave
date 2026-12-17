@@ -209,6 +209,27 @@ type ProjectReport struct {
 	Title     string    `json:"title" gorm:"type:varchar(255)"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；目录由它 + 本行的自身字段推导（见 WorkspaceDir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *ProjectReport) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *ProjectReport) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (t *ProjectReport) BeforeCreate(_ *gorm.DB) error {
@@ -224,10 +245,15 @@ func (ProjectReport) TableName() string {
 
 // WorkspaceDir 返回报告工作目录（<baseDir>/data/<projectId>/report/<reportId>）。
 //
-// 报告正文文件与报告目录的 git 版本管理都在该目录下。路径推导只保留这一处，
-// 调用方（service / handler / agent 工具）不再各自拼 utils.GetProjectReportDir。
-func (t *ProjectReport) WorkspaceDir(baseDir string) string {
+// 与 AnalysisNode.Dir 同构：除注入的 baseDir 外，其余输入全部是自身字段。
+// 报告正文文件与报告目录的 git 版本管理都在该目录下。缺少 baseDir 或任一主键时
+// 返回空串，避免产生悬空的相对路径。
+func (t *ProjectReport) WorkspaceDir() string {
 	if t == nil {
+		return ""
+	}
+	baseDir := strings.TrimSpace(t.baseDir)
+	if baseDir == "" || t.ProjectID <= 0 || t.ID <= 0 {
 		return ""
 	}
 	return utils.GetProjectReportDir(baseDir, t.ProjectID, strconv.FormatInt(t.ID, 10))
@@ -237,8 +263,25 @@ func (t *ProjectReport) WorkspaceDir(baseDir string) string {
 //
 // 这是「ProjectReport 的内容」与「磁盘文件」的唯一关联点：读取 / 写入 / 导出报告正文
 // 都通过它定位文件，调用方不再手写 filepath.Join(dir, DefaultProjectReportFilename)。
-func (t *ProjectReport) OutputFile(baseDir string) string {
-	return utils.GetProjectReportOutputFile(t.WorkspaceDir(baseDir))
+func (t *ProjectReport) OutputFile() string {
+	if t == nil {
+		return ""
+	}
+	return ProjectReportOutputFilePath(t.baseDir, t.ProjectID, t.ID)
+}
+
+// ProjectReportOutputFilePath 由 baseDir + projectID + reportID 推导报告正文文件的
+// 绝对路径（报告工作目录下的 output.md）。
+//
+// 它只用于「实体尚未落库、拿不到 repository 注入的 baseDir」的写入计划预览等场景；
+// 已注入 baseDir 的实体直接调用 ProjectReport.OutputFile 即可。
+func ProjectReportOutputFilePath(baseDir string, projectID int64, reportID int64) string {
+	baseDir = strings.TrimSpace(baseDir)
+	if baseDir == "" || projectID <= 0 || reportID <= 0 {
+		return ""
+	}
+	reportDir := utils.GetProjectReportDir(baseDir, projectID, strconv.FormatInt(reportID, 10))
+	return utils.GetProjectReportOutputFile(reportDir)
 }
 
 // ProjectReportGitDiff 是报告工作目录（<baseDir>/data/<projectId>/report/<reportId>）的本地变化。

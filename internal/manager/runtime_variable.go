@@ -240,7 +240,7 @@ func (w *ContainerCreateWorker) buildAppSessionVariables(ctx context.Context, se
 	if in.ownerCtx.node != nil && w.workflowService != nil {
 		script, err := w.workflowService.GetScriptByID(ctx, in.ownerCtx.node.ScriptID)
 		if err == nil && script != nil {
-			if mainFile := script.MainFile(in.baseDir); strings.TrimSpace(mainFile) != "" {
+			if mainFile := script.MainFile(); strings.TrimSpace(mainFile) != "" {
 				set.add("SCRIPT_FILE", mainFile)
 			}
 		}

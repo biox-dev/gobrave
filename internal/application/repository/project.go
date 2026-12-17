@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -10,10 +11,28 @@ import (
 
 type projectRepository struct {
 	db *gorm.DB
+	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
+	// 目录由实体自身的方法推导。
+	baseDir string
 }
 
-func NewProjectRepository(db *gorm.DB) interfaces.ProjectRepository {
-	return &projectRepository{db: db}
+func NewProjectRepository(db *gorm.DB, cfg *config.Config) interfaces.ProjectRepository {
+	return &projectRepository{db: db, baseDir: resolveStorageBaseDir(cfg)}
+}
+
+func (r *projectRepository) resolveProjectReport(item *types.ProjectReport) *types.ProjectReport {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *projectRepository) resolveProjectReports(items []*types.ProjectReport) []*types.ProjectReport {
+	for _, item := range items {
+		r.resolveProjectReport(item)
+	}
+	return items
 }
 
 func (r *projectRepository) CreateProject(ctx context.Context, project *types.Project) error {
@@ -191,6 +210,9 @@ func (r *projectRepository) GetProjectByID(ctx context.Context, id int64) (*type
 }
 
 func (r *projectRepository) AddProjectReport(ctx context.Context, report *types.ProjectReport) error {
+	if report != nil {
+		report.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(report).Error
 }
 
@@ -203,10 +225,13 @@ func (r *projectRepository) GetProjectReportByID(ctx context.Context, reportID i
 		return nil, err
 	}
 
-	return report, nil
+	return r.resolveProjectReport(report), nil
 }
 
 func (r *projectRepository) UpdateProjectReport(ctx context.Context, report *types.ProjectReport) error {
+	if report != nil {
+		report.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).
 		Model(&types.ProjectReport{}).
 		Where("id = ? AND project_id = ?", report.ID, report.ProjectID).
@@ -233,7 +258,7 @@ func (r *projectRepository) ListProjectReportByProjectID(ctx context.Context, pr
 		return nil, err
 	}
 
-	return reports, nil
+	return r.resolveProjectReports(reports), nil
 }
 
 func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pagination *types.Pagination, projectID int64, sessionID int64) ([]*types.ProjectReport, int64, error) {
@@ -269,7 +294,7 @@ func (r *projectRepository) PageProjectReportByProjectID(ctx context.Context, pa
 		return nil, 0, err
 	}
 
-	return items, total, nil
+	return r.resolveProjectReports(items), total, nil
 }
 
 func (r *projectRepository) ListProjectReportDetailByProjectID(ctx context.Context, projectID int64) ([]*types.ProjectReport, error) {
@@ -282,7 +307,7 @@ func (r *projectRepository) ListProjectReportDetailByProjectID(ctx context.Conte
 		return nil, err
 	}
 
-	return reports, nil
+	return r.resolveProjectReports(reports), nil
 }
 
 // ---------- Literature ----------

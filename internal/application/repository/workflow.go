@@ -5,6 +5,7 @@ import (
 	stderrs "errors"
 	"fmt"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 	"gorm.io/gorm"
@@ -12,10 +13,43 @@ import (
 
 type workflowRepository struct {
 	db *gorm.DB
+	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
+	// 目录由实体自身的 Dir 方法推导。
+	baseDir string
 }
 
-func NewWorkflowRepository(db *gorm.DB) interfaces.WorkflowRepository {
-	return &workflowRepository{db: db}
+func NewWorkflowRepository(db *gorm.DB, cfg *config.Config) interfaces.WorkflowRepository {
+	return &workflowRepository{db: db, baseDir: resolveStorageBaseDir(cfg)}
+}
+
+func (r *workflowRepository) resolveWorkflow(item *types.Workflow) *types.Workflow {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *workflowRepository) resolveWorkflows(items []*types.Workflow) []*types.Workflow {
+	for _, item := range items {
+		r.resolveWorkflow(item)
+	}
+	return items
+}
+
+func (r *workflowRepository) resolveScript(item *types.Script) *types.Script {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *workflowRepository) resolveScripts(items []*types.Script) []*types.Script {
+	for _, item := range items {
+		r.resolveScript(item)
+	}
+	return items
 }
 
 func (r *workflowRepository) GetWorkflowByID(ctx context.Context, id int64) (*types.Workflow, error) {
@@ -23,7 +57,7 @@ func (r *workflowRepository) GetWorkflowByID(ctx context.Context, id int64) (*ty
 	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveWorkflow(item), nil
 }
 
 func (r *workflowRepository) PageWorkflow(ctx context.Context, pagination *types.Pagination, query *types.WorkflowPageQuery) ([]*types.Workflow, int64, error) {
@@ -125,7 +159,7 @@ func (r *workflowRepository) PageWorkflow(ctx context.Context, pagination *types
 		return []*types.Workflow{}, total, nil
 	}
 
-	return items, total, nil
+	return r.resolveWorkflows(items), total, nil
 }
 
 func (r *workflowRepository) ExistsWorkflowInProjectByWorkflowID(ctx context.Context, projectID int64, workflowID string) (*types.Workflow, error) {
@@ -139,7 +173,7 @@ func (r *workflowRepository) ExistsWorkflowInProjectByWorkflowID(ctx context.Con
 		}
 		return nil, err
 	}
-	return item, nil
+	return r.resolveWorkflow(item), nil
 }
 
 func (r *workflowRepository) PageScript(ctx context.Context, pagination *types.Pagination, query *types.ScriptPageQuery) ([]*types.Script, int64, error) {
@@ -242,7 +276,7 @@ func (r *workflowRepository) PageScript(ctx context.Context, pagination *types.P
 		return []*types.Script{}, total, nil
 	}
 
-	return items, total, nil
+	return r.resolveScripts(items), total, nil
 }
 
 func (r *workflowRepository) GetScriptByID(ctx context.Context, id int64) (*types.Script, error) {
@@ -250,7 +284,7 @@ func (r *workflowRepository) GetScriptByID(ctx context.Context, id int64) (*type
 	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveScript(item), nil
 }
 
 func (r *workflowRepository) ExistsScriptInProjectByScriptID(ctx context.Context, projectID int64, scriptID string) (*types.Script, error) {
@@ -264,7 +298,7 @@ func (r *workflowRepository) ExistsScriptInProjectByScriptID(ctx context.Context
 		}
 		return nil, err
 	}
-	return item, nil
+	return r.resolveScript(item), nil
 }
 
 func (r *workflowRepository) GetScriptByScriptID(ctx context.Context, projectID int64, scriptID string) (*types.Script, error) {
@@ -272,7 +306,7 @@ func (r *workflowRepository) GetScriptByScriptID(ctx context.Context, projectID 
 	if err := r.db.WithContext(ctx).Where("project_id = ? AND component_id = ?", projectID, scriptID).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveScript(item), nil
 }
 
 func (r *workflowRepository) FindScriptsByScriptIDs(ctx context.Context, projectID int64, scriptIDs []string) ([]*types.Script, error) {
@@ -284,7 +318,7 @@ func (r *workflowRepository) FindScriptsByScriptIDs(ctx context.Context, project
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveScripts(items), nil
 }
 
 func (r *workflowRepository) GetScriptContainerSnapshotByScriptID(ctx context.Context, scriptID int64) (*types.ScriptContainerSnapshot, error) {
@@ -317,6 +351,9 @@ func (r *workflowRepository) GetScriptContainerSnapshotByScriptID(ctx context.Co
 }
 
 func (r *workflowRepository) CreateWorkflow(ctx context.Context, workflow *types.Workflow) error {
+	if workflow != nil {
+		workflow.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(workflow).Error
 }
 
@@ -324,6 +361,7 @@ func (r *workflowRepository) UpdateWorkflow(ctx context.Context, workflow *types
 	if workflow == nil || workflow.ID == 0 {
 		return gorm.ErrRecordNotFound
 	}
+	workflow.SetBaseDir(r.baseDir)
 
 	updates := map[string]any{
 		"project_id": workflow.ProjectID,
@@ -362,6 +400,9 @@ func (r *workflowRepository) DeleteWorkflowByID(ctx context.Context, id int64) e
 }
 
 func (r *workflowRepository) CreateScript(ctx context.Context, script *types.Script) error {
+	if script != nil {
+		script.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(script).Error
 }
 
@@ -369,6 +410,7 @@ func (r *workflowRepository) UpdateScript(ctx context.Context, script *types.Scr
 	if script == nil || script.ID == 0 {
 		return gorm.ErrRecordNotFound
 	}
+	script.SetBaseDir(r.baseDir)
 
 	updates := map[string]any{
 		"component_id":   script.ScriptID,
@@ -425,5 +467,5 @@ func (r *workflowRepository) ListWorkflowsByProjectID(ctx context.Context, proje
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveWorkflows(items), nil
 }

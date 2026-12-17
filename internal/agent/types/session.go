@@ -54,6 +54,27 @@ type Session struct {
 	Resources []SessionResourceType `json:"resources,omitempty" gorm:"column:resources;type:json;serializer:json"`
 	CreatedAt time.Time             `json:"created_at" gorm:"column:created_at"`
 	UpdatedAt time.Time             `json:"updated_at" gorm:"column:updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；会话工作目录由它 + 本行的自身字段推导（见 WorkingDir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (s *Session) SetBaseDir(baseDir string) {
+	if s == nil {
+		return
+	}
+	s.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (s *Session) BaseDir() string {
+	if s == nil {
+		return ""
+	}
+	return s.baseDir
 }
 
 // TableName 返回会话表的表名。
@@ -61,9 +82,14 @@ func (Session) TableName() string { return "agent_sessions" }
 
 // WorkingDir 返回会话的工作目录：<baseDir>/data/<projectID>/sessions/<sessionID>。
 //
-// baseDir 是存储根目录（config.Storage.BaseDir），会话目录与项目默认工作目录
-// （<baseDir>/data/<projectID>）同源，便于按项目统一管理。
-func (s Session) WorkingDir(baseDir string) string {
+// baseDir 是注入的存储根目录（config.Storage.BaseDir），会话目录与项目默认工作目录
+// （<baseDir>/data/<projectID>）同源，便于按项目统一管理。缺少 baseDir 或任一主键时
+// 返回空串，避免产生悬空的相对路径。
+func (s Session) WorkingDir() string {
+	baseDir := strings.TrimSpace(s.baseDir)
+	if baseDir == "" || s.ProjectID <= 0 || s.ID <= 0 {
+		return ""
+	}
 	return utils.GetAgentSessionDir(utils.GetProjectDir(baseDir, s.ProjectID), s.ID)
 }
 
@@ -71,14 +97,14 @@ func (s Session) WorkingDir(baseDir string) string {
 //
 // 会话必须已有主键并归属项目；baseDir 为空时返回错误，避免在目录缺失的情况下
 // 继续执行 Agent（工具会读写错误的位置）。
-func (s Session) EnsureWorkingDir(baseDir string) (string, error) {
+func (s Session) EnsureWorkingDir() (string, error) {
 	if s.ID <= 0 {
 		return "", fmt.Errorf("session id is required to resolve working directory")
 	}
 	if s.ProjectID <= 0 {
 		return "", fmt.Errorf("session project id is required to resolve working directory")
 	}
-	baseDir = strings.TrimSpace(baseDir)
+	baseDir := strings.TrimSpace(s.baseDir)
 	if baseDir == "" {
 		return "", fmt.Errorf("storage base dir is empty")
 	}

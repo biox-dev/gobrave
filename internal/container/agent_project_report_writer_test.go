@@ -19,6 +19,8 @@ type stubReportProjectService struct {
 	interfaces.ProjectService
 	report  *types.ProjectReport
 	content string
+	// baseDir 模拟 repository 读取时注入 storage.base_dir。
+	baseDir string
 
 	created *types.ProjectReport
 	updated *types.ProjectReport
@@ -30,6 +32,7 @@ func (s *stubReportProjectService) GetProjectReportDetailByID(_ context.Context,
 		return nil, gorm.ErrRecordNotFound
 	}
 	cp := *s.report
+	cp.SetBaseDir(s.baseDir)
 	return &cp, nil
 }
 
@@ -55,6 +58,9 @@ func (s *stubReportProjectService) UpdateProjectReportFile(_ context.Context, _ 
 func newTestReportWriter(t *testing.T, svc interfaces.ProjectService) (*projectReportWriter, string) {
 	t.Helper()
 	baseDir := t.TempDir()
+	if stub, ok := svc.(*stubReportProjectService); ok {
+		stub.baseDir = baseDir
+	}
 	return newProjectReportWriter(svc, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}), baseDir
 }
 
@@ -166,13 +172,14 @@ func TestProjectResourceBrowserGetReportByID(t *testing.T) {
 		content: "# QC report\n",
 	}
 	baseDir := t.TempDir()
+	stub.baseDir = baseDir
 	b := &projectResourceBrowser{projectSvc: stub, cfg: &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}}
 
 	detail, err := b.GetReportByID(context.Background(), 1, 7, 42)
 	if err != nil {
 		t.Fatalf("get report: %v", err)
 	}
-	wantFile := stub.report.OutputFile(baseDir)
+	wantFile := types.ProjectReportOutputFilePath(baseDir, 7, 42)
 	if detail.ReportID != 42 || detail.ProjectID != 7 || detail.Title != "QC report" {
 		t.Fatalf("detail = %+v", detail)
 	}

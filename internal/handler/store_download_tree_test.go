@@ -34,7 +34,7 @@ func newTreeDownloadFixture(t *testing.T, scriptID string) (handler *StoreHandle
 
 	treeURL = "file://" + upstreamDir + "/tree/main/script/" + scriptID
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
-	storeRepo = &stubStoreRepository{}
+	storeRepo = &stubStoreRepository{baseDir: baseDir}
 	handler = &StoreHandler{
 		storeService: appservice.NewStoreService(storeRepo, nil, cfg),
 		cfg:          cfg,

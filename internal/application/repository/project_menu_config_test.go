@@ -30,7 +30,7 @@ func newUserProjectTestDB(t *testing.T) *gorm.DB {
 // 并且 UpdateUserProjectMenuConfig 的整份覆盖会经过 JSON serializer。
 func TestUserProjectMenuConfigRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	repo := NewProjectRepository(newUserProjectTestDB(t))
+	repo := NewProjectRepository(newUserProjectTestDB(t), nil)
 
 	active := &types.UserProject{
 		UserID:    1,
@@ -88,7 +88,7 @@ func TestUserProjectMenuConfigRoundTrip(t *testing.T) {
 // 且不会带出其他项目的用户；非激活绑定同样算项目成员。
 func TestListUserIDsByProjectID(t *testing.T) {
 	ctx := context.Background()
-	repo := NewProjectRepository(newUserProjectTestDB(t))
+	repo := NewProjectRepository(newUserProjectTestDB(t), nil)
 
 	rows := []*types.UserProject{
 		{UserID: 11, ProjectID: 100, IsActive: true, CreatedAt: time.Now()},

@@ -46,6 +46,7 @@ func assertOnlyOriginRemote(t *testing.T, dir, wantURL string) {
 type stubStoreRemoteRepository struct {
 	interfaces.StoreRepository
 	store    *types.Store
+	baseDir  string
 	getCalls int
 }
 
@@ -54,6 +55,7 @@ func (s *stubStoreRemoteRepository) GetStoreByID(_ context.Context, id int64) (*
 	if s.store == nil || s.store.ID != id {
 		return nil, gorm.ErrRecordNotFound
 	}
+	s.store.SetBaseDir(s.baseDir)
 	return s.store, nil
 }
 
@@ -62,6 +64,7 @@ func (s *stubStoreRemoteRepository) GetStoreByStoreID(_ context.Context, storeID
 	if s.store == nil || s.store.StoreID != storeID {
 		return nil, gorm.ErrRecordNotFound
 	}
+	s.store.SetBaseDir(s.baseDir)
 	return s.store, nil
 }
 
@@ -83,7 +86,7 @@ func newPublishStoreRemoteFixture(t *testing.T) (*StoreHandler, *stubStoreRemote
 
 	remoteDir := newRemoteBareRepo(t)
 
-	repo := &stubStoreRemoteRepository{store: store}
+	repo := &stubStoreRemoteRepository{store: store, baseDir: baseDir}
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	handler := &StoreHandler{
 		storeService: appservice.NewStoreService(repo, nil, cfg),
@@ -288,7 +291,7 @@ func TestPublishStoreRemoteMissingRepository(t *testing.T) {
 	store := &types.Store{ID: 12, StoreType: "script", StoreID: "missing-store"}
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
 	handler := &StoreHandler{
-		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store}, nil, cfg),
+		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store, baseDir: cfg.Storage.BaseDir}, nil, cfg),
 		cfg:          cfg,
 	}
 
@@ -310,7 +313,7 @@ func TestPublishStoreRemoteRepositoryWithoutCommit(t *testing.T) {
 
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	handler := &StoreHandler{
-		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store}, nil, cfg),
+		storeService: appservice.NewStoreService(&stubStoreRemoteRepository{store: store, baseDir: baseDir}, nil, cfg),
 		cfg:          cfg,
 	}
 

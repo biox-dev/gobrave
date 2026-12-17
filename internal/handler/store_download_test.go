@@ -29,6 +29,7 @@ const downloadStoreID = 77
 type stubStoreRepository struct {
 	interfaces.StoreRepository
 	store       *types.Store
+	baseDir     string
 	createCalls int
 	updateCalls int
 }
@@ -36,6 +37,7 @@ type stubStoreRepository struct {
 func (s *stubStoreRepository) CreateStore(_ context.Context, item *types.Store) error {
 	s.createCalls++
 	item.ID = downloadStoreID
+	item.SetBaseDir(s.baseDir)
 	s.store = item
 	return nil
 }
@@ -44,6 +46,7 @@ func (s *stubStoreRepository) GetStoreByID(_ context.Context, id int64) (*types.
 	if s.store == nil || s.store.ID != id {
 		return nil, gorm.ErrRecordNotFound
 	}
+	s.store.SetBaseDir(s.baseDir)
 	return s.store, nil
 }
 
@@ -51,11 +54,13 @@ func (s *stubStoreRepository) GetStoreByStoreID(_ context.Context, storeID strin
 	if s.store == nil || s.store.StoreID != storeID {
 		return nil, gorm.ErrRecordNotFound
 	}
+	s.store.SetBaseDir(s.baseDir)
 	return s.store, nil
 }
 
 func (s *stubStoreRepository) UpdateStore(_ context.Context, item *types.Store) error {
 	s.updateCalls++
+	item.SetBaseDir(s.baseDir)
 	s.store = item
 	return nil
 }
@@ -86,7 +91,7 @@ func newDownloadStoreFixture(t *testing.T, files map[string]string) (*StoreHandl
 	baseDir := filepath.Join(root, "storage")
 	upstreamDir := newBareRepoWithFile(t, root, "upstream", files, "upstream v1")
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
-	repo := &stubStoreRepository{}
+	repo := &stubStoreRepository{baseDir: baseDir}
 	handler := &StoreHandler{
 		storeService: appservice.NewStoreService(repo, nil, cfg),
 		cfg:          cfg,

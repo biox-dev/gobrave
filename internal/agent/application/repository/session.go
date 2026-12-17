@@ -10,20 +10,54 @@ import (
 
 	agent "github.com/biox-dev/gobrave/internal/agent/types"
 	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	"github.com/biox-dev/gobrave/internal/config"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // NewGormSessionStore 创建基于数据库的会话 Store。
-func NewGormSessionStore(db *gorm.DB) agentinterfaces.SessionStore {
-	return &gormSessionStore{db: db}
+func NewGormSessionStore(db *gorm.DB, cfgs ...*config.Config) agentinterfaces.SessionStore {
+	var cfg *config.Config
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
+	return &gormSessionStore{db: db, baseDir: resolveStorageBaseDir(cfg)}
+}
+
+// resolveStorageBaseDir 与 application/repository 的兕底策略保持一致。
+func resolveStorageBaseDir(cfg *config.Config) string {
+	if cfg != nil && cfg.Storage != nil {
+		if base := strings.TrimSpace(cfg.Storage.BaseDir); base != "" {
+			return base
+		}
+	}
+	return "."
 }
 
 type gormSessionStore struct {
 	db *gorm.DB
+	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
+	// 会话工作目录由实体自身的 WorkingDir 方法推导。
+	baseDir string
+}
+
+func (r *gormSessionStore) resolveSession(s *agent.Session) *agent.Session {
+	if s == nil {
+		return nil
+	}
+	s.SetBaseDir(r.baseDir)
+	return s
+}
+
+func (r *gormSessionStore) resolveSessions(items []*agent.Session) []*agent.Session {
+	for _, item := range items {
+		r.resolveSession(item)
+	}
+	return items
 }
 
 func (r *gormSessionStore) Create(ctx context.Context, s *agent.Session) error {
+	r.resolveSession(s)
 	return r.db.WithContext(ctx).Create(s).Error
 }
 
@@ -35,10 +69,11 @@ func (r *gormSessionStore) Get(ctx context.Context, id int64) (*agent.Session, e
 		}
 		return nil, err
 	}
-	return &s, nil
+	return r.resolveSession(&s), nil
 }
 
 func (r *gormSessionStore) Update(ctx context.Context, s *agent.Session) error {
+	r.resolveSession(s)
 	return r.db.WithContext(ctx).Save(s).Error
 }
 
@@ -305,7 +340,7 @@ func (r *gormSessionStore) Fork(ctx context.Context, params agent.SessionForkPar
 			return nil, err
 		}
 	}
-	return &forked, nil
+	return r.resolveSession(&forked), nil
 }
 
 // ForkWithMessages 与 Fork 相同，并在同一事务内让调用方把消息「映射」到新会话。
@@ -353,7 +388,7 @@ func (r *gormSessionStore) ForkWithMessages(ctx context.Context, params agent.Se
 	if err != nil {
 		return nil, err
 	}
-	return &forked, nil
+	return r.resolveSession(&forked), nil
 }
 
 // copyTasksForFork 把源任务复制为属于新会话的副本，返回「源任务 ID → 新任务 ID」映射。
@@ -487,10 +522,9 @@ func (r *gormSessionStore) List(ctx context.Context, params agent.SessionListPar
 	if hasUsers {
 		r.fillUsernames(ctx, rows)
 	}
-	return rows, total, nil
+	return r.resolveSessions(rows), total, nil
 }
 
-// fillUsernames 按 UserID 批量回填用户显示名（一次查询，避免 N+1）。
 func (r *gormSessionStore) fillUsernames(ctx context.Context, rows []*agent.Session) {
 	if len(rows) == 0 {
 		return

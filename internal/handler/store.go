@@ -304,7 +304,7 @@ func resolveStoreDir(cfg *config.Config, item *types.Store) string {
 	if item == nil || cfg == nil || cfg.Storage == nil {
 		return ""
 	}
-	return item.Dir(cfg.Storage.BaseDir)
+	return item.Dir()
 }
 
 // fillStorePath 把 store 的绝对目录写进响应用字段 store_path。

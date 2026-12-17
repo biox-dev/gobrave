@@ -756,8 +756,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	}))
 	// Provide agentinterfaces.SessionService / agentinterfaces.MessageService：会话与消息的增删改查（参考 opencode 分层）。
 	// 使用数据库 Store，使会话历史跨进程重启持久化。
-	must(container.Provide(func(db *gorm.DB, hub *realtime.Hub) agentinterfaces.SessionService {
-		return agentservice.NewSessionService(agentrepository.NewGormSessionStore(db), hub)
+	must(container.Provide(func(db *gorm.DB, cfg *config.Config, hub *realtime.Hub) agentinterfaces.SessionService {
+		return agentservice.NewSessionService(agentrepository.NewGormSessionStore(db, cfg), hub)
 	}))
 	// Agent 计划（跨会话共享的步骤树）：agent 工具（create / list / get / update / delete_plan）、
 	// 报告撰写会话与前端计划面板共用。计划头与节点分表（agent_plans + agent_plan_items）。
@@ -787,12 +787,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// Provide ChatService：多轮对话编排层（复用 AgentService 的任务状态机）。
 	// 会话按项目隔离：项目 ID 由调用方（HTTP 层）随 TurnInput 提供；
 	// 会话工作目录由 Session.EnsureWorkingDir 从存储根目录派生（<项目目录>/sessions/<sessionID>）。
-	must(container.Provide(func(svc *agentservice.AgentService, sessions agentinterfaces.SessionService, messages agentinterfaces.MessageService, projects interfaces.ProjectService, cfg *config.Config, uiActions runtimecontext.UIActionPusher) *agentservice.ChatService {
-		baseDir := ""
-		if cfg != nil && cfg.Storage != nil {
-			baseDir = cfg.Storage.BaseDir
-		}
-		return agentservice.NewChatService(svc, sessions, messages, projects, baseDir, uiActions)
+	must(container.Provide(func(svc *agentservice.AgentService, sessions agentinterfaces.SessionService, messages agentinterfaces.MessageService, projects interfaces.ProjectService, uiActions runtimecontext.UIActionPusher) *agentservice.ChatService {
+		return agentservice.NewChatService(svc, sessions, messages, projects, uiActions)
 	}))
 	must(container.Provide(manager.NewAISummaryContentProvider))
 	must(container.Provide(manager.NewAISummaryWorker))

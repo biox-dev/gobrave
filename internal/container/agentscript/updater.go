@@ -139,8 +139,8 @@ func (c *scriptCreator) UpdateScriptInfo(ctx context.Context, in runtimecontext.
 		Changed:               changed,
 	}
 	if baseDir != "" {
-		result.ScriptFilePath = script.MainFile(baseDir)
-		result.IOSchemaPath = script.IOSchemaFile(baseDir)
+		result.ScriptFilePath = script.MainFile()
+		result.IOSchemaPath = script.IOSchemaFile()
 	}
 	return result, nil
 }
@@ -182,7 +182,7 @@ func migrateScriptMainFile(baseDir string, script *types.Script, newScriptType s
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("update_script: failed to inspect target script file: %w", err)
 	}
-	if err := os.MkdirAll(script.Dir(baseDir), 0o755); err != nil {
+	if err := os.MkdirAll(script.Dir(), 0o755); err != nil {
 		return fmt.Errorf("update_script: failed to prepare script dir: %w", err)
 	}
 	if err := os.Rename(oldPath, newPath); err != nil {

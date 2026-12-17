@@ -494,7 +494,7 @@ func (h *StoreHandler) GetStoreImage(c *gin.Context) {
 	}
 
 	// store 不落库绝对路径，目录由 StoreID 相对 base_dir 推导。
-	storePath := store.Dir(h.cfg.Storage.BaseDir)
+	storePath := store.Dir()
 	img := strings.TrimSpace(store.Img)
 	if strings.TrimSpace(store.StoreID) == "" || img == "" {
 		servePlaceholderImage(c)

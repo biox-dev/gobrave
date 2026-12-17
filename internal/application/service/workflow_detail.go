@@ -37,7 +37,7 @@ func (s *workflowService) GetWorkflowDetail(ctx context.Context, id int64) (*typ
 	detail := &types.WorkflowDetail{
 		Workflow:     workflow,
 		StorePath:    utils.GetWorkflowOrScriptStoreDir(baseDir, workflow.WorkflowID),
-		WorkflowPath: workflow.Dir(baseDir),
+		WorkflowPath: workflow.Dir(),
 	}
 	if raw, readErr := utils.ReadWorkflowDagDefinitionFile(baseDir, workflow.ProjectID, workflow.WorkflowID); readErr == nil {
 		detail.DagDefinition = string(raw)
@@ -67,7 +67,7 @@ func (s *workflowService) GetScriptDetail(ctx context.Context, id int64) (*types
 	detail := &types.ScriptDetail{
 		Script:     script,
 		StorePath:  utils.GetWorkflowOrScriptStoreDir(baseDir, script.ScriptID),
-		ScriptPath: script.Dir(baseDir),
+		ScriptPath: script.Dir(),
 	}
 	if raw, readErr := utils.ReadScriptIOSchemaFile(baseDir, script.ProjectID, script.ScriptID); readErr == nil {
 		detail.IOSchema = string(raw)

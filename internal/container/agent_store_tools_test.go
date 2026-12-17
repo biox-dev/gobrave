@@ -29,9 +29,16 @@ type fakeStoreService struct {
 
 	stores     map[int64]*types.Store
 	listStores []*types.Store
+	// baseDir 模拟 repository 读取时注入 storage.base_dir。
+	baseDir string
 }
 
 func (f *fakeStoreService) ListStore(_ context.Context) ([]*types.Store, error) {
+	for _, item := range f.listStores {
+		if item != nil {
+			item.SetBaseDir(f.baseDir)
+		}
+	}
 	return f.listStores, nil
 }
 
@@ -40,6 +47,15 @@ func (f *fakeStoreService) PageStore(_ context.Context, userID int64, _ *types.P
 	f.gotQuery = query
 	if f.pageErr != nil {
 		return nil, f.pageErr
+	}
+	if f.pageResult != nil {
+		if dtos, ok := f.pageResult.Data.([]*types.StoreDTO); ok {
+			for _, dto := range dtos {
+				if dto != nil {
+					dto.Store.SetBaseDir(f.baseDir)
+				}
+			}
+		}
 	}
 	return f.pageResult, nil
 }
@@ -53,6 +69,7 @@ func (f *fakeStoreService) GetStoreByID(_ context.Context, id int64) (*types.Sto
 		return nil, errFakeNotFound
 	}
 	cloned := *item
+	cloned.SetBaseDir(f.baseDir)
 	return &cloned, nil
 }
 
@@ -60,6 +77,7 @@ func (f *fakeStoreService) GetStoreByStoreID(_ context.Context, storeID string) 
 	for _, item := range f.stores {
 		if item != nil && item.StoreID == storeID {
 			cloned := *item
+			cloned.SetBaseDir(f.baseDir)
 			return &cloned, nil
 		}
 	}
@@ -69,13 +87,15 @@ func (f *fakeStoreService) GetStoreByStoreID(_ context.Context, storeID string) 
 // fakeDownloadStoreRepository 是仓储层最小 fake：供真实 storeService 在工具层测试中使用。
 type fakeDownloadStoreRepository struct {
 	interfaces.StoreRepository
-	stores map[int64]*types.Store
+	stores  map[int64]*types.Store
+	baseDir string
 }
 
 func (f *fakeDownloadStoreRepository) CreateStore(_ context.Context, item *types.Store) error {
 	if item.ID == 0 {
 		item.ID = 77
 	}
+	item.SetBaseDir(f.baseDir)
 	return nil
 }
 
@@ -88,6 +108,7 @@ func (f *fakeDownloadStoreRepository) GetStoreByID(_ context.Context, id int64) 
 		return nil, errFakeNotFound
 	}
 	cloned := *item
+	cloned.SetBaseDir(f.baseDir)
 	return &cloned, nil
 }
 
@@ -95,12 +116,16 @@ func (f *fakeDownloadStoreRepository) UpdateStore(_ context.Context, item *types
 	if f.stores == nil {
 		f.stores = make(map[int64]*types.Store)
 	}
+	item.SetBaseDir(f.baseDir)
 	cloned := *item
 	f.stores[item.ID] = &cloned
 	return nil
 }
 
 func newStoreToolsForTest(storeSvc interfaces.StoreService) *storeTools {
+	if f, ok := storeSvc.(*fakeStoreService); ok {
+		f.baseDir = "/data"
+	}
 	return newStoreTools(storeSvc, nil, nil, nil, &config.Config{
 		Storage: &config.StorageConfig{BaseDir: "/data"},
 	})
@@ -186,7 +211,7 @@ func TestStoreToolsPageStoreFillsDescription(t *testing.T) {
 		t.Fatalf("utils.PushDirToRepo: %v", err)
 	}
 
-	svc := &fakeStoreService{pageResult: types.NewPageResult(1, &types.Pagination{Page: 1, PageSize: 20}, []*types.StoreDTO{
+	svc := &fakeStoreService{baseDir: baseDir, pageResult: types.NewPageResult(1, &types.Pagination{Page: 1, PageSize: 20}, []*types.StoreDTO{
 		{Store: types.Store{ID: 11, StoreID: "wf-desc", StoreType: "workflow", Name: "wf"}},
 	})}
 	tools := newStoreTools(svc, nil, nil, nil, &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
@@ -245,7 +270,7 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 
 	remoteDir := newRemoteStoreBareRepoForTest(t)
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
-	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{stores: map[int64]*types.Store{12: store}}, nil, cfg)
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{stores: map[int64]*types.Store{12: store}, baseDir: baseDir}, nil, cfg)
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	out, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{
@@ -280,10 +305,11 @@ func TestStoreToolsPublishStoreRemoteAddsRemoteAndPushes(t *testing.T) {
 }
 
 func TestStoreToolsPublishStoreRemoteValidatesInputAndRepo(t *testing.T) {
-	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
+	baseDir := t.TempDir()
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{stores: map[int64]*types.Store{
 		12: {ID: 12, StoreID: "missing-repo", StoreType: "script"},
-	}}, nil, cfg)
+	}, baseDir: baseDir}, nil, cfg)
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	if _, err := tools.PublishStoreRemote(context.Background(), runtimecontext.StorePublishRemoteInput{StoreID: 12, URL: "not-a-git-url"}); err == nil {
@@ -306,7 +332,8 @@ func TestStoreToolsGetStoreMapsDetail(t *testing.T) {
 		Log:       "pull completed",
 		Tags:      datatypes.JSON([]byte(`["a","b"]`)),
 	}
-	tools := newStoreTools(&fakeStoreService{stores: map[int64]*types.Store{12: store}}, nil, nil, nil,
+	svc := &fakeStoreService{stores: map[int64]*types.Store{12: store}, baseDir: baseDir}
+	tools := newStoreTools(svc, nil, nil, nil,
 		&config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
 
 	out, err := tools.GetStore(context.Background(), 12)
@@ -357,7 +384,7 @@ func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
 	}
 
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
-	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{}, nil, cfg)
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{baseDir: baseDir}, nil, cfg)
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	_, err = tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{
@@ -369,8 +396,9 @@ func TestStoreToolsDownloadStoreRejectsExistingDirectory(t *testing.T) {
 }
 
 func TestStoreToolsDownloadStoreValidatesInput(t *testing.T) {
-	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
-	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{}, nil, cfg)
+	baseDir := t.TempDir()
+	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
+	svc := appservice.NewStoreService(&fakeDownloadStoreRepository{baseDir: baseDir}, nil, cfg)
 	tools := newStoreTools(svc, nil, nil, nil, cfg)
 
 	if _, err := tools.DownloadStore(context.Background(), runtimecontext.StoreDownloadInput{}); err == nil {
@@ -392,7 +420,8 @@ func TestStoreToolsReDownloadStoreWithoutRemote(t *testing.T) {
 	}
 	cfg := &config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}}
 	storeSvc := appservice.NewStoreService(&fakeDownloadStoreRepository{
-		stores: map[int64]*types.Store{12: store},
+		stores:  map[int64]*types.Store{12: store},
+		baseDir: baseDir,
 	}, nil, cfg)
 	tools := newStoreTools(storeSvc, nil, nil, nil, cfg)
 

@@ -10,6 +10,7 @@ import (
 	agentservice "github.com/biox-dev/gobrave/internal/agent/application/service"
 	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	"github.com/biox-dev/gobrave/internal/config"
 	"gorm.io/gorm"
 )
 
@@ -27,9 +28,10 @@ func newTurnTestChat(t *testing.T) (
 	svc := newServiceOnDB(t, db)
 	turnTestDBs.Store(svc, db)
 	t.Cleanup(func() { turnTestDBs.Delete(svc) })
-	sessions := agentservice.NewSessionService(agentrepository.NewGormSessionStore(db))
+	storeCfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
+	sessions := agentservice.NewSessionService(agentrepository.NewGormSessionStore(db, storeCfg))
 	messages := agentservice.NewMessageService(agentrepository.NewGormMessageStore(db))
-	chat := agentservice.NewChatService(svc, sessions, messages, nil, t.TempDir())
+	chat := agentservice.NewChatService(svc, sessions, messages, nil)
 
 	sess, err := sessions.Create(context.Background(), agenttypes.SessionCreateParams{UserID: 1, ProjectID: 1, Title: "t"})
 	if err != nil {

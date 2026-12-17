@@ -106,7 +106,7 @@ func (m *workflowManager) CreateWorkflow(ctx context.Context, in runtimecontext.
 	}
 
 	// 2) 初始化工作流目录：dag_definition.json / README.md。
-	if err := os.MkdirAll(workflow.Dir(baseDir), 0o755); err != nil {
+	if err := os.MkdirAll(workflow.Dir(), 0o755); err != nil {
 		return runtimecontext.WorkflowCreateResult{}, fmt.Errorf("create_workflow: failed to prepare workflow dir: %w", err)
 	}
 	warnings := make([]string, 0, 1)
@@ -305,7 +305,7 @@ func (m *workflowManager) regenerateWorkflowJSON(ctx context.Context, workflow *
 		WorkflowPK:  workflow.ID,
 		ProjectID:   workflow.ProjectID,
 		BaseDir:     baseDir,
-		WorkflowDir: workflow.Dir(baseDir),
+		WorkflowDir: workflow.Dir(),
 	}
 	if _, err := codec.WriteWorkflowFiles(ctx, request); err != nil {
 		return fmt.Sprintf("workflow.json 重新生成失败（组件已保存，可在 UI 侧再保存一次）：%v", err)
@@ -322,9 +322,9 @@ func (m *workflowManager) brief(baseDir string, workflow *types.Workflow) runtim
 		Description:       workflow.Description,
 		Category:          workflow.Category,
 		ProjectID:         workflow.ProjectID,
-		WorkflowDir:       workflow.Dir(baseDir),
-		DagDefinitionPath: workflow.DagDefinitionFile(baseDir),
-		ReadmeFile:        workflow.ReadmeFile(baseDir),
+		WorkflowDir:       workflow.Dir(),
+		DagDefinitionPath: workflow.DagDefinitionFile(),
+		ReadmeFile:        workflow.ReadmeFile(),
 	}
 	if dagDefinition, err := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); err == nil {
 		nodes, _ := dagDefinition["nodes"].([]any)

@@ -43,6 +43,27 @@ type Store struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+
+	// baseDir 是存储根目录（storage.base_dir）。它不是数据库列，由 repository
+	// 在读取时注入；目录由它 + 本行的自身字段推导（见 Dir），
+	// 因此 base_dir 变更只需拷贝目录，无需回写数据库。
+	baseDir string
+}
+
+// SetBaseDir 注入存储根目录（storage.base_dir）。只由 repository 读取 / 写入后调用。
+func (t *Store) SetBaseDir(baseDir string) {
+	if t == nil {
+		return
+	}
+	t.baseDir = strings.TrimSpace(baseDir)
+}
+
+// BaseDir 返回注入的存储根目录。
+func (t *Store) BaseDir() string {
+	if t == nil {
+		return ""
+	}
+	return t.baseDir
 }
 
 func (t *Store) BeforeCreate(_ *gorm.DB) error {
@@ -53,11 +74,11 @@ func (t *Store) BeforeCreate(_ *gorm.DB) error {
 }
 
 // Dir 返回 store 裸仓库目录（<baseDir>/store/<store_id>）。
-func (t *Store) Dir(baseDir string) string {
+func (t *Store) Dir() string {
 	if t == nil {
 		return ""
 	}
-	baseDir = strings.TrimSpace(baseDir)
+	baseDir := strings.TrimSpace(t.baseDir)
 	storeID := strings.TrimSpace(t.StoreID)
 	if baseDir == "" || storeID == "" {
 		return ""

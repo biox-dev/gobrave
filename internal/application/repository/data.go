@@ -3,20 +3,63 @@ package repository
 import (
 	"context"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
+	"github.com/biox-dev/gobrave/internal/utils"
 	"gorm.io/gorm"
 )
 
 type dataRepository struct {
 	db *gorm.DB
+	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
+	// 目录由实体自身的 WorkspaceDir 方法推导。
+	baseDir string
 }
 
-func NewDataRepository(db *gorm.DB) interfaces.DataRepository {
-	return &dataRepository{db: db}
+func NewDataRepository(db *gorm.DB, cfg *config.Config) interfaces.DataRepository {
+	baseDir := resolveStorageBaseDir(cfg)
+	// 数据集目录统一按解析后的绝对路径注入（与既有 datasetDir / 上传 / 导入口径一致）。
+	if abs, err := utils.ResolveExternalPath(baseDir); err == nil {
+		baseDir = abs
+	}
+	return &dataRepository{db: db, baseDir: baseDir}
+}
+
+func (r *dataRepository) resolveDataset(item *types.Dataset) *types.Dataset {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *dataRepository) resolveDatasets(items []*types.Dataset) []*types.Dataset {
+	for _, item := range items {
+		r.resolveDataset(item)
+	}
+	return items
+}
+
+func (r *dataRepository) resolveProjectDataset(item *types.ProjectDataset) *types.ProjectDataset {
+	if item == nil {
+		return nil
+	}
+	item.SetBaseDir(r.baseDir)
+	return item
+}
+
+func (r *dataRepository) resolveProjectDatasets(items []*types.ProjectDataset) []*types.ProjectDataset {
+	for _, item := range items {
+		r.resolveProjectDataset(item)
+	}
+	return items
 }
 
 func (r *dataRepository) CreateDataset(ctx context.Context, dataset *types.Dataset) error {
+	if dataset != nil {
+		dataset.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(dataset).Error
 }
 
@@ -25,10 +68,13 @@ func (r *dataRepository) GetDatasetByID(ctx context.Context, id int64) (*types.D
 	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(dataset).Error; err != nil {
 		return nil, err
 	}
-	return dataset, nil
+	return r.resolveDataset(dataset), nil
 }
 
 func (r *dataRepository) UpdateDataset(ctx context.Context, dataset *types.Dataset) error {
+	if dataset != nil {
+		dataset.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Model(&types.Dataset{}).
 		Where("id = ?", dataset.ID).
 		Updates(map[string]interface{}{
@@ -50,7 +96,7 @@ func (r *dataRepository) ListDataset(ctx context.Context) ([]*types.Dataset, err
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveDatasets(items), nil
 }
 
 // ListDatasetByProjectID returns every dataset bound to the project through
@@ -69,7 +115,7 @@ func (r *dataRepository) ListDatasetByProjectID(ctx context.Context, projectID i
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveDatasets(items), nil
 }
 
 func (r *dataRepository) PageDatasetByProjectID(ctx context.Context, pagination *types.Pagination, query *types.QueryDataset, projectID int64) ([]*types.Dataset, int64, error) {
@@ -144,7 +190,7 @@ func (r *dataRepository) PageDatasetByProjectID(ctx context.Context, pagination 
 		return []*types.Dataset{}, total, nil
 	}
 
-	return items, total, nil
+	return r.resolveDatasets(items), total, nil
 }
 
 // PageSharedDataset pages every shared dataset (go_dataset.shared = true),
@@ -218,10 +264,13 @@ func (r *dataRepository) PageSharedDataset(ctx context.Context, pagination *type
 		return []*types.Dataset{}, total, nil
 	}
 
-	return items, total, nil
+	return r.resolveDatasets(items), total, nil
 }
 
 func (r *dataRepository) CreateProjectDataset(ctx context.Context, projectDataset *types.ProjectDataset) error {
+	if projectDataset != nil {
+		projectDataset.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Create(projectDataset).Error
 }
 
@@ -230,7 +279,7 @@ func (r *dataRepository) GetProjectDatasetByID(ctx context.Context, id int64) (*
 	if err := r.db.WithContext(ctx).Where("id = ?", id).Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveProjectDataset(item), nil
 }
 
 // GetProjectDatasetByDatasetID returns one project binding of the dataset
@@ -244,10 +293,13 @@ func (r *dataRepository) GetProjectDatasetByDatasetID(ctx context.Context, datas
 		Take(item).Error; err != nil {
 		return nil, err
 	}
-	return item, nil
+	return r.resolveProjectDataset(item), nil
 }
 
 func (r *dataRepository) UpdateProjectDataset(ctx context.Context, projectDataset *types.ProjectDataset) error {
+	if projectDataset != nil {
+		projectDataset.SetBaseDir(r.baseDir)
+	}
 	return r.db.WithContext(ctx).Model(&types.ProjectDataset{}).
 		Where("id = ?", projectDataset.ID).
 		Updates(map[string]interface{}{
@@ -266,7 +318,7 @@ func (r *dataRepository) ListProjectDataset(ctx context.Context) ([]*types.Proje
 	if err != nil {
 		return nil, err
 	}
-	return items, nil
+	return r.resolveProjectDatasets(items), nil
 }
 
 func (r *dataRepository) CreateFile(ctx context.Context, file *types.File) error {
@@ -515,7 +567,7 @@ func (r *dataRepository) ExistsFileByPathInDataset(ctx context.Context, datasetI
 
 func (r *dataRepository) WithTransaction(ctx context.Context, fn func(interfaces.DataRepository) error) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&dataRepository{db: tx})
+		return fn(&dataRepository{db: tx, baseDir: r.baseDir})
 	})
 }
 
