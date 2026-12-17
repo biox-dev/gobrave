@@ -224,6 +224,45 @@ type ScriptVersion struct {
 	GitState *utils.GitSyncState `json:"git_state,omitempty"`
 }
 
+// WorkflowDetail 是工作流详情读取结果，由 WorkflowService.GetWorkflowDetail 统一装配。
+//
+// HTTP GetWorkflowById 与 Agent get_workflow 共用：落库记录、目录文件内容、
+// store 路径与远程源地址、git 同步状态都在 service 层一次算好，避免多处重复读盘与推导路径。
+type WorkflowDetail struct {
+	Workflow *Workflow
+	// StorePath 是 store 裸仓库目录（<base_dir>/store/<workflow_id>）。
+	StorePath string
+	// WorkflowPath 是工作流目录（dag_definition.json / README.md 所在目录）。
+	WorkflowPath string
+	// DagDefinition 是 dag_definition.json 的原始文本（文件不存在时为空）。
+	DagDefinition string
+	// ReadmeContent 是 README.md 正文（文件不存在时为空）。
+	ReadmeContent string
+	// StoreRemoteURL 是 store 裸仓库唯一远程源 origin 的地址（未发布或未配置远程源时为空）。
+	StoreRemoteURL string
+	// GitState 是本地工作流目录与 store 裸仓库的同步状态（含 remote_url）。
+	GitState utils.GitSyncState
+}
+
+// ScriptDetail 是脚本详情读取结果，由 WorkflowService.GetScriptDetail 统一装配。
+//
+// 与 WorkflowDetail 同理：HTTP GetScriptById 与 Agent get_script 共用。
+type ScriptDetail struct {
+	Script *Script
+	// StorePath 是 store 裸仓库目录（<base_dir>/store/<script_id>）。
+	StorePath string
+	// ScriptPath 是脚本目录（主文件 / io_schema.json / README.md 所在目录）。
+	ScriptPath string
+	// IOSchema 是 io_schema.json 的原始文本（文件不存在时为空）。
+	IOSchema string
+	// ReadmeContent 是 README.md 正文（文件不存在时为空）。
+	ReadmeContent string
+	// StoreRemoteURL 是 store 裸仓库唯一远程源 origin 的地址（未发布或未配置远程源时为空）。
+	StoreRemoteURL string
+	// GitState 是本地脚本目录与 store 裸仓库的同步状态（含 remote_url）。
+	GitState utils.GitSyncState
+}
+
 type ScriptJSONExportResponse struct {
 	// Version 是导出文件格式版本（取值见 internal/exportcodec，如 exportcodec.VersionV1），
 	// 写入 script.json 顶层；安装侧（InstallScript）据此路由到对应版本的 Codec。

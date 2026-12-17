@@ -3,6 +3,7 @@ package container
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -121,26 +122,26 @@ func (b *projectResourceBrowser) GetScriptByID(ctx context.Context, projectID in
 		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: required services are not configured")
 	}
 
-	script, err := b.workflowSvc.GetScriptByID(ctx, scriptID)
+	script, err := b.workflowSvc.GetScriptDetail(ctx, scriptID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: script %d not found", scriptID)
 		}
 		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: failed to load script: %w", err)
 	}
-	if script == nil || script.ID == 0 {
+	if script == nil || script.Script == nil || script.Script.ID == 0 {
 		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: script %d not found", scriptID)
 	}
-	if script.ProjectID != projectID {
-		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: script %d does not belong to the active project %d", script.ID, projectID)
+	if script.Script.ProjectID != projectID {
+		return runtimecontext.ScriptDetail{}, fmt.Errorf("get_script: script %d does not belong to the active project %d", script.Script.ID, projectID)
 	}
 
 	baseDir := b.storageBaseDir()
-	detail := runtimecontext.ScriptDetail{ScriptBrief: b.toScriptBrief(baseDir, script)}
-	if readme, readErr := utils.ReadScriptReadme(baseDir, script.ProjectID, script.ScriptID); readErr == nil {
-		detail.ReadmeContent = string(readme)
-	}
-	return detail, nil
+	return runtimecontext.ScriptDetail{
+		ScriptBrief:   b.toScriptBrief(baseDir, script.Script),
+		ReadmeContent: script.ReadmeContent,
+		RemoteURL:     script.StoreRemoteURL,
+	}, nil
 }
 
 // ReadScriptFile 直接读取脚本目录下指定文件的正文。
@@ -476,38 +477,41 @@ func (b *projectResourceBrowser) GetWorkflowByID(ctx context.Context, projectID 
 		return runtimecontext.WorkflowDetail{}, fmt.Errorf("get_workflow: required services are not configured")
 	}
 
-	workflow, err := b.workflowSvc.GetWorkflowByID(ctx, workflowID)
+	loaded, err := b.workflowSvc.GetWorkflowDetail(ctx, workflowID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return runtimecontext.WorkflowDetail{}, fmt.Errorf("get_workflow: workflow %d not found", workflowID)
 		}
 		return runtimecontext.WorkflowDetail{}, fmt.Errorf("get_workflow: failed to load workflow: %w", err)
 	}
-	if workflow == nil || workflow.ID == 0 {
+	if loaded == nil || loaded.Workflow == nil || loaded.Workflow.ID == 0 {
 		return runtimecontext.WorkflowDetail{}, fmt.Errorf("get_workflow: workflow %d not found", workflowID)
 	}
+	workflow := loaded.Workflow
 	if workflow.ProjectID != projectID {
 		return runtimecontext.WorkflowDetail{}, fmt.Errorf("get_workflow: workflow %d does not belong to the active project %d", workflow.ID, projectID)
 	}
 
 	baseDir := b.storageBaseDir()
-	detail := runtimecontext.WorkflowDetail{WorkflowBrief: b.workflowBrief(baseDir, workflow)}
+	detail := runtimecontext.WorkflowDetail{
+		WorkflowBrief: b.workflowBrief(baseDir, workflow),
+		DagDefinition: strings.TrimSpace(loaded.DagDefinition),
+		ReadmeContent: loaded.ReadmeContent,
+		RemoteURL:     loaded.StoreRemoteURL,
+	}
 
 	// DAG 定义：原文回传 + 引用脚本（节点 / 连线数已由 workflowBrief 填好）。
-	if raw, readErr := utils.ReadWorkflowDagDefinitionFile(baseDir, workflow.ProjectID, workflow.WorkflowID); readErr == nil && len(raw) > 0 {
-		detail.DagDefinition = strings.TrimSpace(string(raw))
-	}
-	if dagDefinition, parseErr := utils.ReadWorkflowDagDefinition(baseDir, workflow.ProjectID, workflow.WorkflowID); parseErr == nil {
-		_, _, detail.Scripts = b.workflowGraphSummary(ctx, workflow.ProjectID, dagDefinition)
-		// 工作流级表单（运行分析时的参数键）声明在 dag_definition.inputs。
-		if inputs, ok := dagDefinition["inputs"].([]any); ok {
-			detail.Inputs = inputs
+	if raw := detail.DagDefinition; raw != "" {
+		var dagDefinition map[string]any
+		if json.Unmarshal([]byte(raw), &dagDefinition) == nil {
+			_, _, detail.Scripts = b.workflowGraphSummary(ctx, workflow.ProjectID, dagDefinition)
+			// 工作流级表单（运行分析时的参数键）声明在 dag_definition.inputs。
+			if inputs, ok := dagDefinition["inputs"].([]any); ok {
+				detail.Inputs = inputs
+			}
 		}
 	}
 
-	if readme, readErr := utils.ReadWorkflowReadme(baseDir, workflow.ProjectID, workflow.WorkflowID); readErr == nil {
-		detail.ReadmeContent = string(readme)
-	}
 	return detail, nil
 }
 

@@ -1147,8 +1147,9 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 		c.Error(errors.NewValidationError("workflowId must be a valid integer"))
 		return
 	}
-	workflow, err := h.workflowService.GetWorkflowByID(c.Request.Context(), workflowIDInt)
-
+	// 详情装配统一走 service.GetWorkflowDetail（与 Agent get_workflow 共用）：
+	// 记录 + dag_definition / README + store 路径与远程地址 + git 同步状态。
+	detail, err := h.workflowService.GetWorkflowDetail(c.Request.Context(), workflowIDInt)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("workflow not found"))
@@ -1157,10 +1158,9 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to get workflow").WithDetails(err.Error()))
 		return
 	}
+	workflow := detail.Workflow
 
-	storePath := utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, workflow.WorkflowID)
-	project, err := h.projectService.GetProjectByID(c.Request.Context(), workflow.ProjectID)
-	if err != nil {
+	if _, err := h.projectService.GetProjectByID(c.Request.Context(), workflow.ProjectID); err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("project not found"))
 			return
@@ -1169,25 +1169,13 @@ func (h *WorkflowHandler) GetWorkflowById(c *gin.Context) {
 		return
 	}
 
-	workflowPath := utils.GetWorkflowFileDir(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
-
-	// dag_definition 从工作流目录的 dag_definition.json 实时读取（不再落库）。
-	dagDefinition, _ := utils.ReadWorkflowDagDefinitionFile(h.cfg.Storage.BaseDir, project.ID, workflow.WorkflowID)
-
-	// GitState 从磁盘 git 元数据实时推导：本地未提交改动 / 本地领先 store / store 领先本地，
-	// 以及 store 裸仓库唯一远程源 origin 的地址（remote_url）。
-	gitState := utils.ReadGitSyncState(workflowPath, storePath)
-
+	gitState := detail.GitState
 	workflowVersion := &types.WorkflowVersion{
-
-		Workflow:  *workflow,
-		StorePath: storePath,
-		// StoreVersion: storeVersion,
-		WorkflowPath:  workflowPath,
-		DagDefinition: string(dagDefinition),
+		Workflow:      *workflow,
+		StorePath:     detail.StorePath,
+		WorkflowPath:  detail.WorkflowPath,
+		DagDefinition: detail.DagDefinition,
 		GitState:      &gitState,
-		// StoreURL:     StoreURL,
-		// StoreMessage: StoreMessage,
 	}
 
 	c.JSON(http.StatusOK, workflowVersion)
@@ -1217,7 +1205,8 @@ func (h *WorkflowHandler) GetScriptById(c *gin.Context) {
 		c.Error(errors.NewValidationError("scriptId must be a valid integer"))
 		return
 	}
-	script, err := h.workflowService.GetScriptByID(c.Request.Context(), scriptIDInt)
+	// 详情装配统一走 service.GetScriptDetail（与 Agent get_script 共用）。
+	detail, err := h.workflowService.GetScriptDetail(c.Request.Context(), scriptIDInt)
 	if err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("script not found"))
@@ -1226,10 +1215,9 @@ func (h *WorkflowHandler) GetScriptById(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("failed to get script").WithDetails(err.Error()))
 		return
 	}
+	script := detail.Script
 
-	storePath := utils.GetWorkflowOrScriptStoreDir(h.cfg.Storage.BaseDir, script.ScriptID)
-	project, err := h.projectService.GetProjectByID(c.Request.Context(), script.ProjectID)
-	if err != nil {
+	if _, err := h.projectService.GetProjectByID(c.Request.Context(), script.ProjectID); err != nil {
 		if stderrs.Is(err, gorm.ErrRecordNotFound) {
 			c.Error(errors.NewNotFoundError("project not found"))
 			return
@@ -1238,24 +1226,13 @@ func (h *WorkflowHandler) GetScriptById(c *gin.Context) {
 		return
 	}
 
-	scriptDir := script.Dir(h.cfg.Storage.BaseDir)
-
-	// io_schema 从脚本目录的 io_schema.json 实时读取（不再是数据库字段）。
-	ioSchema, _ := utils.ReadScriptIOSchemaFile(h.cfg.Storage.BaseDir, project.ID, script.ScriptID)
-
-	// GitState 从磁盘 git 元数据实时推导：本地未提交改动 / 本地领先 store / store 领先本地，
-	// 以及 store 裸仓库唯一远程源 origin 的地址（remote_url）。
-	gitState := utils.ReadGitSyncState(scriptDir, storePath)
-
+	gitState := detail.GitState
 	scriptVersion := &types.ScriptVersion{
-		Script: *script,
-		// StoreVersion: storeVersion,
-		StorePath:  storePath,
-		ScriptPath: scriptDir,
-		IOSchema:   string(ioSchema),
+		Script:     *script,
+		StorePath:  detail.StorePath,
+		ScriptPath: detail.ScriptPath,
+		IOSchema:   detail.IOSchema,
 		GitState:   &gitState,
-		// StoreURL:   storeUrl,
-		// StoreMessage: storeMessage,
 	}
 
 	c.JSON(http.StatusOK, scriptVersion)

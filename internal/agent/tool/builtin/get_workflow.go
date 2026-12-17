@@ -49,6 +49,7 @@ func getWorkflowDescription() string {
 - **node_count / edge_count**：DAG 节点数与连线数。
 - **scripts**：DAG 引用到的脚本（script_id 主键、script_key 目录名、script_name）。
 - **readme_content**：README.md 正文（为空表示没有 README）。
+- **remote_url**：该工作流 store 裸仓库唯一远程源 origin 的地址（即已绑定的远程仓库地址）；为空表示尚未配置远程源，发布到远程时再选择并写入。
 
 ## 后续工具
 

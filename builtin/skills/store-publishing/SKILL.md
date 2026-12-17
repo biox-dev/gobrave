@@ -1,6 +1,6 @@
 ---
 name: store-publishing
-description: 发布脚本 / 工作流到组件仓库（store）并推送到远程 git 仓库（GitHub / Gitee / GitLab）的规范入口。固定流程：先用 get_workflow 或 get_script 查询并确认目标组件，再用 publish_workflow 或 publish_script 发布到 store 拿到 store_id；需要远程发布时直接以 https://github.com/biox-dev/ 为前缀，按脚本或流程内容生成几个完整的 git 仓库地址并用 ask_user 让用户选择（必须让用户选择；提醒用户确认远程仓库已存在，平台不自动创建远程仓库），用户确认后用 publish_store_remote 把 store 推送到所选远程仓库。用户要求发布脚本 / 工作流到商店、发布到远程、推送到 GitHub / Gitee / GitLab 时使用。
+description: 发布脚本 / 工作流到组件仓库（store）并推送到远程 git 仓库（GitHub / Gitee / GitLab）的规范入口。固定流程：先用 get_workflow 或 get_script 查询并确认目标组件，并看返回值里的 remote_url；再用 publish_workflow 或 publish_script 发布到 store 拿到 store_id。远程发布时：若 remote_url 非空直接沿用该地址；若 remote_url 为空则生成多个完整仓库地址并用 ask_user 让用户选择。当用户明确要求根据当前流程 / 脚本更换合适的远程仓库地址（改名称）时，也重新生成多个候选地址让用户选择。无论哪种情况都要提醒用户确认远程仓库已存在（平台不自动创建远程仓库）；发布（publish_store_remote）会自动把地址写入 store 的唯一远程源 origin，重新发布会覆盖原来的地址。用户要求发布脚本 / 工作流到商店、发布到远程、推送到 GitHub / Gitee / GitLab、更换 / 修改远程仓库地址时使用。
 ---
 
 ## 发布脚本 / 工作流到组件仓库与远程仓库
@@ -11,10 +11,12 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 固定顺序：
 
-1. 查询并确认目标组件（`get_workflow` / `get_script`）；
+1. 查询并确认目标组件（`get_workflow` / `get_script`），同时记住返回的 `remote_url`；
 2. 发布到本地 store（`publish_workflow` / `publish_script`），拿到 `store_id`；
-3. 直接以 `https://github.com/biox-dev/` 为前缀生成几个完整仓库地址，用 `ask_user` 让用户选择，并提醒用户确认远程仓库已存在；
-4. 用户确认后推送到远程仓库（`publish_store_remote`）；
+3. 看 `remote_url`：
+   - 非空：该组件已绑定远程源，**直接沿用这个地址**，不需要再生成候选或让用户选择；
+   - 为空，或用户明确要求根据当前流程 / 脚本重新生成合适的远程仓库名称：以 `https://github.com/biox-dev/` 为前缀生成多个完整仓库地址，用 `ask_user` 让用户选择，并提醒用户确认远程仓库已存在；
+4. 用 `publish_store_remote` 把 store 推送到该地址（工具会自动把地址写入 store 的唯一远程源 `origin`；若原已有地址则**覆盖原地址**）；
 5. 向用户汇报结果。
 
 ---
@@ -28,6 +30,8 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
   - 工作流：`list_project_workflow` 找匹配项。
 - **必须先调用 `get_script` 或 `get_workflow` 查询目标组件**，确认它的 `script_id` / `workflow_id`、
   名称、描述与所属项目（必须是当前激活项目的组件），再进入发布步骤。不要跳过查询直接发布。
+- 同时记住返回的 `remote_url`：它是该组件 store 裸仓库唯一远程源 `origin` 的地址（即已绑定的远程仓库地址）。
+  `remote_url` 为空表示尚未配置远程源，第三步才需要生成候选地址让用户选择。
 - 无法确定用户要发布哪个组件时，用 `ask_user` 让用户选择，不要自行猜测。
 
 ---
@@ -48,12 +52,26 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 ---
 
-## 第三步：生成远程仓库地址并让用户选择
+## 第三步：确定远程仓库地址
 
 > **硬性约束**：平台**不支持自动在远程创建仓库**。用户必须自行确保目标远程仓库已经存在；
 > 仓库不存在、无权限或凭据不可用时推送会失败。不要把「已自动创建仓库」告诉用户。
-> **必须**把生成的完整 git 仓库路径交给用户选择（用 `ask_user`），不得自己挑一个直接发布。
-> 用户确认选择后，才调用 `publish_store_remote` 推送。
+> 选定的地址会在调用 `publish_store_remote` 时**自动写入** store 的唯一远程源 `origin`，
+> 后续再查询该组件时 `get_workflow` / `get_script` 返回的 `remote_url` 就是它，可直接复用。
+
+### 3.0 先看 `remote_url` 与用户意图
+
+- **`remote_url` 非空且用户没有要求更换地址**：说明该组件之前已绑定远程仓库。直接把它作为
+  `publish_store_remote` 的 `url`，**不需要**重新生成候选地址、也不需要 `ask_user` 让用户再选；
+  可直接进入第四步。
+- **`remote_url` 为空**：按下面 3.1 / 3.2 生成 3–5 个完整仓库地址，用 `ask_user` 让用户选择，
+  用户确认后再进入第四步。用户明确指定了完整仓库地址时，直接使用该地址（仍提醒确认仓库已存在）。
+- **用户明确要求根据当前流程 / 脚本修改合适的远程地址名称**（如「换一个合适的远程仓库名」
+  「根据当前流程重新生成仓库地址」「把远程地址改成 xxx」）：即使 `remote_url` 非空，也可以按
+  3.1 / 3.2 重新基于当前流程 / 脚本内容生成多个完整仓库地址，用 `ask_user` 让用户选择，
+  并提醒用户确认新仓库已经存在（新仓库需要用户自行在 GitHub 等平台创建）；
+  用户选定后调用 `publish_store_remote` 会把 store 的唯一远程源 `origin` **覆盖为新地址**并推送，
+  即「重新发布会覆盖原来的地址」。不要声称已自动创建新仓库。
 
 ### 3.1 默认前缀
 
@@ -100,14 +118,16 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 ## 第四步：推送到远程仓库
 
-拿到用户确认选定的完整仓库地址后（用户未确认前不要推送），调用 `publish_store_remote`：
+拿到完整仓库地址后（`remote_url` 非空且用户未要求更换时直接沿用；`remote_url` 为空或用户要求
+重新生成地址时，必须等用户用 `ask_user` 确认选择后），调用 `publish_store_remote`：
 
 - `store_id`：第二步 `publish_workflow` / `publish_script` 返回的 `store_id`；
-- `url`：用户在第三步选定的完整仓库地址（必须是 `<owner>/<repo>` 形态）。
+- `url`：第一步返回的 `remote_url`，或用户在第三步选定的完整仓库地址（必须是 `<owner>/<repo>` 形态）。
 
-工具行为：每个 store 只有一个远程源，名称为 `origin`。工具把 `url` 写成 `origin` 的地址
-（覆盖旧地址并清理遗留的其他 remote），并把 store 当前分支 force push 到 `origin`。
-同一个 `url` 再次发布仍会继续 push（适合「改了组件再发布一次」）。
+工具行为：每个 store 只有一个远程源，名称为 `origin`。工具把 `url` 自动写成 `origin` 的地址
+（若原已有地址会被**覆盖**，并清理遗留的其他 remote），并把 store 当前分支 force push 到 `origin`。
+同一个 `url` 再次发布仍会继续 push（适合「改了组件再发布一次」）；
+传入新地址则会把 `origin` 覆盖为新地址并推送到新仓库（适合用户要求更换远程地址名称）。
 
 返回字段：`store_id`、`url`、`branch`、`published`、`pushed`、`up_to_date`、`message`。
 
@@ -134,10 +154,13 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 
 ## 约束清单
 
-- 必须先 `get_workflow` / `get_script` 查询确认组件，再 `publish_*` 发布到 store；
+- 必须先 `get_workflow` / `get_script` 查询确认组件（并拿到 `remote_url`），再 `publish_*` 发布到 store；
 - 必须先 `publish_*` 拿到 `store_id`，才能 `publish_store_remote`；
-- 默认**直接**以 `https://github.com/biox-dev/` 为前缀，根据脚本或流程内容生成几个完整 git 仓库
-  路径，用 `ask_user` 让用户选择并提醒确认远程仓库已存在，不得自行替用户选定；
+- `remote_url` 非空且用户未要求更换地址时直接沿用该地址调用 `publish_store_remote`，不要重复让用户选择；
+- `remote_url` 为空，或用户明确要求根据当前流程 / 脚本重新生成合适的远程仓库名称时，以
+  `https://github.com/biox-dev/` 为前缀重新生成几个完整 git 仓库路径，用 `ask_user` 让用户选择，
+  并提醒确认远程仓库已存在（新仓库需用户自行创建），不得自行替用户选定；
+- 重新发布到新地址会覆盖 store 原来的 `origin` 地址，需提醒用户确认新远程仓库已创建；
 - 不要声称能自动创建远程仓库；仓库必须由用户事先在远程平台创建好；
 - 组件修改后重新发布：再次 `publish_*`（沿用同一个 store），再 `publish_store_remote`（沿用同一远程
-  地址）即可覆盖更新。
+  地址，即 `remote_url`）即可覆盖更新。

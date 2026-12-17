@@ -832,6 +832,9 @@ type WorkflowDetail struct {
 	Inputs        []any                 `json:"inputs,omitempty"`
 	ReadmeContent string                `json:"readme_content,omitempty"`
 	Scripts       []WorkflowScriptBrief `json:"scripts,omitempty"`
+	// RemoteURL 是该工作流 store 裸仓库唯一远程源 origin 的地址（即已绑定的远程仓库地址）；
+	// 为空表示尚未配置远程源，发布到远程时再选择并写入。
+	RemoteURL string `json:"remote_url,omitempty"`
 }
 
 // WorkflowScriptBrief 是工作流 DAG 引用到的一个脚本。
@@ -1241,6 +1244,9 @@ type ScriptDetail struct {
 	ScriptBrief
 	// ReadmeContent 是 README.md 的正文内容；文件不存在时为空（不视为错误）。
 	ReadmeContent string `json:"readme_content,omitempty"`
+	// RemoteURL 是该脚本 store 裸仓库唯一远程源 origin 的地址（即已绑定的远程仓库地址）；
+	// 为空表示尚未配置远程源，发布到远程时再选择并写入。
+	RemoteURL string `json:"remote_url,omitempty"`
 }
 
 // AnalysisNodeFile 是分析节点产物在 go_file 中的登记记录（get_analysis_node 的 output_files）。

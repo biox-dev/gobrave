@@ -21,6 +21,9 @@ type WorkflowService interface {
 	// 后续废除
 	// GetFormJSONByScriptID(ctx context.Context, scriptID string) ([]any, error)
 	GetWorkflowByID(ctx context.Context, id int64) (*types.Workflow, error)
+	// GetWorkflowDetail 装配工作流详情（记录 + dag_definition / README + store 路径与远程地址 + git 状态），
+	// HTTP GetWorkflowById 与 Agent get_workflow 共用。
+	GetWorkflowDetail(ctx context.Context, id int64) (*types.WorkflowDetail, error)
 	// GetWorkflowVisByID(ctx context.Context, workflowID string) (map[string]any, error)
 	GetWorkflowVisByWorkflow(ctx context.Context, workflow *types.Workflow) (map[string]any, error)
 	// GetWorkflowVisByWorkflowID 按工作流主键（int64）返回可视化 DAG。
@@ -33,6 +36,9 @@ type WorkflowService interface {
 	ExistsWorkflowInProjectByWorkflowID(ctx context.Context, projectID int64, workflowID string) (*types.Workflow, error)
 	PageScript(ctx context.Context, pagination *types.Pagination, query *types.ScriptPageQuery) ([]*types.Script, int64, error)
 	GetScriptByID(ctx context.Context, id int64) (*types.Script, error)
+	// GetScriptDetail 装配脚本详情（记录 + io_schema / README + store 路径与远程地址 + git 状态），
+	// HTTP GetScriptById 与 Agent get_script 共用。
+	GetScriptDetail(ctx context.Context, id int64) (*types.ScriptDetail, error)
 	GetScriptByScriptID(ctx context.Context, projectID int64, scriptID string) (*types.Script, error)
 	ExistsScriptInProjectByScriptID(ctx context.Context, projectID int64, scriptID string) (*types.Script, error)
 	// ScriptToNode 返回可直接添加到工作流 DAG 画布的 script 节点（含唯一 node_id）
