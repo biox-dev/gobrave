@@ -51,7 +51,11 @@ func newBareRepoWithFile(t *testing.T, root, bareName string, files map[string]s
 		t.Fatalf("EnsureGitRepo %s: %v", workDir, err)
 	}
 	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(workDir, name), []byte(content), 0o644); err != nil {
+		target := filepath.Join(workDir, name)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatalf("mkdir for %s: %v", name, err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
 	}

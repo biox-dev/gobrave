@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	stderrs "errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/biox-dev/gobrave/internal/config"
 	apperrors "github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/exportcodec"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -25,8 +28,13 @@ import (
 
 // DownloadStore 从远程 git 仓库下载一个 store。
 //
-// 流程：clone 到临时目录 → 校验 workflow.json / script.json 得到 workflow_id / script_id →
+// 流程：clone 到临时目录 →（目录页地址时只保留 tree/<ref>/<subpath> 子目录内容）→
+// 校验 workflow.json / script.json 得到 workflow_id / script_id →
 // 按 `<baseDir>/store/<store_id>` 目录 push 进 store 裸仓库并落库。
+//
+// 支持普通仓库地址，也支持 GitHub / Gitee / GitLab 的目录页地址
+// （例如 https://github.com/owner/repo/tree/main/script/<script_id>）：
+// 后者只安装该子目录，其余仓库内容与临时目录都会被丢弃。
 func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownloadInput) (*types.StoreDownloadResult, error) {
 	repoURL := strings.TrimSpace(in.URL)
 	if repoURL == "" {
@@ -37,7 +45,7 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("storage base dir is not configured")
 	}
 
-	repoPath, err := utils.RepoPathFromGitURL(repoURL)
+	source, err := utils.ParseRemoteSourceURL(repoURL)
 	if err != nil {
 		return nil, apperrors.NewValidationError("invalid git url").WithDetails(err.Error())
 	}
@@ -47,44 +55,33 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 		return nil, apperrors.NewInternalServerError("failed to prepare store directory").WithDetails(err.Error())
 	}
 
-	// ssh 地址必须显式带凭据（go-git 不会像 OpenSSH 那样自动读默认私钥）；https 地址
-	// 未内嵌凭据时回退到配置的 Personal Access Token。
-	auth, err := utils.ResolveGitAuthWithCredentials(repoURL, s.gitCredentials())
-	if err != nil {
-		return nil, apperrors.NewInternalServerError("failed to resolve git credentials").WithDetails(err.Error())
-	}
-
 	// 先 clone 到临时工作目录，读导出文件得到 workflow_id / script_id 后再确定 store 目录。
 	tmpRoot, err := os.MkdirTemp(storeRoot, ".download-")
 	if err != nil {
 		return nil, apperrors.NewInternalServerError("failed to prepare temporary directory").WithDetails(err.Error())
 	}
 	defer os.RemoveAll(tmpRoot)
-	tmpPath := filepath.Join(tmpRoot, "repo")
 
-	if _, cloneErr := git.PlainCloneContext(ctx, tmpPath, false, &git.CloneOptions{
-		URL:          repoURL,
-		Auth:         auth,
-		ProxyOptions: s.proxySettings().GitProxyOptions(repoURL),
-	}); cloneErr != nil {
-		return nil, apperrors.NewInternalServerError("git clone failed").WithDetails(cloneErr.Error())
+	workspaceDir, err := s.materializeRemoteSource(ctx, tmpRoot, source, "clone "+repoURL)
+	if err != nil {
+		return nil, err
 	}
 
-	// 根据 clone 出来的仓库内容自动识别 store_type：
+	// 根据导出文件内容自动识别 store_type：
 	// 存在合法的 workflow.json 判定为 workflow，否则按合法的 script.json 判定为 script。
-	storeType, detectErr := detectStoreType(tmpPath)
+	storeType, detectErr := detectStoreType(workspaceDir)
 	if detectErr != nil {
 		return nil, apperrors.NewValidationError("repository content is neither a workflow nor a script store").WithDetails(detectErr.Error())
 	}
 
 	item := &types.Store{
 		StoreType: storeType,
-		Name:      repoPath,
+		Name:      source.RepoPath,
 		Tags:      datatypes.JSON([]byte("[]")),
 	}
 
 	// 校验仓库内容是否符合 store_type 的规范，并回填 StoreID 等元数据。
-	if err := hydrateStoreMetadata(tmpPath, item); err != nil {
+	if err := hydrateStoreMetadata(workspaceDir, item); err != nil {
 		return nil, apperrors.NewValidationError("repository content does not match store_type").WithDetails(err.Error())
 	}
 	storeID := strings.TrimSpace(item.StoreID)
@@ -108,12 +105,13 @@ func (s *storeService) DownloadStore(ctx context.Context, in types.StoreDownload
 	if _, repoErr := utils.EnsureBareGitRepo(storePath); repoErr != nil {
 		return nil, apperrors.NewInternalServerError("failed to prepare store git repository").WithDetails(repoErr.Error())
 	}
-	if _, pushErr := utils.PushDirToRepo(ctx, tmpPath, storePath); pushErr != nil {
+	if _, pushErr := utils.PushDirToRepo(ctx, workspaceDir, storePath); pushErr != nil {
 		_ = os.RemoveAll(storePath)
 		return nil, apperrors.NewInternalServerError("failed to publish repository to store").WithDetails(pushErr.Error())
 	}
-	// 唯一远程源 origin 指向下载源，供 ReDownloadStore 检查更新。
-	if _, err := utils.SetStoreRemoteURL(storePath, repoURL); err != nil {
+	// 唯一远程源 origin 指向原始下载源，供 ReDownloadStore 检查更新。
+	// 目录页地址也原样保留：ReDownloadStore 会再次解析出 ref / subpath 后重新抽取。
+	if _, err := utils.SetStoreRemoteURL(storePath, source.OriginalURL); err != nil {
 		_ = os.RemoveAll(storePath)
 		return nil, apperrors.NewInternalServerError("failed to configure store remote").WithDetails(err.Error())
 	}
@@ -157,8 +155,14 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64) (*typ
 	}
 
 	// 系统只操作唯一远程源 origin；未配置时直接返回 400，而不是让 go-git 报底层错误。
-	if utils.ReadStoreRemoteURL(targetPath) == "" {
+	remoteURL := utils.ReadStoreRemoteURL(targetPath)
+	if remoteURL == "" {
 		return nil, apperrors.NewValidationError("store repository has no origin remote: nothing to update from")
+	}
+
+	// 目录页地址（/tree/<ref>[/<subpath>]）不能直接 fetch，需要重新 clone 并只抽取对应子目录。
+	if source, parseErr := utils.ParseRemoteSourceURL(remoteURL); parseErr == nil && source.IsTreeSource() {
+		return s.reDownloadStoreFromTreeSource(ctx, item, targetPath, source)
 	}
 
 	pullErr := utils.FetchBareRepoFromRemote(ctx, targetPath, s.proxySettings(), s.gitCredentials())
@@ -192,6 +196,265 @@ func (s *storeService) ReDownloadStore(ctx context.Context, storeID int64) (*typ
 		StoreID:  item.ID,
 		UpToDate: upToDate,
 	}, nil
+}
+
+// materializeRemoteSource 把远程来源整理成一个「只有一个提交」的临时工作区：
+//
+//   - clone source.CloneURL 到 tmpRoot/repo；
+//   - 按 source.Ref 检出分支 / tag / 提交（为空则用默认分支）；
+//   - source.SubPath 非空时只取该子目录内容（其余仓库内容不进入工作区）；
+//   - 把内容复制到 tmpRoot/workspace（丢弃上游 .git 与历史）后重新 init + commit。
+//
+// 这样无论是仓库根还是 tree 子目录，产出的工作区都与本地 publish 的 store 同形态。
+func (s *storeService) materializeRemoteSource(ctx context.Context, tmpRoot string, source *utils.RemoteSource, commitMessage string) (string, error) {
+	if source == nil {
+		return "", apperrors.NewValidationError("url is required")
+	}
+
+	// ssh 地址必须显式带凭据（go-git 不会像 OpenSSH 那样自动读默认私钥）；https 地址
+	// 未内嵌凭据时回退到配置的 Personal Access Token。
+	auth, err := utils.ResolveGitAuthWithCredentials(source.CloneURL, s.gitCredentials())
+	if err != nil {
+		return "", apperrors.NewInternalServerError("failed to resolve git credentials").WithDetails(err.Error())
+	}
+
+	clonePath := filepath.Join(tmpRoot, "repo")
+	if _, cloneErr := git.PlainCloneContext(ctx, clonePath, false, &git.CloneOptions{
+		URL:          source.CloneURL,
+		Auth:         auth,
+		ProxyOptions: s.proxySettings().GitProxyOptions(source.CloneURL),
+	}); cloneErr != nil {
+		return "", apperrors.NewInternalServerError("git clone failed").WithDetails(cloneErr.Error())
+	}
+
+	if checkoutErr := checkoutGitRef(clonePath, source.Ref); checkoutErr != nil {
+		return "", apperrors.NewValidationError("failed to checkout reference").WithDetails(checkoutErr.Error())
+	}
+
+	contentDir := clonePath
+	if source.SubPath != "" {
+		subDir, pathErr := utils.SafePathUnderBase(clonePath, filepath.Join(clonePath, filepath.FromSlash(source.SubPath)))
+		if pathErr != nil {
+			return "", apperrors.NewValidationError("invalid repository sub path").WithDetails(pathErr.Error())
+		}
+		info, statErr := os.Stat(subDir)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return "", apperrors.NewValidationError("path not found in repository").WithDetails(source.SubPath)
+			}
+			return "", apperrors.NewInternalServerError("failed to inspect repository path").WithDetails(statErr.Error())
+		}
+		if !info.IsDir() {
+			return "", apperrors.NewValidationError("repository path is not a directory").WithDetails(source.SubPath)
+		}
+		contentDir = subDir
+	}
+
+	workspaceDir := filepath.Join(tmpRoot, "workspace")
+	if copyErr := copyStoreDirContents(contentDir, workspaceDir); copyErr != nil {
+		return "", apperrors.NewInternalServerError("failed to prepare workspace").WithDetails(copyErr.Error())
+	}
+
+	repo, repoErr := utils.EnsureGitRepo(workspaceDir)
+	if repoErr != nil {
+		return "", apperrors.NewInternalServerError("failed to init workspace repository").WithDetails(repoErr.Error())
+	}
+	name, email := config.ResolveGitIdentity(s.cfg)
+	if _, commitErr := utils.CommitAll(repo, commitMessage, utils.GitIdentity{Name: name, Email: email}); commitErr != nil {
+		return "", apperrors.NewInternalServerError("failed to commit workspace").WithDetails(commitErr.Error())
+	}
+
+	return workspaceDir, nil
+}
+
+// reDownloadStoreFromTreeSource 从目录页来源重新抽取内容并更新 store 裸仓库。
+//
+// 与普通 fetch 路径的区别：来源带 ref / subpath，不能直接拉分支，需要重新 clone 上游、
+// 抽取子目录、生成快照提交后再 force push 回 store；内容与 store 当前 HEAD 一致时
+// 返回 up_to_date=true 且不产生新提交。
+func (s *storeService) reDownloadStoreFromTreeSource(ctx context.Context, item *types.Store, targetPath string, source *utils.RemoteSource) (*types.StoreReDownloadResult, error) {
+	tmpRoot, err := os.MkdirTemp(filepath.Dir(targetPath), ".redownload-")
+	if err != nil {
+		return nil, apperrors.NewInternalServerError("failed to prepare temporary directory").WithDetails(err.Error())
+	}
+	defer os.RemoveAll(tmpRoot)
+
+	workspaceDir, err := s.materializeRemoteSource(ctx, tmpRoot, source, "sync "+source.OriginalURL)
+	if err != nil {
+		item.Log = err.Error()
+		if updateErr := s.UpdateStore(ctx, item); updateErr != nil {
+			return nil, apperrors.NewInternalServerError("failed to download store source and failed to update store info").WithDetails(fmt.Sprintf("download err: %v; update err: %v", err, updateErr))
+		}
+		return nil, err
+	}
+
+	upToDate, cmpErr := sameRepoTree(workspaceDir, targetPath)
+	if cmpErr != nil {
+		return nil, apperrors.NewInternalServerError("failed to compare store content").WithDetails(cmpErr.Error())
+	}
+	if !upToDate {
+		if _, pushErr := utils.PushDirToRepo(ctx, workspaceDir, targetPath); pushErr != nil {
+			item.Log = pushErr.Error()
+			if updateErr := s.UpdateStore(ctx, item); updateErr != nil {
+				return nil, apperrors.NewInternalServerError("failed to publish repository to store and failed to update store info").WithDetails(fmt.Sprintf("push err: %v; update err: %v", pushErr, updateErr))
+			}
+			return nil, apperrors.NewInternalServerError("failed to publish repository to store").WithDetails(pushErr.Error())
+		}
+	}
+
+	if metadataErr := hydrateStoreMetadata(targetPath, item); metadataErr != nil {
+		item.Log = metadataErr.Error()
+		if updateErr := s.UpdateStore(ctx, item); updateErr != nil {
+			return nil, apperrors.NewInternalServerError("failed to parse store metadata and failed to update store info").WithDetails(fmt.Sprintf("metadata err: %v; update err: %v", metadataErr, updateErr))
+		}
+		return nil, apperrors.NewInternalServerError("failed to parse store metadata").WithDetails(metadataErr.Error())
+	}
+
+	if upToDate {
+		item.Log = "already up to date"
+	} else {
+		item.Log = "pull completed"
+	}
+	if err := s.UpdateStore(ctx, item); err != nil {
+		return nil, storeOpDataError(err, "failed to update store")
+	}
+
+	return &types.StoreReDownloadResult{
+		StoreID:  item.ID,
+		UpToDate: upToDate,
+	}, nil
+}
+
+// checkoutGitRef 把工作区检出到指定分支 / tag / 提交；ref 为空时保持默认分支。
+func checkoutGitRef(repoPath, ref string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+
+	repo, err := git.PlainOpen(repoPath)
+	if err != nil {
+		return err
+	}
+	wt, err := repo.Worktree()
+	if err != nil {
+		return err
+	}
+
+	if _, err := repo.Reference(plumbing.NewBranchReferenceName(ref), true); err == nil {
+		return wt.Checkout(&git.CheckoutOptions{
+			Branch: plumbing.NewBranchReferenceName(ref),
+			Force:  true,
+		})
+	}
+	if tagRef, err := repo.Reference(plumbing.NewTagReferenceName(ref), true); err == nil {
+		hash := tagRef.Hash()
+		if tagObj, tagErr := repo.TagObject(hash); tagErr == nil {
+			hash = tagObj.Target
+		}
+		return wt.Checkout(&git.CheckoutOptions{Hash: hash, Force: true})
+	}
+
+	hash, revErr := repo.ResolveRevision(plumbing.Revision(ref))
+	if revErr != nil {
+		return fmt.Errorf("reference %q not found: %w", ref, revErr)
+	}
+	return wt.Checkout(&git.CheckoutOptions{Hash: *hash, Force: true})
+}
+
+// sameRepoTree 判断两个仓库 HEAD 提交的 tree 是否完全一致（文件内容、路径与权限）。
+func sameRepoTree(a, b string) (bool, error) {
+	hashA, err := repoHeadTreeHash(a)
+	if err != nil {
+		return false, err
+	}
+	hashB, err := repoHeadTreeHash(b)
+	if err != nil {
+		return false, err
+	}
+	return hashA == hashB, nil
+}
+
+// repoHeadTreeHash 返回仓库 HEAD 提交的 tree hash。
+func repoHeadTreeHash(repoPath string) (plumbing.Hash, error) {
+	repo, err := git.PlainOpen(repoPath)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	commit, err := repo.CommitObject(head.Hash())
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return tree.Hash, nil
+}
+
+// copyStoreDirContents 把 srcDir 下的内容递归复制到 dstDir（忽略任意层级的 .git 目录），
+// 保留文件权限位与符号链接。
+func copyStoreDirContents(srcDir, dstDir string) error {
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".git" {
+			continue
+		}
+		srcPath := filepath.Join(srcDir, entry.Name())
+		dstPath := filepath.Join(dstDir, entry.Name())
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, linkErr := os.Readlink(srcPath)
+			if linkErr != nil {
+				return linkErr
+			}
+			if symlinkErr := os.Symlink(target, dstPath); symlinkErr != nil {
+				return symlinkErr
+			}
+		case info.IsDir():
+			if dirErr := copyStoreDirContents(srcPath, dstPath); dirErr != nil {
+				return dirErr
+			}
+		default:
+			if fileErr := copyStoreFile(srcPath, dstPath, info.Mode().Perm()); fileErr != nil {
+				return fileErr
+			}
+		}
+	}
+	return nil
+}
+
+// copyStoreFile 复制单个普通文件并保留权限位。
+func copyStoreFile(srcPath, dstPath string, perm os.FileMode) error {
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	if _, copyErr := io.Copy(dst, src); copyErr != nil {
+		_ = dst.Close()
+		return copyErr
+	}
+	return dst.Close()
 }
 
 // proxySettings 返回配置中的出站代理设置；cfg 或 proxy 段缺失时为直连。
