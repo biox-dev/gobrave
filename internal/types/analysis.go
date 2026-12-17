@@ -304,6 +304,8 @@ const (
 	SchedulerModeDag = "dag"
 	// SchedulerModeDynamic 是动态物化调度器（internal/dag/scheduler/dynamic）。
 	SchedulerModeDynamic = "dynamic"
+	// SchedulerModeDynamic2 是重构版动态物化调度器（internal/dag/scheduler/dynamic2）。
+	SchedulerModeDynamic2 = "dynamic2"
 	// SchedulerModeDataflow 是数据流调度器（internal/dag/scheduler/dataflow）。
 	SchedulerModeDataflow = "dataflow"
 )
@@ -335,6 +337,8 @@ func NormalizeSchedulerMode(mode string) string {
 	switch strings.TrimSpace(strings.ToLower(mode)) {
 	case SchedulerModeDynamic, "dynamic_v2":
 		return SchedulerModeDynamic
+	case SchedulerModeDynamic2:
+		return SchedulerModeDynamic2
 	case SchedulerModeDataflow, "dataflow_v3":
 		return SchedulerModeDataflow
 	default:

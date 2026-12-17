@@ -1,4 +1,4 @@
-package orchestratorv2
+package dynamic2
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
-	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	"github.com/biox-dev/gobrave/internal/logger"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -34,7 +33,7 @@ type runExecution struct {
 //	prepare  -> reset cached rows, persist edges, seed dependency state
 //	schedule -> materialize ready templates, claim + dispatch ready nodes
 //	wait     -> react to runtime events, stop flags and the watchdog ticker
-func (o *Orchestrator) execute(ctx context.Context, analysisID int64, graph *Graph) error {
+func (o *Orchestrator) execute(ctx context.Context, analysisID int64, graph *Graph, resume bool) error {
 	analysis, err := o.repo.GetAnalysisByID(ctx, analysisID)
 	if err != nil {
 		return fmt.Errorf("load analysis failed: %w", err)
@@ -43,8 +42,12 @@ func (o *Orchestrator) execute(ctx context.Context, analysisID int64, graph *Gra
 		return fmt.Errorf("analysis %d not found", analysisID)
 	}
 
-	if err := o.resetForRerun(ctx, analysis); err != nil {
-		return err
+	// A resumed run must keep the rows left by the crashed process: resetting a
+	// rerun_all analysis here would turn a restart into a full rerun.
+	if !resume {
+		if err := o.resetForRerun(ctx, analysis); err != nil {
+			return err
+		}
 	}
 	if err := o.persistEdges(ctx, graph); err != nil {
 		return err
@@ -125,15 +128,6 @@ func (o *Orchestrator) newRunExecution(ctx context.Context, analysis *types.Anal
 	tracker := NewDependencyTracker(graph)
 	tracker.Seed(existing)
 
-	preparer := prepare.NewFileSystemNodeRuntimePreparer(
-		o.repo,
-		o.workflowRepo,
-		o.projectRepo,
-		o.workflowService,
-		o.cfg,
-		o.runScriptBuilders,
-	)
-
 	return &runExecution{
 		analysis: analysis,
 		graph:    graph,
@@ -145,7 +139,7 @@ func (o *Orchestrator) newRunExecution(ctx context.Context, analysis *types.Anal
 			Graph:         graph,
 			Tracker:       tracker,
 			Builder:       NewNodeBuilder(),
-			Fingerprinter: NewPreparerFingerprinter(preparer),
+			Fingerprinter: o.fingerprinter,
 			Policies:      o.opts.CachePolicies,
 			Existing:      existing,
 		}),
@@ -169,9 +163,9 @@ func (o *Orchestrator) consumeEvent(ctx context.Context, exec *runExecution, evt
 	case dagruntime.EventNodeFailed:
 		if node, ok := exec.reconciler.Known(nodeID); ok && o.opts.Retry.ShouldRetry(node) {
 			if err := exec.reconciler.ScheduleRetry(ctx, node); err != nil {
-				logger.Warnf(ctx, "[DagOrchestratorV2] schedule retry failed, analysis_id=%d node_id=%s err=%v", evt.AnalysisID, nodeID, err)
+				logger.Warnf(ctx, "[Dynamic2DagOrchestrator] schedule retry failed, analysis_id=%d node_id=%s err=%v", evt.AnalysisID, nodeID, err)
 			} else {
-				logger.Infof(ctx, "[DagOrchestratorV2] retrying node, analysis_id=%d node_id=%s attempt=%d/%d",
+				logger.Infof(ctx, "[Dynamic2DagOrchestrator] retrying node, analysis_id=%d node_id=%s attempt=%d/%d",
 					evt.AnalysisID, nodeID, node.Retry, node.MaxRetry)
 				return nil
 			}
@@ -202,7 +196,7 @@ func (o *Orchestrator) dispatchReady(
 			return nil
 		}
 		if !pool.Enqueue(node.ID) {
-			logger.Warnf(ctx, "[DagOrchestratorV2] worker queue rejected node, analysis_id=%d node_id=%s", analysisID, node.NodeID)
+			logger.Warnf(ctx, "[Dynamic2DagOrchestrator] worker queue rejected node, analysis_id=%d node_id=%s", analysisID, node.NodeID)
 			return nil
 		}
 		o.publisher.PublishNode(dagruntime.EventNodeSubmitted, analysisID, node.NodeID, node.ID)

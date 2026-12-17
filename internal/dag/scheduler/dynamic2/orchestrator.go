@@ -1,4 +1,4 @@
-package orchestratorv2
+package dynamic2
 
 import (
 	"context"
@@ -7,12 +7,9 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/compiler"
-	"github.com/biox-dev/gobrave/internal/config"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
-	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	"github.com/biox-dev/gobrave/internal/event"
 	"github.com/biox-dev/gobrave/internal/logger"
-	"github.com/biox-dev/gobrave/internal/manager"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
@@ -20,27 +17,27 @@ import (
 // Dependencies is the explicit dependency set of the orchestrator.
 //
 // It exists so the package can be constructed from a DI container (see
-// NewDynamicDagOrchestratorV2) as well as from tests, without a 10-argument
-// positional constructor.
+// NewDynamic2DagOrchestrator) as well as from tests, without a long positional
+// constructor.
 type Dependencies struct {
 	// Analyses owns analysis / analysis_node / analysis_edge persistence.
 	Analyses interfaces.AnalysisRepository
 	// Workflows resolves script metadata.
 	Workflows interfaces.WorkflowRepository
-	// WorkflowService resolves script files for the runtime preparer.
+	// WorkflowService rebuilds the DAG definition during crash recovery.
 	WorkflowService interfaces.WorkflowService
-	// Containers is reserved for future node/container lifecycle work.
+	// Containers reports live node containers during crash recovery.
 	Containers interfaces.ContainerRepository
-	// ContainerManager is reserved for future node/container lifecycle work.
-	ContainerManager *manager.ContainerManager
-	// Projects resolves project metadata for the runtime preparer.
-	Projects interfaces.ProjectRepository
-	// RunScriptBuilders generates run scripts per script type.
-	RunScriptBuilders *prepare.RunScriptBuilderRegistry
 	// Dispatcher executes a single claimed node.
 	Dispatcher *dagruntime.NodeDispatcher
-	// Config provides storage roots and runtime options.
-	Config *config.Config
+	// Fingerprinter is the shared artifact fingerprinter defined in
+	// internal/dag/fingerprint.go.
+	Fingerprinter dagruntime.NodeArtifactFingerprinter
+	// Registry is the process-wide running registry shared by every scheduler.
+	Registry *dagruntime.RunningRegistry
+	// CompletionHub wakes WaitForAnalysis callers after the terminal status is
+	// persisted.
+	CompletionHub *dagruntime.AnalysisCompletionHub
 	// Bus is the shared runtime event bus.
 	Bus event.Bus
 }
@@ -51,51 +48,49 @@ type Dependencies struct {
 // use: every run owns its own execution state, while the lease, event bridge
 // and running registry are shared.
 type Orchestrator struct {
-	repo              interfaces.AnalysisRepository
-	workflowRepo      interfaces.WorkflowRepository
-	workflowService   interfaces.WorkflowService
-	containerRepo     interfaces.ContainerRepository
-	containerMgr      *manager.ContainerManager
-	projectRepo       interfaces.ProjectRepository
-	runScriptBuilders *prepare.RunScriptBuilderRegistry
-	dispatcher        *dagruntime.NodeDispatcher
-	cfg               *config.Config
+	repo            interfaces.AnalysisRepository
+	workflowRepo    interfaces.WorkflowRepository
+	workflowService interfaces.WorkflowService
+	containerRepo   interfaces.ContainerRepository
+	dispatcher      *dagruntime.NodeDispatcher
+	fingerprinter   dagruntime.NodeArtifactFingerprinter
+	nodeStopper     *dagruntime.NodeStopSweeper
 
-	opts      Options
-	lease     LeaseKeeper
-	events    *EventBridge
-	publisher *Publisher
-	registry  *dagruntime.RunningRegistry
+	opts        Options
+	lease       LeaseKeeper
+	events      *EventBridge
+	publisher   *Publisher
+	registry    *dagruntime.RunningRegistry
+	completions *dagruntime.AnalysisCompletionWaiter
 }
 
-// NewDynamicDagOrchestratorV2 is the DI entry point registered by the
+// Compile-time proof that the orchestrator satisfies the shared scheduler
+// contract registered in internal/dag/scheduler.Registry.
+var _ interfaces.DagOrchestrator = (*Orchestrator)(nil)
+
+// NewDynamic2DagOrchestrator is the DI entry point registered by the
 // application container.
-//
-// The signature intentionally matches the legacy service-level constructor so
-// container wiring is a one-line replacement.
-func NewDynamicDagOrchestratorV2(
+func NewDynamic2DagOrchestrator(
 	repo interfaces.AnalysisRepository,
 	workflowRepo interfaces.WorkflowRepository,
 	workflowService interfaces.WorkflowService,
 	containerRepo interfaces.ContainerRepository,
-	containerMgr *manager.ContainerManager,
-	projectRepo interfaces.ProjectRepository,
-	runScriptBuilders *prepare.RunScriptBuilderRegistry,
 	dispatcher *dagruntime.NodeDispatcher,
-	cfg *config.Config,
+	fingerprinter dagruntime.NodeArtifactFingerprinter,
+	registry *dagruntime.RunningRegistry,
 	bus event.Bus,
-) *Orchestrator {
+	completionHub *dagruntime.AnalysisCompletionHub,
+) interfaces.DagOrchestrator {
 	return New(Dependencies{
-		Analyses:          repo,
-		Workflows:         workflowRepo,
-		WorkflowService:   workflowService,
-		Containers:        containerRepo,
-		ContainerManager:  containerMgr,
-		Projects:          projectRepo,
-		RunScriptBuilders: runScriptBuilders,
-		Dispatcher:        dispatcher,
-		Config:            cfg,
-		Bus:               bus,
+		Analyses:        repo,
+		Workflows:       workflowRepo,
+		WorkflowService: workflowService,
+		Containers:      containerRepo,
+		Dispatcher:      dispatcher,
+		Fingerprinter:   fingerprinter,
+		Registry:        registry,
+		CompletionHub:   completionHub,
+		Bus:             bus,
 	})
 }
 
@@ -105,34 +100,48 @@ func New(deps Dependencies, opts ...Option) *Orchestrator {
 	resolved.apply(opts...)
 	resolved = resolved.normalise()
 
+	registry := deps.Registry
+	if registry == nil {
+		registry = dagruntime.NewRunningRegistry()
+	}
+
 	return &Orchestrator{
-		repo:              deps.Analyses,
-		workflowRepo:      deps.Workflows,
-		workflowService:   deps.WorkflowService,
-		containerRepo:     deps.Containers,
-		containerMgr:      deps.ContainerManager,
-		projectRepo:       deps.Projects,
-		runScriptBuilders: deps.RunScriptBuilders,
-		dispatcher:        deps.Dispatcher,
-		cfg:               deps.Config,
-		opts:              resolved,
-		lease:             NewRepositoryLease(deps.Analyses, resolved.LeaseTTL, resolved.HeartbeatInterval),
-		events:            NewEventBridge(deps.Bus),
-		publisher:         NewPublisher(deps.Bus),
-		registry:          dagruntime.NewRunningRegistry(),
+		repo:            deps.Analyses,
+		workflowRepo:    deps.Workflows,
+		workflowService: deps.WorkflowService,
+		containerRepo:   deps.Containers,
+		dispatcher:      deps.Dispatcher,
+		fingerprinter:   deps.Fingerprinter,
+		nodeStopper:     dagruntime.NewNodeStopSweeper(deps.Analyses, deps.Dispatcher, deps.Containers),
+		opts:            resolved,
+		lease:           NewRepositoryLease(deps.Analyses, resolved.LeaseTTL, resolved.HeartbeatInterval),
+		events:          NewEventBridge(deps.Bus),
+		publisher:       NewPublisher(deps.Bus),
+		registry:        registry,
+		completions:     dagruntime.NewAnalysisCompletionWaiter(deps.CompletionHub, deps.Analyses),
 	}
 }
 
-// StartAsyncV2 compiles the workflow and starts the scheduling loop in the
-// background, returning as soon as the run has been accepted.
+// StartAsync implements interfaces.DagOrchestrator: it compiles the workflow
+// and starts the scheduling loop in the background.
 //
 // Duplicate submissions are absorbed: an in-process run or a live cross
-// instance lease makes the call a no-op, matching the legacy behaviour.
-func (o *Orchestrator) StartAsyncV2(
+// instance lease makes the call a no-op.
+func (o *Orchestrator) StartAsync(
 	ctx context.Context,
 	analysisID int64,
 	parseAnalysisResult map[string]any,
 	dagDefinition map[string]any,
+) error {
+	return o.startAsync(ctx, analysisID, parseAnalysisResult, dagDefinition, false)
+}
+
+func (o *Orchestrator) startAsync(
+	ctx context.Context,
+	analysisID int64,
+	parseAnalysisResult map[string]any,
+	dagDefinition map[string]any,
+	resume bool,
 ) error {
 	if analysisID <= 0 {
 		return fmt.Errorf("analysis_id is required")
@@ -150,6 +159,13 @@ func (o *Orchestrator) StartAsyncV2(
 		return nil
 	}
 
+	if resume {
+		if err := o.prepareNodesForResume(ctx, analysisID); err != nil {
+			o.failSubmission(analysisID, err)
+			return fmt.Errorf("prepare nodes for resume failed: %w", err)
+		}
+	}
+
 	graph, err := compileGraph(analysisID, parseAnalysisResult, o.analysisRequestParam(ctx, analysisID), dagDefinition)
 	if err != nil {
 		o.failSubmission(analysisID, err)
@@ -159,7 +175,7 @@ func (o *Orchestrator) StartAsyncV2(
 	runCtx, cancel := context.WithCancel(context.Background())
 	o.registry.Register(&dagruntime.RunningEntry{
 		AnalysisID:     analysisID,
-		TaskName:       fmt.Sprintf("dag-v2-run-%d", analysisID),
+		TaskName:       fmt.Sprintf("dag-dynamic2-run-%d", analysisID),
 		MaxConcurrency: o.opts.Workers,
 		QueueSize:      o.opts.ReadyQueueSize,
 		PollIntervalMs: o.opts.StopCheckInterval.Milliseconds(),
@@ -167,7 +183,7 @@ func (o *Orchestrator) StartAsyncV2(
 		Cancel:         cancel,
 	})
 
-	go o.supervise(runCtx, cancel, analysisID, graph)
+	go o.supervise(runCtx, cancel, analysisID, graph, resume)
 	return nil
 }
 
@@ -205,19 +221,9 @@ func (o *Orchestrator) RequestStop(analysisID int64) bool {
 	return o.registry.RequestStop(analysisID)
 }
 
-// RecoverRunningAnalyses satisfies the dynamic scheduler contract.
-//
-// This implementation is not registered in the DI container, so it never persists
-// scheduler_mode = dynamic_v2 and owns no analyses to recover. Recovery is served by
-// the wired orchestrator in internal/dag/dag_orchestrator_v2 (see its recovery_v2.go),
-// which the container recovery loop dispatches to by scheduler_mode.
-func (o *Orchestrator) RecoverRunningAnalyses(_ context.Context, _ *types.AnalysisWorkflow) (bool, error) {
-	return false, nil
-}
-
 // supervise owns the run lifecycle: lease heartbeat, terminal status
 // resolution, runtime events and persistence of the final job status.
-func (o *Orchestrator) supervise(runCtx context.Context, cancel context.CancelFunc, analysisID int64, graph *Graph) {
+func (o *Orchestrator) supervise(runCtx context.Context, cancel context.CancelFunc, analysisID int64, graph *Graph, resume bool) {
 	defer cancel()
 
 	heartbeatStop := make(chan struct{})
@@ -228,13 +234,13 @@ func (o *Orchestrator) supervise(runCtx context.Context, cancel context.CancelFu
 
 	status := types.AnalysisStatusFinished
 	var runErr error
-	switch err := o.execute(runCtx, analysisID, graph); {
+	switch err := o.execute(runCtx, analysisID, graph, resume); {
 	case errors.Is(err, errRunStopped):
 		status = types.AnalysisStatusStopped
 	case err != nil:
 		status = types.AnalysisStatusFailed
 		runErr = err
-		logger.Warnf(context.Background(), "[DagOrchestratorV2] run failed, analysis_id=%d err=%v", analysisID, err)
+		logger.Warnf(context.Background(), "[Dynamic2DagOrchestrator] run failed, analysis_id=%d err=%v", analysisID, err)
 	}
 	if o.registry.IsStopping(analysisID) {
 		// An explicit in-process stop request wins over the loop result.
@@ -245,6 +251,7 @@ func (o *Orchestrator) supervise(runCtx context.Context, cancel context.CancelFu
 	o.registry.MarkFinished(analysisID, status)
 	o.publishTerminalStatus(analysisID, status, runErr)
 	o.persistJobStatus(analysisID, status)
+	o.completions.Notify(analysisID, status)
 }
 
 // publishTerminalStatus emits dag.completed or dag.failed and notifies users.
@@ -269,7 +276,7 @@ func (o *Orchestrator) persistJobStatus(analysisID int64, status string) {
 		"job_status": status,
 		"updated_at": time.Now().UTC(),
 	}); err != nil {
-		logger.Warnf(context.Background(), "[DagOrchestratorV2] persist job status failed, analysis_id=%d status=%s err=%v", analysisID, status, err)
+		logger.Warnf(context.Background(), "[Dynamic2DagOrchestrator] persist job status failed, analysis_id=%d status=%s err=%v", analysisID, status, err)
 	}
 }
 
@@ -279,7 +286,7 @@ func (o *Orchestrator) failSubmission(analysisID int64, cause error) {
 		"job_status": types.AnalysisStatusFailed,
 		"updated_at": time.Now().UTC(),
 	}); err != nil {
-		logger.Warnf(context.Background(), "[DagOrchestratorV2] persist failed job status failed, analysis_id=%d err=%v", analysisID, err)
+		logger.Warnf(context.Background(), "[Dynamic2DagOrchestrator] persist failed job status failed, analysis_id=%d err=%v", analysisID, err)
 	}
 	o.publisher.PublishDag(dagruntime.EventDagFailed, analysisID, map[string]any{"reason": cause.Error()})
 }

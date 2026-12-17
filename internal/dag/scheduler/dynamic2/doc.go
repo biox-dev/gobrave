@@ -1,15 +1,15 @@
-// Package orchestratorv2 implements the dynamic (Nextflow-like) DAG scheduler
-// used by gobrave analyses.
+// Package dynamic2 implements the refactored dynamic (Nextflow-like) DAG
+// scheduler used by gobrave analyses.
 //
 // # Why a separate package
 //
 // The previous implementation lived in a single
 // internal/application/service/dag_orchestrator_v2.go file that mixed graph
 // compilation, persistence, cache policy, dispatch and lifecycle concerns.
-// This package keeps the exact same public contract
-// (the dynamic scheduler contract) and the exact same DI constructor
-// signature, but splits the scheduler into small, single-responsibility
-// collaborators that can be unit tested and replaced independently.
+// This package keeps the same scheduler contract (interfaces.DagOrchestrator)
+// and splits the scheduler into small, single-responsibility collaborators that
+// can be unit tested and replaced independently. It is registered under the
+// "dynamic2" scheduler mode.
 //
 // # Scheduling model
 //
@@ -40,4 +40,4 @@
 // All extension points are injected through Dependencies plus functional
 // Options, so new behaviour (extra cache policies, retry strategies, stronger
 // leases) can be added without touching the run loop.
-package orchestratorv2
+package dynamic2

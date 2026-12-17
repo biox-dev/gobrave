@@ -50,6 +50,7 @@ import (
 	schedulerdag "github.com/biox-dev/gobrave/internal/dag/scheduler/dag"
 	schedulerdataflow "github.com/biox-dev/gobrave/internal/dag/scheduler/dataflow"
 	schedulerdynamic "github.com/biox-dev/gobrave/internal/dag/scheduler/dynamic"
+	schedulerdynamic2 "github.com/biox-dev/gobrave/internal/dag/scheduler/dynamic2"
 	"github.com/biox-dev/gobrave/internal/event"
 	"github.com/biox-dev/gobrave/internal/exportcodec"
 	exportcodecv1 "github.com/biox-dev/gobrave/internal/exportcodec/v1"
@@ -1146,6 +1147,9 @@ func newSchedulerRegistry(
 	))
 	registry.Register(schedulerdynamic.NewDynamicDagOrchestratorV2(
 		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser, completionHub,
+	))
+	registry.Register(schedulerdynamic2.NewDynamic2DagOrchestrator(
+		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, bus, completionHub,
 	))
 	registry.Register(schedulerdataflow.NewDataflowDagOrchestratorV3(
 		repo, workflowRepo, workflowService, containerRepo, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser, completionHub,

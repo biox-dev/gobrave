@@ -1,4 +1,4 @@
-package orchestratorv2
+package dynamic2
 
 import (
 	"context"
@@ -25,7 +25,7 @@ type ReconcilerDeps struct {
 	// Builder assembles analysis node rows.
 	Builder *NodeBuilder
 	// Fingerprinter computes run script / params digests for cache decisions.
-	Fingerprinter Fingerprinter
+	Fingerprinter dagruntime.NodeArtifactFingerprinter
 	// Policies resolves cache strategies per analysis cache type.
 	Policies *CachePolicyRegistry
 	// Existing is the node set already persisted for this analysis.
@@ -44,7 +44,7 @@ type Reconciler struct {
 	graph         *Graph
 	tracker       *DependencyTracker
 	builder       *NodeBuilder
-	fingerprinter Fingerprinter
+	fingerprinter dagruntime.NodeArtifactFingerprinter
 	policies      *CachePolicyRegistry
 
 	known        map[string]*types.AnalysisNode
