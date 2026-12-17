@@ -387,6 +387,12 @@ func RegisterAnalysisRoutes(r *gin.RouterGroup, handler *handler.AnalysisHandler
 	r.POST("/analysis/:analysisNodeId/script-file", handler.UpdateAnalysisNodeScriptFile)
 	// 节点指纹对比：调用 PreparerFingerprinter 重新计算 script_md5 / params_md5 / io_schema_md5。
 	r.GET("/analysis/:analysisNodeId/fingerprint", handler.GetAnalysisNodeFingerprint)
+	// 手动节点缓存 / 缓存失效：cache=true 写入三个摘要，cache=false 清空三个摘要。
+	r.POST("/analysis/:analysisNodeId/cache", handler.SetAnalysisNodeCache)
+	// 对分析流程下所有节点做同样的手动缓存 / 缓存失效。
+	r.POST("/analysis/workflow/:analysisId/cache", handler.SetAnalysisNodesCache)
+	// 查看分析流程下所有节点三个文件的缓存状态（逐个对比数据库值与当前计算值）。
+	r.GET("/analysis/workflow/:analysisId/fingerprint", handler.GetAnalysisNodesFingerprint)
 	r.POST("/analysis/controller", handler.SaveAnalysisController)
 	r.POST("/analysis/controller-script", handler.SaveAnalysisNodeControllerWithScript)
 	// 手动创建命令型分析节点（无脚本，等价于 create_analysis_node_agent 的建节点部分）。
