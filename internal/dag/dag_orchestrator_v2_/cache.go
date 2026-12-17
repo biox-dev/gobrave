@@ -16,11 +16,13 @@ type CacheFacts struct {
 	Spec *NodeSpec
 	// Existing is the persisted node being evaluated.
 	Existing *types.AnalysisNode
-	// ProbeCommandMD5 is the fingerprint of the run script that would run now.
+	// ProbeScriptMD5 is the fingerprint of the script main file that would run now.
 	// It is only populated when the policy asks for a fingerprint.
-	ProbeCommandMD5 string
+	ProbeScriptMD5 string
 	// ProbeParamsMD5 is the fingerprint of the params payload that would be used.
 	ProbeParamsMD5 string
+	// ProbeIOSchemaMD5 is the fingerprint of the script io_schema.json that would be used.
+	ProbeIOSchemaMD5 string
 }
 
 // CacheDecision tells the reconciler whether the existing node must rerun.
@@ -150,8 +152,8 @@ func (ScriptFingerprintPolicy) Decide(facts CacheFacts) CacheDecision {
 	if decision, rerun := rerunWhenNotReusable(facts.Existing); rerun {
 		return decision
 	}
-	if !sameFingerprint(facts.ProbeCommandMD5, commandMD5Of(facts.Existing)) {
-		return CacheDecision{Rerun: true, Reason: "command changed"}
+	if !sameFingerprint(facts.ProbeScriptMD5, scriptMD5Of(facts.Existing)) {
+		return CacheDecision{Rerun: true, Reason: "script changed"}
 	}
 	return CacheDecision{}
 }
@@ -175,14 +177,17 @@ func (ScriptAndParamsFingerprintPolicy) Decide(facts CacheFacts) CacheDecision {
 		return decision
 	}
 
-	commandChanged := !sameFingerprint(facts.ProbeCommandMD5, commandMD5Of(facts.Existing))
-	paramsChanged := !sameFingerprint(facts.ProbeParamsMD5, paramsMD5Of(facts.Existing))
+	scriptChanged := !sameFingerprint(facts.ProbeScriptMD5, scriptMD5Of(facts.Existing))
+	// params.json 与 io_schema.json 分开计算指纹，比较时视为同一个整体：
+	// 任一变化都算 params 变化。
+	paramsChanged := !sameFingerprint(facts.ProbeParamsMD5, paramsMD5Of(facts.Existing)) ||
+		!sameFingerprint(facts.ProbeIOSchemaMD5, ioSchemaMD5Of(facts.Existing))
 
 	switch {
-	case commandChanged && paramsChanged:
-		return CacheDecision{Rerun: true, Reason: "command and params changed"}
-	case commandChanged:
-		return CacheDecision{Rerun: true, Reason: "command changed"}
+	case scriptChanged && paramsChanged:
+		return CacheDecision{Rerun: true, Reason: "script and params changed"}
+	case scriptChanged:
+		return CacheDecision{Rerun: true, Reason: "script changed"}
 	case paramsChanged:
 		return CacheDecision{Rerun: true, Reason: "params changed"}
 	default:
@@ -213,11 +218,11 @@ func sameFingerprint(left, right string) bool {
 	return strings.TrimSpace(left) == strings.TrimSpace(right)
 }
 
-func commandMD5Of(node *types.AnalysisNode) string {
+func scriptMD5Of(node *types.AnalysisNode) string {
 	if node == nil {
 		return ""
 	}
-	return node.CommandMD5
+	return node.ScriptMD5
 }
 
 func paramsMD5Of(node *types.AnalysisNode) string {
@@ -225,4 +230,11 @@ func paramsMD5Of(node *types.AnalysisNode) string {
 		return ""
 	}
 	return node.ParamsMD5
+}
+
+func ioSchemaMD5Of(node *types.AnalysisNode) string {
+	if node == nil {
+		return ""
+	}
+	return node.IOSchemaMD5
 }

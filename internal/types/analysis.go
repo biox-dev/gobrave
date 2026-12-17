@@ -436,8 +436,9 @@ type AnalysisNode struct {
 	DownstreamIDs          JSONSlice `json:"downstream_ids" gorm:"column:downstream_ids;type:json"`
 	InputValidationErrors  JSONSlice `json:"input_validation_errors" gorm:"column:input_validation_errors;type:json"`
 	OutputValidationErrors JSONSlice `json:"output_validation_errors" gorm:"column:output_validation_errors;type:json"`
-	CommandMD5             string    `json:"command_md5" gorm:"column:command_md5;type:varchar(64)"`
+	ScriptMD5              string    `json:"script_md5" gorm:"column:script_md5;type:varchar(64)"`
 	ParamsMD5              string    `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
+	IOSchemaMD5            string    `json:"io_schema_md5" gorm:"column:io_schema_md5;type:varchar(64)"`
 	CreationSource         string    `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
 	// DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：
 	// 只取容器实例的 started_at -> finished_at（真实运行时长），

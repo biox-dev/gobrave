@@ -58,8 +58,8 @@ func TestPreparerFingerprinterUsesRenderOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Digests failed: %v", err)
 	}
-	if node.CommandMD5 != digests.CommandMD5 || node.ParamsMD5 != digests.ParamsMD5 {
-		t.Fatalf("unexpected node digests: got=(%s,%s) want=(%s,%s)",
-			node.CommandMD5, node.ParamsMD5, digests.CommandMD5, digests.ParamsMD5)
+	if node.ScriptMD5 != digests.ScriptMD5 || node.ParamsMD5 != digests.ParamsMD5 || node.IOSchemaMD5 != digests.IOSchemaMD5 {
+		t.Fatalf("unexpected node digests: got=(%s,%s,%s) want=(%s,%s,%s)",
+			node.ScriptMD5, node.ParamsMD5, node.IOSchemaMD5, digests.ScriptMD5, digests.ParamsMD5, digests.IOSchemaMD5)
 	}
 }

@@ -259,11 +259,12 @@ func (r *Reconciler) reconcileExisting(ctx context.Context, existing *types.Anal
 	}
 
 	decision := policy.Decide(CacheFacts{
-		CacheType:       r.analysis.CacheType,
-		Spec:            spec,
-		Existing:        existing,
-		ProbeCommandMD5: probe.CommandMD5,
-		ProbeParamsMD5:  probe.ParamsMD5,
+		CacheType:        r.analysis.CacheType,
+		Spec:             spec,
+		Existing:         existing,
+		ProbeScriptMD5:   probe.ScriptMD5,
+		ProbeParamsMD5:   probe.ParamsMD5,
+		ProbeIOSchemaMD5: probe.IOSchemaMD5,
 	})
 	if !decision.Rerun {
 		return true, nil
@@ -355,8 +356,9 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 		"resolved_outputs":         types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
 		"cache_hit":                false,
-		"command_md5":              probe.CommandMD5,
+		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
+		"io_schema_md5":            probe.IOSchemaMD5,
 		"rerun_reason":             reason,
 		"error_message":            "",
 		"exit_code":                0,
@@ -415,8 +417,9 @@ func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, r
 	existing.ResolvedOutputs = types.JSONMap{}
 	existing.Status = dagruntime.StatusReady
 	existing.CacheHit = false
-	existing.CommandMD5 = probe.CommandMD5
+	existing.ScriptMD5 = probe.ScriptMD5
 	existing.ParamsMD5 = probe.ParamsMD5
+	existing.IOSchemaMD5 = probe.IOSchemaMD5
 	existing.RerunReason = reason
 	existing.ErrorMessage = ""
 	existing.ExitCode = 0

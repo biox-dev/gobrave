@@ -8,8 +8,8 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-// Fingerprinter fills the CommandMD5 / ParamsMD5 fields of a node by preparing
-// its runtime artifacts and hashing them.
+// Fingerprinter fills the ScriptMD5 / ParamsMD5 / IOSchemaMD5 fields of a node
+// by preparing its runtime artifacts and hashing them.
 //
 // It is an interface (rather than a bare function) so cache policies stay
 // testable without touching the filesystem.
@@ -52,7 +52,8 @@ func (f *PreparerFingerprinter) Fingerprint(ctx context.Context, node *types.Ana
 		return fmt.Errorf("compute artifact digests failed: %w", err)
 	}
 
-	node.CommandMD5 = digests.CommandMD5
+	node.ScriptMD5 = digests.ScriptMD5
 	node.ParamsMD5 = digests.ParamsMD5
+	node.IOSchemaMD5 = digests.IOSchemaMD5
 	return nil
 }

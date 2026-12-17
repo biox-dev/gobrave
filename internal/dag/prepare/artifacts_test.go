@@ -41,11 +41,14 @@ func TestArtifactsDigests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Digests failed: %v", err)
 	}
-	if want := md5Hex(string(artifacts.RunScript), "echo main\n"); digests.CommandMD5 != want {
-		t.Fatalf("unexpected command md5: got=%s want=%s", digests.CommandMD5, want)
+	if want := md5Hex("echo main\n"); digests.ScriptMD5 != want {
+		t.Fatalf("unexpected script md5: got=%s want=%s", digests.ScriptMD5, want)
 	}
-	if want := md5Hex(string(artifacts.ParamsJSON), `{"inputs":[]}`); digests.ParamsMD5 != want {
+	if want := md5Hex(string(artifacts.ParamsJSON)); digests.ParamsMD5 != want {
 		t.Fatalf("unexpected params md5: got=%s want=%s", digests.ParamsMD5, want)
+	}
+	if want := md5Hex(`{"inputs":[]}`); digests.IOSchemaMD5 != want {
+		t.Fatalf("unexpected io_schema md5: got=%s want=%s", digests.IOSchemaMD5, want)
 	}
 }
 
@@ -66,6 +69,9 @@ func TestArtifactsDigestsSkipsMissingIOSchema(t *testing.T) {
 	}
 	if want := md5Hex("{}\n"); digests.ParamsMD5 != want {
 		t.Fatalf("unexpected params md5: got=%s want=%s", digests.ParamsMD5, want)
+	}
+	if digests.IOSchemaMD5 != "" {
+		t.Fatalf("missing io_schema must have an empty md5, got %q", digests.IOSchemaMD5)
 	}
 }
 

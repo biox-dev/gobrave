@@ -72,10 +72,11 @@ func (r *persistentDataflowRuntime) decideExistingInstance(ctx context.Context, 
 	}
 
 	decision := policy.Decide(dagruntime.CacheFacts{
-		CacheType:       cacheType,
-		Existing:        existing,
-		ProbeCommandMD5: probe.CommandMD5,
-		ProbeParamsMD5:  probe.ParamsMD5,
+		CacheType:        cacheType,
+		Existing:         existing,
+		ProbeScriptMD5:   probe.ScriptMD5,
+		ProbeParamsMD5:   probe.ParamsMD5,
+		ProbeIOSchemaMD5: probe.IOSchemaMD5,
 	})
 	if !decision.Rerun {
 		return false, existing, nil
@@ -147,8 +148,9 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		"output_file_ids":          types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
 		"cache_hit":                false,
-		"command_md5":              probe.CommandMD5,
+		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
+		"io_schema_md5":            probe.IOSchemaMD5,
 		"rerun_reason":             reason,
 		"error_message":            "",
 		"exit_code":                0,
@@ -166,8 +168,9 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 	existing.OutputPatterns = probe.OutputPatterns
 	existing.ResolvedOutputs = types.JSONMap{}
 	existing.OutputFileIDs = types.JSONMap{}
-	existing.CommandMD5 = probe.CommandMD5
+	existing.ScriptMD5 = probe.ScriptMD5
 	existing.ParamsMD5 = probe.ParamsMD5
+	existing.IOSchemaMD5 = probe.IOSchemaMD5
 	existing.RerunReason = reason
 	existing.ErrorMessage = ""
 	existing.ExitCode = 0

@@ -385,6 +385,8 @@ func RegisterAnalysisRoutes(r *gin.RouterGroup, handler *handler.AnalysisHandler
 	// 节点脚本文件（main.sh / main.R / main.py，types.AnalysisNode.ScriptFile）查看 / 编辑。
 	r.GET("/analysis/:analysisNodeId/script-file", handler.GetAnalysisNodeScriptFile)
 	r.POST("/analysis/:analysisNodeId/script-file", handler.UpdateAnalysisNodeScriptFile)
+	// 节点指纹对比：调用 PreparerFingerprinter 重新计算 script_md5 / params_md5 / io_schema_md5。
+	r.GET("/analysis/:analysisNodeId/fingerprint", handler.GetAnalysisNodeFingerprint)
 	r.POST("/analysis/controller", handler.SaveAnalysisController)
 	r.POST("/analysis/controller-script", handler.SaveAnalysisNodeControllerWithScript)
 	// 手动创建命令型分析节点（无脚本，等价于 create_analysis_node_agent 的建节点部分）。

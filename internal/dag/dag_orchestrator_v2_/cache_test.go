@@ -29,42 +29,48 @@ func TestCachePolicyRegistryResolvesEveryCacheType(t *testing.T) {
 
 func TestScriptFingerprintPolicy(t *testing.T) {
 	existing := &types.AnalysisNode{
-		NodeID:     "a1",
-		Status:     dagruntime.StatusDone,
-		CommandMD5: "aaa",
-		ParamsMD5:  "bbb",
+		NodeID:      "a1",
+		Status:      dagruntime.StatusDone,
+		ScriptMD5:   "aaa",
+		ParamsMD5:   "bbb",
+		IOSchemaMD5: "ccc",
 	}
 
 	policy := ScriptFingerprintPolicy{}
 	if !policy.RequiresFingerprint() {
 		t.Fatal("the script policy needs fingerprints")
 	}
-	if decision := policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "aaa"}); decision.Rerun {
-		t.Fatalf("unchanged command must be reused, got %+v", decision)
+	if decision := policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "aaa"}); decision.Rerun {
+		t.Fatalf("unchanged script must be reused, got %+v", decision)
 	}
-	decision := policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "zzz"})
-	if !decision.Rerun || decision.Reason != "command changed" {
-		t.Fatalf("changed command must rerun, got %+v", decision)
+	decision := policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "zzz"})
+	if !decision.Rerun || decision.Reason != "script changed" {
+		t.Fatalf("changed script must rerun, got %+v", decision)
 	}
 	// Params are ignored by this policy.
-	if decision := policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "aaa", ProbeParamsMD5: "zzz"}); decision.Rerun {
+	if decision := policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "zzz"}); decision.Rerun {
 		t.Fatalf("params must be ignored, got %+v", decision)
 	}
 }
 
 func TestScriptAndParamsFingerprintPolicy(t *testing.T) {
-	existing := &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusDone, CommandMD5: "aaa", ParamsMD5: "bbb"}
+	existing := &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusDone, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
 	policy := ScriptAndParamsFingerprintPolicy{}
 
-	decision := policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "zzz", ProbeParamsMD5: "zzz"})
-	if !decision.Rerun || decision.Reason != "command and params changed" {
+	decision := policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "zzz", ProbeParamsMD5: "zzz", ProbeIOSchemaMD5: "ccc"})
+	if !decision.Rerun || decision.Reason != "script and params changed" {
 		t.Fatalf("unexpected decision %+v", decision)
 	}
-	decision = policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "aaa", ProbeParamsMD5: "zzz"})
+	decision = policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "zzz", ProbeIOSchemaMD5: "ccc"})
 	if !decision.Rerun || decision.Reason != "params changed" {
 		t.Fatalf("unexpected decision %+v", decision)
 	}
-	if decision = policy.Decide(CacheFacts{Existing: existing, ProbeCommandMD5: "aaa", ProbeParamsMD5: "bbb"}); decision.Rerun {
+	// io_schema 与 params 作为整体比较：io_schema 变化同样算 params 变化。
+	decision = policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "bbb", ProbeIOSchemaMD5: "zzz"})
+	if !decision.Rerun || decision.Reason != "params changed" {
+		t.Fatalf("changed io_schema must rerun, got %+v", decision)
+	}
+	if decision = policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "bbb", ProbeIOSchemaMD5: "ccc"}); decision.Rerun {
 		t.Fatalf("identical fingerprints must reuse, got %+v", decision)
 	}
 }
@@ -72,8 +78,8 @@ func TestScriptAndParamsFingerprintPolicy(t *testing.T) {
 func TestPoliciesRerunNodesWithoutReusableResult(t *testing.T) {
 	statuses := []string{dagruntime.StatusFailed, dagruntime.StatusStopped, dagruntime.StatusSkipped, "", dagruntime.StatusPending}
 	for _, status := range statuses {
-		existing := &types.AnalysisNode{NodeID: "a1", Status: status, CommandMD5: "aaa", ParamsMD5: "bbb"}
-		facts := CacheFacts{Existing: existing, ProbeCommandMD5: "aaa", ProbeParamsMD5: "bbb"}
+		existing := &types.AnalysisNode{NodeID: "a1", Status: status, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
+		facts := CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "bbb", ProbeIOSchemaMD5: "ccc"}
 
 		for _, policy := range []CachePolicy{
 			ReuseExistingPolicy{},

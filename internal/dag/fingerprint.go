@@ -21,7 +21,7 @@ import (
 // (dynamic V2 and dataflow V3), so a probe is always rendered the same way no
 // matter which scheduler evaluates the cache.
 type NodeArtifactFingerprinter interface {
-	// Fingerprint renders the node artifacts in memory and fills in CommandMD5 / ParamsMD5.
+	// Fingerprint renders the node artifacts in memory and fills in ScriptMD5 / ParamsMD5 / IOSchemaMD5.
 	Fingerprint(ctx context.Context, node *types.AnalysisNode) error
 }
 
@@ -66,7 +66,8 @@ func (f *PreparerFingerprinter) Fingerprint(ctx context.Context, node *types.Ana
 		return fmt.Errorf("compute artifact digests failed: %w", err)
 	}
 
-	node.CommandMD5 = digests.CommandMD5
+	node.ScriptMD5 = digests.ScriptMD5
 	node.ParamsMD5 = digests.ParamsMD5
+	node.IOSchemaMD5 = digests.IOSchemaMD5
 	return nil
 }

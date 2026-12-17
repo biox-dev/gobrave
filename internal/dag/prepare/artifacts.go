@@ -4,17 +4,18 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 )
 
-// ArtifactDigests 是节点运行期产物的摘要：
-//   - CommandMD5 = run.sh 内容 + 脚本主文件（MainFile）内容
-//   - ParamsMD5  = params.json 内容 + io_schema.json 内容（不存在则跳过）
+// ArtifactDigests 是节点运行期产物的摘要，每个字段只对应一个文件：
+//   - ScriptMD5    = 脚本主文件（MainFile，命令节点为 main.sh）内容
+//   - ParamsMD5    = params.json 内容
+//   - IOSchemaMD5  = io_schema.json 内容（不存在时为空串）
 type ArtifactDigests struct {
-	CommandMD5 string
-	ParamsMD5  string
+	ScriptMD5   string
+	ParamsMD5   string
+	IOSchemaMD5 string
 }
 
 // Artifacts 是节点运行期准备产物的内存表示。
@@ -26,9 +27,9 @@ type Artifacts struct {
 	EnvFile    []byte
 	RunScript  []byte
 
-	// MainFile 是脚本主文件（命令节点为 node.ScriptFile()），参与 command_md5。
+	// MainFile 是脚本主文件（命令节点为 node.ScriptFile()），参与 script_md5。
 	MainFile string
-	// IOSchemaFile 是脚本 io_schema.json 的路径，存在时参与 params_md5。
+	// IOSchemaFile 是脚本 io_schema.json 的路径，存在时参与 io_schema_md5。
 	IOSchemaFile string
 
 	// 需要保留的软链（为空表示不需要创建）。
@@ -41,62 +42,51 @@ type Artifacts struct {
 	CleanPrefix string
 }
 
-// Digests 基于内存渲染产物计算 command_md5 / params_md5。
+// Digests 基于内存渲染产物计算 script_md5 / params_md5 / io_schema_md5。
 //
-// 口径：
-//   - MainFile 必须存在且可读；
-//   - IOSchemaFile 为空或不存在时跳过；
-//   - 其它读取错误直接返回错误。
+// 口径：每个摘要只计算一个文件；MainFile 必须存在且可读，
+// IOSchemaFile 为空或不存在时 io_schema_md5 为空串，其它读取错误直接返回错误。
 func (a *Artifacts) Digests() (ArtifactDigests, error) {
 	if a == nil {
 		return ArtifactDigests{}, fmt.Errorf("artifacts is nil")
 	}
 
-	commandHasher := md5.New()
-	commandHasher.Write(a.RunScript)
-	if err := hashRequiredFile(commandHasher, a.MainFile); err != nil {
-		return ArtifactDigests{}, fmt.Errorf("hash command artifacts failed: %w", err)
+	scriptMD5, err := hashFileMD5(a.MainFile, true)
+	if err != nil {
+		return ArtifactDigests{}, fmt.Errorf("hash script file failed: %w", err)
 	}
-
-	paramsHasher := md5.New()
-	paramsHasher.Write(a.ParamsJSON)
-	if err := hashOptionalFile(paramsHasher, a.IOSchemaFile); err != nil {
-		return ArtifactDigests{}, fmt.Errorf("hash params artifacts failed: %w", err)
+	ioSchemaMD5, err := hashFileMD5(a.IOSchemaFile, false)
+	if err != nil {
+		return ArtifactDigests{}, fmt.Errorf("hash io_schema file failed: %w", err)
 	}
 
 	return ArtifactDigests{
-		CommandMD5: hex.EncodeToString(commandHasher.Sum(nil)),
-		ParamsMD5:  hex.EncodeToString(paramsHasher.Sum(nil)),
+		ScriptMD5:   scriptMD5,
+		ParamsMD5:   hashBytesMD5(a.ParamsJSON),
+		IOSchemaMD5: ioSchemaMD5,
 	}, nil
 }
 
-func hashRequiredFile(hasher io.Writer, path string) error {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return fmt.Errorf("file path is empty")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	_, err = io.Copy(hasher, file)
-	return err
+func hashBytesMD5(data []byte) string {
+	sum := md5.Sum(data)
+	return hex.EncodeToString(sum[:])
 }
 
-func hashOptionalFile(hasher io.Writer, path string) error {
+// hashFileMD5 计算单个文件的 MD5。required=false 时，路径为空或文件不存在返回空串。
+func hashFileMD5(path string, required bool) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return nil
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+		if required {
+			return "", fmt.Errorf("file path is empty")
 		}
-		return err
+		return "", nil
 	}
-	defer file.Close()
-	_, err = io.Copy(hasher, file)
-	return err
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !required && os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return hashBytesMD5(data), nil
 }

@@ -54,11 +54,14 @@ func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["cache_hit"]; ok {
 		node.CacheHit, _ = value.(bool)
 	}
-	if value, ok := values["command_md5"]; ok {
-		node.CommandMD5, _ = value.(string)
+	if value, ok := values["script_md5"]; ok {
+		node.ScriptMD5, _ = value.(string)
 	}
 	if value, ok := values["params_md5"]; ok {
 		node.ParamsMD5, _ = value.(string)
+	}
+	if value, ok := values["io_schema_md5"]; ok {
+		node.IOSchemaMD5, _ = value.(string)
 	}
 	if value, ok := values["rerun_reason"]; ok {
 		node.RerunReason, _ = value.(string)
@@ -86,8 +89,9 @@ func (stubFingerprinter) Fingerprint(_ context.Context, node *types.AnalysisNode
 	if node == nil {
 		return fmt.Errorf("stubFingerprinter: node is nil")
 	}
-	node.CommandMD5 = "cmd:" + node.NodeID
+	node.ScriptMD5 = "cmd:" + node.NodeID
 	node.ParamsMD5 = fmt.Sprintf("params:%s:%v", node.NodeID, map[string]any(node.ResolvedInputs))
+	node.IOSchemaMD5 = "io:" + node.NodeID
 	return nil
 }
 
@@ -126,9 +130,9 @@ func newRerunOrderingFixture(t *testing.T, mutate func(nodes []*types.AnalysisNo
 	}
 
 	repo := &stubAnalysisRepo{nodes: []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, CommandMD5: "cmd:a", ParamsMD5: "stale", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusDone, CommandMD5: "cmd:b", ParamsMD5: "stale", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusDone, CommandMD5: "cmd:c", ParamsMD5: "stale", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
 	}}
 	if mutate != nil {
 		mutate(repo.nodes)

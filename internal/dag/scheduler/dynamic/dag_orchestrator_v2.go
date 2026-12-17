@@ -1007,24 +1007,25 @@ func (o *dynamicDagOrchestratorV2) decideExistingNode(
 	}
 	// probe 是「假设现在按当前模板/上游输入再跑一次」会得到的节点快照：由旧节点 + 本次
 	// 计划的模板与输入重建而成。它不是数据库里的真实节点（不落库、不派发），唯一用途是
-	// 交给 fingerprinter 算出本次的 command_md5 / params_md5，供 cache policy 与旧节点
-	// 落盘的 md5 比较；若判定要重跑，它的字段就是重置旧节点时写入的新数据。
+	// 交给 fingerprinter 算出本次的 script_md5 / params_md5 / io_schema_md5，供 cache policy
+	// 与旧节点落盘的 md5 比较；若判定要重跑，它的字段就是重置旧节点时写入的新数据。
 	probe := o.buildCacheProbe(ctx, script, existing, strings.TrimSpace(existing.NodeID), planned.template, planned.incoming, state.nodes)
 
-	// 在 probe 上计算本次要跑的 command / params 指纹（不产生执行副作用，也不清理旧输出）。
+	// 在 probe 上计算本次要跑的 script / params / io_schema 指纹（不产生执行副作用，也不清理旧输出）。
 	if err := o.fingerprintNodeArtifacts(ctx, probe); err != nil {
 		return nil, dagruntime.CacheDecision{}, err
 	}
-	// 按 cache_type 选择的策略做判定：把「本次要跑的 command/params 指纹」
-	// 与「上次落库的 command_md5 / params_md5」比较，决定这个旧节点能否复用，还是必须重跑。
+	// 按 cache_type 选择的策略做判定：把「本次要跑的 script/params 指纹」
+	// 与「上次落库的 script_md5 / params_md5 / io_schema_md5」比较，决定旧节点能否复用。
 	// 具体比较规则在 internal/dag/cache_policy.go 的 Decide 里：
-	//   - reuse_when_script_unchanged             只看 command_md5
-	//   - reuse_when_script_and_params_unchanged  同时看 command_md5 与 params_md5
+	//   - reuse_when_script_unchanged             只看 script_md5
+	//   - reuse_when_script_and_params_unchanged  同时看 script_md5 与 params（含 io_schema）
 	decision := policy.Decide(dagruntime.CacheFacts{
-		CacheType:       analysis.CacheType,
-		Existing:        existing,
-		ProbeCommandMD5: probe.CommandMD5,
-		ProbeParamsMD5:  probe.ParamsMD5,
+		CacheType:        analysis.CacheType,
+		Existing:         existing,
+		ProbeScriptMD5:   probe.ScriptMD5,
+		ProbeParamsMD5:   probe.ParamsMD5,
+		ProbeIOSchemaMD5: probe.IOSchemaMD5,
 	})
 	return probe, decision, nil
 }
@@ -1055,8 +1056,9 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		"output_file_ids":          types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
 		"cache_hit":                false,
-		"command_md5":              probe.CommandMD5,
+		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
+		"io_schema_md5":            probe.IOSchemaMD5,
 		"rerun_reason":             rerunReason,
 		"error_message":            "",
 		"exit_code":                0,
@@ -1087,8 +1089,9 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.OutputPatterns = probe.OutputPatterns
 	node.ResolvedOutputs = types.JSONMap{}
 	node.OutputFileIDs = types.JSONMap{}
-	node.CommandMD5 = probe.CommandMD5
+	node.ScriptMD5 = probe.ScriptMD5
 	node.ParamsMD5 = probe.ParamsMD5
+	node.IOSchemaMD5 = probe.IOSchemaMD5
 	node.RerunReason = reason
 	node.ErrorMessage = ""
 	node.ExitCode = 0
@@ -1098,9 +1101,9 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.Status = dagruntime.StatusReady
 }
 
-// fingerprintNodeArtifacts fills a probe node's CommandMD5 / ParamsMD5 so the md5
-// cache policies can compare the artifacts that would run now against the ones
-// that ran last time.
+// fingerprintNodeArtifacts fills a probe node's ScriptMD5 / ParamsMD5 / IOSchemaMD5
+// so the md5 cache policies can compare the artifacts that would run now against
+// the ones that ran last time.
 //
 // The probe never inherits the execution-time side effects of the preparer: the
 // fingerprinter prepares with output cleanup disabled, because a node that turns

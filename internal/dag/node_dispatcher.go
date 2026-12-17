@@ -190,12 +190,14 @@ func (d *NodeDispatcher) persistArtifactFingerprint(ctx context.Context, node *t
 		return
 	}
 	if err := d.repo.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
-		"command_md5": digests.CommandMD5,
-		"params_md5":  digests.ParamsMD5,
+		"script_md5":    digests.ScriptMD5,
+		"params_md5":    digests.ParamsMD5,
+		"io_schema_md5": digests.IOSchemaMD5,
 	}); err != nil {
 		logger.Warnf(ctx, "[NodeDispatcher] persist artifact digests failed, node_id=%s err=%v", node.NodeID, err)
 		return
 	}
-	node.CommandMD5 = digests.CommandMD5
+	node.ScriptMD5 = digests.ScriptMD5
 	node.ParamsMD5 = digests.ParamsMD5
+	node.IOSchemaMD5 = digests.IOSchemaMD5
 }

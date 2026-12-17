@@ -29,8 +29,9 @@ func TestProbeWhichCacheTypesRequeueFreshlyCompletedNodes(t *testing.T) {
 			orchestrator, repo, plan := newRerunOrderingFixture(t, func(nodes []*types.AnalysisNode) {
 				for _, node := range nodes {
 					node.ResolvedInputs = types.JSONMap{"p": "new"}
-					node.CommandMD5 = "cmd:" + node.NodeID
+					node.ScriptMD5 = "cmd:" + node.NodeID
 					node.ParamsMD5 = fmt.Sprintf("params:%s:%v", node.NodeID, map[string]any(node.ResolvedInputs))
+					node.IOSchemaMD5 = "io:" + node.NodeID
 				}
 			})
 			analysis := &types.AnalysisWorkflow{ID: 7, ProjectID: 1, CacheType: testCase.cacheType}

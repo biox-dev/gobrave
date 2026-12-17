@@ -24,8 +24,9 @@ func (stubFingerprinterV3) Fingerprint(_ context.Context, node *types.AnalysisNo
 	if node == nil {
 		return errors.New("stubFingerprinterV3: node is nil")
 	}
-	node.CommandMD5 = "cmd:" + node.NodeID
+	node.ScriptMD5 = "cmd:" + node.NodeID
 	node.ParamsMD5 = "params:" + node.NodeID
+	node.IOSchemaMD5 = "io:" + node.NodeID
 	return nil
 }
 
@@ -55,11 +56,14 @@ func applyNodeUpdatesV3(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["cache_hit"]; ok {
 		node.CacheHit, _ = value.(bool)
 	}
-	if value, ok := values["command_md5"]; ok {
-		node.CommandMD5, _ = value.(string)
+	if value, ok := values["script_md5"]; ok {
+		node.ScriptMD5, _ = value.(string)
 	}
 	if value, ok := values["params_md5"]; ok {
 		node.ParamsMD5, _ = value.(string)
+	}
+	if value, ok := values["io_schema_md5"]; ok {
+		node.IOSchemaMD5, _ = value.(string)
 	}
 	if value, ok := values["rerun_reason"]; ok {
 		node.RerunReason, _ = value.(string)
@@ -85,8 +89,9 @@ func materializePersistedV3Node(t *testing.T, cacheType int, commandMD5, paramsM
 		t.Fatalf("materialize persisted node failed: %v", err)
 	}
 	node.Status = dagruntime.StatusDone
-	node.CommandMD5 = commandMD5
+	node.ScriptMD5 = commandMD5
 	node.ParamsMD5 = paramsMD5
+	node.IOSchemaMD5 = "io:" + node.NodeID
 
 	repo := &stubCacheRepoV3{stubAnalysisRepoV3: stubAnalysisRepoV3{
 		analysis: analysis,
@@ -130,14 +135,14 @@ func TestV3FingerprintPolicyRerunsWhenScriptChanged(t *testing.T) {
 	if node.Status != dagruntime.StatusReady {
 		t.Fatalf("rerun node status = %q, want %q", node.Status, dagruntime.StatusReady)
 	}
-	if node.RerunReason != "command changed" {
-		t.Fatalf("rerun reason = %q, want %q", node.RerunReason, "command changed")
+	if node.RerunReason != "script changed" {
+		t.Fatalf("rerun reason = %q, want %q", node.RerunReason, "script changed")
 	}
 	if node.CacheHit {
 		t.Fatal("a rerun node must not stay a cache hit")
 	}
-	if node.CommandMD5 != "cmd:align" {
-		t.Fatalf("rerun must store the freshly probed digest, got %q", node.CommandMD5)
+	if node.ScriptMD5 != "cmd:align" {
+		t.Fatalf("rerun must store the freshly probed digest, got %q", node.ScriptMD5)
 	}
 	if repo.updates[existing.AnalysisNodeID] == nil {
 		t.Fatal("the rerun decision must persist the reset")
