@@ -66,6 +66,7 @@ func UpdateSession(updater runtimecontext.SessionUpdater) tool.Tool {
 						string(agenttypes.SessionResourceTypeAnalysis),
 						string(agenttypes.SessionResourceTypeAnalysisNode),
 						string(agenttypes.SessionResourceTypeProjectReport),
+						string(agenttypes.SessionResourceTypeFile),
 					},
 				},
 			},

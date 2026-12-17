@@ -25,6 +25,8 @@ const (
 	// 计划本身是项目级产物（AgentPlan.ProjectID），由创建它的 Agent 会话记录在
 	// Session.Resources 中；多会话协作时每个会话各自记录一条引用。
 	SessionResourceTypePlan SessionResourceType = "plan"
+	// SessionResourceTypeFile 对应会话工作目录（Session.WorkingDir）下的文件。
+	SessionResourceTypeFile SessionResourceType = "file"
 )
 
 // Valid 报告资源类型是否是受支持的取值。
@@ -32,7 +34,8 @@ func (t SessionResourceType) Valid() bool {
 	switch t {
 	case SessionResourceTypeScript, SessionResourceTypeWorkflow,
 		SessionResourceTypeAnalysisNode, SessionResourceTypeAnalysis,
-		SessionResourceTypeProjectReport, SessionResourceTypePlan:
+		SessionResourceTypeProjectReport, SessionResourceTypePlan,
+		SessionResourceTypeFile:
 		return true
 	default:
 		return false

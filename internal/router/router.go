@@ -173,7 +173,7 @@ func RegisterProjectRoutes(r *gin.RouterGroup, handler *handler.ProjectHandler, 
 }
 
 func RegisterFileRoutes(r *gin.RouterGroup, handler *handler.FileHandler) {
-	r.GET("/file/list-project-dir", handler.ListProjectDir)
+	r.GET("/file/list-session-dir", handler.ListSessionDir)
 	// 文件预览：表格返回分隔文本、文本文件返回原文、二进制返回不可预览提示。
 	r.GET("/file/preview", handler.PreviewFileByFileID)
 	r.GET("/file/search", handler.Search)

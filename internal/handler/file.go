@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
+	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
 	"github.com/biox-dev/gobrave/internal/config"
 	appErrors "github.com/biox-dev/gobrave/internal/errors"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -23,6 +25,7 @@ import (
 type FileHandler struct {
 	cfg            *config.Config
 	projectService interfaces.ProjectService
+	sessions       agentinterfaces.SessionService
 	dataService    interfaces.DataService
 	fileService    interfaces.FileContentService
 }
@@ -30,12 +33,14 @@ type FileHandler struct {
 func NewFileHandler(
 	cfg *config.Config,
 	projectService interfaces.ProjectService,
+	sessions agentinterfaces.SessionService,
 	dataService interfaces.DataService,
 	fileService interfaces.FileContentService,
 ) *FileHandler {
 	return &FileHandler{
 		cfg:            cfg,
 		projectService: projectService,
+		sessions:       sessions,
 		dataService:    dataService,
 		fileService:    fileService,
 	}
@@ -49,7 +54,7 @@ type fileItem struct {
 	URL      string `json:"url"`
 }
 
-type listProjectDirResponse struct {
+type listSessionDirResponse struct {
 	Items     []fileItem `json:"items"`
 	Dir       string     `json:"dir"`
 	UrlPrefix string     `json:"url_prefix"`
@@ -58,20 +63,29 @@ type listProjectDirResponse struct {
 	Limit     int        `json:"limit"`
 }
 
-func (h *FileHandler) ListProjectDir(c *gin.Context) {
+// ListSessionDir 列出某个 Agent 会话工作目录（Session.WorkingDir）下的资源。
+//
+// 必须传 session_id：后端按会话所属项目做成员校验，并统一从 Session.EnsureWorkingDir
+// 推导根目录（<base>/data/<projectID>/sessions/<sessionID>）。
+func (h *FileHandler) ListSessionDir(c *gin.Context) {
 	userID, ok := getCurrentUserID(c)
 	if !ok {
 		return
 	}
 
-	scope := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "data")))
-	project, rootDir, err := h.resolveUserRootDir(c, userID, scope)
-	prefix := fmt.Sprintf("/data-project/%d", project.ID)
+	sessionID := strings.TrimSpace(c.Query("session_id"))
+	if sessionID == "" {
+		c.Error(appErrors.NewValidationError("session_id is required"))
+		return
+	}
 
+	resolved, err := h.resolveRootDir(c, userID, "", sessionID)
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
+	prefix := resolved.prefix
 
 	relPath, err := sanitizeRelativePath(c.DefaultQuery("path", ""))
 	if err != nil {
@@ -149,7 +163,7 @@ func (h *FileHandler) ListProjectDir(c *gin.Context) {
 		end = total
 	}
 
-	c.JSON(http.StatusOK, listProjectDirResponse{
+	c.JSON(http.StatusOK, listSessionDirResponse{
 		Items:     items[start:end],
 		Dir:       currentPath,
 		UrlPrefix: prefix,
@@ -237,8 +251,9 @@ func (h *FileHandler) PreviewFileByFileID(c *gin.Context) {
 }
 
 type createDirRequest struct {
-	Path string `json:"path"`
-	Type string `json:"type"`
+	Path      string `json:"path"`
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
 }
 
 func (h *FileHandler) CreateDir(c *gin.Context) {
@@ -253,11 +268,12 @@ func (h *FileHandler) CreateDir(c *gin.Context) {
 		return
 	}
 
-	_, rootDir, err := h.resolveUserRootDir(c, userID, req.Type)
+	resolved, err := h.resolveRootDir(c, userID, req.Type, req.SessionID)
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(req.Path)
 	if err != nil {
@@ -285,6 +301,7 @@ type createFileRequest struct {
 	Content   string `json:"content"`
 	Overwrite bool   `json:"overwrite"`
 	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
 }
 
 func (h *FileHandler) CreateFile(c *gin.Context) {
@@ -299,11 +316,12 @@ func (h *FileHandler) CreateFile(c *gin.Context) {
 		return
 	}
 
-	_, rootDir, err := h.resolveUserRootDir(c, userID, req.Type)
+	resolved, err := h.resolveRootDir(c, userID, req.Type, req.SessionID)
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(req.Path)
 	if err != nil {
@@ -351,6 +369,7 @@ type moveFileRequest struct {
 	TargetPath string `json:"target_path" binding:"required"`
 	Overwrite  bool   `json:"overwrite"`
 	Type       string `json:"type"`
+	SessionID  string `json:"session_id"`
 }
 
 func (h *FileHandler) Move(c *gin.Context) {
@@ -365,11 +384,12 @@ func (h *FileHandler) Move(c *gin.Context) {
 		return
 	}
 
-	_, rootDir, err := h.resolveUserRootDir(c, userID, req.Type)
+	resolved, err := h.resolveRootDir(c, userID, req.Type, req.SessionID)
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	srcRel, err := sanitizeRelativePath(req.SourcePath)
 	if err != nil {
@@ -437,8 +457,9 @@ func (h *FileHandler) Move(c *gin.Context) {
 }
 
 type deleteFileRequest struct {
-	Path string `json:"path" binding:"required"`
-	Type string `json:"type"`
+	Path      string `json:"path" binding:"required"`
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
 }
 
 func (h *FileHandler) Delete(c *gin.Context) {
@@ -453,11 +474,12 @@ func (h *FileHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	_, rootDir, err := h.resolveUserRootDir(c, userID, req.Type)
+	resolved, err := h.resolveRootDir(c, userID, req.Type, req.SessionID)
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(req.Path)
 	if err != nil {
@@ -499,11 +521,12 @@ func (h *FileHandler) Upload(c *gin.Context) {
 	}
 
 	scope := c.DefaultPostForm("type", "data")
-	_, rootDir, err := h.resolveUserRootDir(c, userID, scope)
+	resolved, err := h.resolveRootDir(c, userID, scope, c.DefaultPostForm("session_id", ""))
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(c.DefaultPostForm("path", ""))
 	if err != nil {
@@ -577,11 +600,12 @@ func (h *FileHandler) Download(c *gin.Context) {
 	}
 
 	scope := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "data")))
-	_, rootDir, err := h.resolveUserRootDir(c, userID, scope)
+	resolved, err := h.resolveRootDir(c, userID, scope, c.Query("session_id"))
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(c.Query("path"))
 	if err != nil {
@@ -637,11 +661,12 @@ func (h *FileHandler) Search(c *gin.Context) {
 	}
 
 	scope := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "data")))
-	_, rootDir, err := h.resolveUserRootDir(c, userID, scope)
+	resolved, err := h.resolveRootDir(c, userID, scope, c.Query("session_id"))
 	if err != nil {
 		c.Error(err)
 		return
 	}
+	rootDir := resolved.rootDir
 
 	relPath, err := sanitizeRelativePath(c.DefaultQuery("path", ""))
 	if err != nil {
@@ -731,14 +756,79 @@ func (h *FileHandler) Search(c *gin.Context) {
 	})
 }
 
-func (h *FileHandler) resolveUserRootDir(c *gin.Context, userID int64, scope string) (*types.Project, string, error) {
-	if h.cfg == nil || h.cfg.Storage == nil {
-		return nil, "", appErrors.NewInternalServerError("storage config is not available")
-	}
+// fileRootScope 是文件操作解析出的根目录及其对外 URL 前缀。
+//
+// 传了 session_id 时根目录是会话工作目录（<base>/data/<projectID>/sessions/<sessionID>），
+// 否则回退到当前用户激活项目的数据目录（<base>/data/<projectID>）。
+type fileRootScope struct {
+	rootDir string
+	prefix  string
+}
 
+// resolveRootDir 按 session_id 是否存在决定文件操作根目录。
+func (h *FileHandler) resolveRootDir(c *gin.Context, userID int64, scope, rawSessionID string) (*fileRootScope, error) {
+	sessionID := strings.TrimSpace(rawSessionID)
+	if sessionID != "" && sessionID != "0" {
+		return h.resolveSessionRootDir(c, userID, sessionID)
+	}
+	project, rootDir, err := h.resolveUserRootDir(c, userID, scope)
+	if err != nil {
+		return nil, err
+	}
+	return &fileRootScope{
+		rootDir: rootDir,
+		prefix:  fmt.Sprintf("/data-project/%d", project.ID),
+	}, nil
+}
+
+// resolveSessionRootDir 解析会话工作目录并校验当前用户对会话所属项目的访问权限。
+func (h *FileHandler) resolveSessionRootDir(c *gin.Context, userID int64, rawSessionID string) (*fileRootScope, error) {
+	sessionID, err := strconv.ParseInt(strings.TrimSpace(rawSessionID), 10, 64)
+	if err != nil || sessionID <= 0 {
+		return nil, appErrors.NewValidationError("invalid session id")
+	}
+	if h.sessions == nil {
+		return nil, appErrors.NewInternalServerError("session service is not configured")
+	}
+	sess, err := h.sessions.Get(c.Request.Context(), sessionID)
+	if err != nil {
+		if stderrs.Is(err, agenttypes.ErrSessionNotFound) {
+			return nil, appErrors.NewNotFoundError("session not found")
+		}
+		return nil, appErrors.NewInternalServerError("failed to get session").WithDetails(err.Error())
+	}
+	if err := ensureProjectAccessible(c.Request.Context(), h.projectService, sess.ProjectID, userID); err != nil {
+		return nil, err
+	}
+	baseDir, err := h.storageBaseDir()
+	if err != nil {
+		return nil, err
+	}
+	rootDir, err := sess.EnsureWorkingDir(baseDir)
+	if err != nil {
+		return nil, appErrors.NewInternalServerError("failed to resolve session working dir").WithDetails(err.Error())
+	}
+	return &fileRootScope{
+		rootDir: rootDir,
+		prefix:  fmt.Sprintf("/data-project/%d/sessions/%d", sess.ProjectID, sess.ID),
+	}, nil
+}
+
+func (h *FileHandler) storageBaseDir() (string, error) {
+	if h.cfg == nil || h.cfg.Storage == nil {
+		return "", appErrors.NewInternalServerError("storage config is not available")
+	}
 	baseDir := strings.TrimSpace(h.cfg.Storage.BaseDir)
 	if baseDir == "" {
-		return nil, "", appErrors.NewInternalServerError("storage.base_dir is empty")
+		return "", appErrors.NewInternalServerError("storage.base_dir is empty")
+	}
+	return baseDir, nil
+}
+
+func (h *FileHandler) resolveUserRootDir(c *gin.Context, userID int64, scope string) (*types.Project, string, error) {
+	baseDir, err := h.storageBaseDir()
+	if err != nil {
+		return nil, "", err
 	}
 	project, dir, err := h.projectService.GetActiveProjectDirByUserID(c.Request.Context(), userID, baseDir)
 	if err != nil {
