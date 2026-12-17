@@ -1005,11 +1005,21 @@ func (o *dynamicDagOrchestratorV2) decideExistingNode(
 	if err != nil {
 		return nil, dagruntime.CacheDecision{}, err
 	}
+	// probe 是「假设现在按当前模板/上游输入再跑一次」会得到的节点快照：由旧节点 + 本次
+	// 计划的模板与输入重建而成。它不是数据库里的真实节点（不落库、不派发），唯一用途是
+	// 交给 fingerprinter 算出本次的 command_md5 / params_md5，供 cache policy 与旧节点
+	// 落盘的 md5 比较；若判定要重跑，它的字段就是重置旧节点时写入的新数据。
 	probe := o.buildCacheProbe(ctx, script, existing, strings.TrimSpace(existing.NodeID), planned.template, planned.incoming, state.nodes)
+
+	// 在 probe 上计算本次要跑的 command / params 指纹（不产生执行副作用，也不清理旧输出）。
 	if err := o.fingerprintNodeArtifacts(ctx, probe); err != nil {
 		return nil, dagruntime.CacheDecision{}, err
 	}
-
+	// 按 cache_type 选择的策略做判定：把「本次要跑的 command/params 指纹」
+	// 与「上次落库的 command_md5 / params_md5」比较，决定这个旧节点能否复用，还是必须重跑。
+	// 具体比较规则在 internal/dag/cache_policy.go 的 Decide 里：
+	//   - reuse_when_script_unchanged             只看 command_md5
+	//   - reuse_when_script_and_params_unchanged  同时看 command_md5 与 params_md5
 	decision := policy.Decide(dagruntime.CacheFacts{
 		CacheType:       analysis.CacheType,
 		Existing:        existing,
