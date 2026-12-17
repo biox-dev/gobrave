@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/dag/executor"
@@ -22,6 +23,7 @@ type NodeFailureCleanupFunc func(ctx context.Context, node *types.AnalysisNode)
 type NodeDispatcher struct {
 	runtime       *RuntimeEngine
 	repo          interfaces.AnalysisRepository
+	workflowRepo  interfaces.WorkflowRepository
 	bus           event.Bus
 	containerExec *executor.ContainerExecutor
 	cleanup       NodeFailureCleanupFunc
@@ -30,6 +32,7 @@ type NodeDispatcher struct {
 
 func NewNodeDispatcher(
 	repo interfaces.AnalysisRepository,
+	workflowRepo interfaces.WorkflowRepository,
 	bus event.Bus,
 	containerExec *executor.ContainerExecutor,
 	preparer prepare.NodeRuntimePreparer,
@@ -39,7 +42,7 @@ func NewNodeDispatcher(
 	runtime := NewRuntimeEngine(repo)
 	runtime.SetRequestParser(requestParser)
 
-	return &NodeDispatcher{runtime: runtime, repo: repo, bus: bus, containerExec: containerExec,
+	return &NodeDispatcher{runtime: runtime, repo: repo, workflowRepo: workflowRepo, bus: bus, containerExec: containerExec,
 		cleanup: nil, preparer: preparer}
 }
 
@@ -184,14 +187,21 @@ func (d *NodeDispatcher) runCleanup(ctx context.Context, node *types.AnalysisNod
 // Failures are logged instead of returned: the digests only drive cache reuse, so
 // a missing baseline degrades to "run the node again" rather than to a wrong result.
 func (d *NodeDispatcher) persistArtifactFingerprint(ctx context.Context, node *types.AnalysisNode) {
-	commandMD5, err := fileMD5Hex(node.CommandFile())
+	// 与 scheduler 侧 fingerprint 保持同一口径：
+	//   command_md5 = run.sh + 脚本主文件；params_md5 = params.json + io_schema.json。
+	mainFile, ioSchemaFile, err := resolveNodeScriptArtifactFiles(ctx, d.workflowRepo, node)
 	if err != nil {
-		logger.Warnf(ctx, "[NodeDispatcher] hash run script failed, node_id=%s path=%s err=%v", node.NodeID, node.CommandFile(), err)
+		logger.Warnf(ctx, "[NodeDispatcher] resolve script artifacts failed, node_id=%s err=%v", node.NodeID, err)
 		return
 	}
-	paramsMD5, err := fileMD5Hex(node.ParamsFile())
+	commandMD5, err := artifactMD5Hex([]string{node.CommandFile(), mainFile}, nil)
 	if err != nil {
-		logger.Warnf(ctx, "[NodeDispatcher] hash params payload failed, node_id=%s path=%s err=%v", node.NodeID, node.ParamsFile(), err)
+		logger.Warnf(ctx, "[NodeDispatcher] hash command artifacts failed, node_id=%s path=%s main=%s err=%v", node.NodeID, node.CommandFile(), mainFile, err)
+		return
+	}
+	paramsMD5, err := artifactMD5Hex([]string{node.ParamsFile()}, []string{ioSchemaFile})
+	if err != nil {
+		logger.Warnf(ctx, "[NodeDispatcher] hash params artifacts failed, node_id=%s path=%s io_schema=%s err=%v", node.NodeID, node.ParamsFile(), ioSchemaFile, err)
 		return
 	}
 	if err := d.repo.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
@@ -203,6 +213,45 @@ func (d *NodeDispatcher) persistArtifactFingerprint(ctx context.Context, node *t
 	}
 	node.CommandMD5 = commandMD5
 	node.ParamsMD5 = paramsMD5
+}
+
+// artifactMD5Hex 把多个文件的内容按给定顺序串起来算一条 MD5：
+//   - required 中任一文件为空或不可读（含不存在）都返回错误；
+//   - optional 中为空串或文件不存在的路径直接跳过（例如命令节点没有 io_schema.json）。
+func artifactMD5Hex(required []string, optional []string) (string, error) {
+	hasher := md5.New()
+	hashFile := func(path string) error {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		_, err = io.Copy(hasher, file)
+		return err
+	}
+
+	for _, path := range required {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return "", fmt.Errorf("file path is empty")
+		}
+		if err := hashFile(path); err != nil {
+			return "", err
+		}
+	}
+	for _, path := range optional {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		if err := hashFile(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 // fileMD5Hex streams a file through MD5 and returns the lowercase hex digest.
