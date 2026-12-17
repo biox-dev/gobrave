@@ -127,7 +127,7 @@ func (c *scriptNodeCreator) createNode(ctx context.Context, script *types.Script
 
 	// 运行期文件（params.json / run.sh / env.sh 与软链）；有 request_param 时 params.json 即已就绪。
 	if c.preparer != nil {
-		if err := c.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
+		if _, err := c.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
 			return nil, fmt.Errorf("failed to prepare node workspace: %w", err)
 		}
 	}

@@ -153,7 +153,7 @@ func (b *analysisNodeParamsBuilder) BuildAnalysisNodeParams(ctx context.Context,
 		return result, fmt.Errorf("node runtime preparer is not configured")
 	}
 	// 派生路径由节点目录推导（见 types.AnalysisNode.Dir），Prepare 负责创建目录与运行期文件。
-	if err := b.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
+	if _, err := b.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
 		return result, fmt.Errorf("failed to prepare node runtime files: %w", err)
 	}
 

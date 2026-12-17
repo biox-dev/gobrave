@@ -682,7 +682,7 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 			return
 		}
 	} else {
-		h.preparer.Prepare(prepare.WithSkipCleanOutput(c.Request.Context()), node)
+		_, _ = h.preparer.Prepare(prepare.WithSkipCleanOutput(c.Request.Context()), node)
 	}
 	c.JSON(http.StatusOK, response)
 }
@@ -818,7 +818,7 @@ func (h *AnalysisHandler) RunAnalysisNodeWithID(ctx context.Context, analsyisNod
 	// 命令节点（Agent 创建、无脚本）没有 io_schema：run.sh 由节点自身的 Command 生成，
 	// 准备后直接提交即可，不需要刷新 patterns。
 	if node.IsCommandNode() {
-		if err := h.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
+		if _, err := h.preparer.Prepare(prepare.WithSkipCleanOutput(ctx), node); err != nil {
 			return errors.NewInternalServerError("failed to prepare command node").WithDetails(err.Error())
 		}
 		if err := h.analysisRepo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{

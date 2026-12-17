@@ -143,7 +143,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 		}
 		// 不携带 prepare.WithSkipCleanOutput：运行前清空 output，避免上一轮残留文件
 		// 被当作本轮结果（尤其是命令节点输出校验 / 后续节点读取）。
-		if err := r.preparer.Prepare(ctx, node); err != nil {
+		if _, err := r.preparer.Prepare(ctx, node); err != nil {
 			return runtimecontext.AnalysisNodeRunResult{
 				NodeID:       nodeID,
 				Status:       "params_failed",
@@ -227,7 +227,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	node.ResolvedInputs = resolvedInputs
 	node.RequestParam = requestParamBytes
 	// 不携带 prepare.WithSkipCleanOutput：运行前清空 output，保证本次结果不复用上一轮残留文件。
-	if err := r.preparer.Prepare(ctx, node); err != nil {
+	if _, err := r.preparer.Prepare(ctx, node); err != nil {
 		return runtimecontext.AnalysisNodeRunResult{
 			NodeID:         nodeID,
 			Status:         "params_failed",

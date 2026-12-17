@@ -2,11 +2,7 @@ package orchestratorv2
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
 
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	"github.com/biox-dev/gobrave/internal/types"
@@ -46,41 +42,17 @@ func (f *PreparerFingerprinter) Fingerprint(ctx context.Context, node *types.Ana
 		return fmt.Errorf("node runtime preparer is not configured")
 	}
 
-	// The dispatcher re-prepares the node right before execution, so skipping
-	// the output cleanup here is safe and keeps cached results intact.
-	prepareCtx := prepare.WithSkipCleanOutput(ctx)
-	if err := f.preparer.Prepare(prepareCtx, node); err != nil {
-		return fmt.Errorf("prepare node runtime artifacts failed: %w", err)
+	// 只做内存渲染，不触碰节点工作目录；摘要口径与 dispatcher 保持一致。
+	artifacts, err := f.preparer.Render(ctx, node)
+	if err != nil {
+		return fmt.Errorf("render node runtime artifacts failed: %w", err)
+	}
+	digests, err := artifacts.Digests()
+	if err != nil {
+		return fmt.Errorf("compute artifact digests failed: %w", err)
 	}
 
-	commandMD5, err := fileMD5Hex(node.CommandFile())
-	if err != nil {
-		return fmt.Errorf("hash run script failed: %w", err)
-	}
-	paramsMD5, err := fileMD5Hex(node.ParamsFile())
-	if err != nil {
-		return fmt.Errorf("hash params payload failed: %w", err)
-	}
-
-	node.CommandMD5 = commandMD5
-	node.ParamsMD5 = paramsMD5
+	node.CommandMD5 = digests.CommandMD5
+	node.ParamsMD5 = digests.ParamsMD5
 	return nil
-}
-
-// fileMD5Hex streams a file through MD5 and returns the lowercase hex digest.
-func fileMD5Hex(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("file path is empty")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	hasher := md5.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

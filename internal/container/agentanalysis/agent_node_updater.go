@@ -133,7 +133,7 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 		}
 		// 不携带 prepare.WithSkipCleanOutput：脚本变更后旧输出已失效，重建运行期文件时
 		// 一并清空 output，避免后续把上一轮结果当成新脚本的结果。
-		if err := u.preparer.Prepare(ctx, node); err != nil {
+		if _, err := u.preparer.Prepare(ctx, node); err != nil {
 			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to regenerate runtime files: %w", node.ID, err)
 		}
 	}

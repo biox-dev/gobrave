@@ -74,7 +74,7 @@ func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {
 		return
 	}
 	if h.preparer != nil {
-		if err := h.preparer.Prepare(prepare.WithSkipCleanOutput(c.Request.Context()), node); err != nil {
+		if _, err := h.preparer.Prepare(prepare.WithSkipCleanOutput(c.Request.Context()), node); err != nil {
 			// 节点已落库但运行期文件生成失败：回滚记录，避免留下跑不通的空节点。
 			_ = h.analysisRepo.DeleteAnalysisNodeByID(c.Request.Context(), node.ID)
 			c.Error(errors.NewInternalServerError("failed to prepare command analysis node").WithDetails(err.Error()))

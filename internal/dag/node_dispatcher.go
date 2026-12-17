@@ -2,12 +2,7 @@ package dag
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/dag/executor"
@@ -23,7 +18,6 @@ type NodeFailureCleanupFunc func(ctx context.Context, node *types.AnalysisNode)
 type NodeDispatcher struct {
 	runtime       *RuntimeEngine
 	repo          interfaces.AnalysisRepository
-	workflowRepo  interfaces.WorkflowRepository
 	bus           event.Bus
 	containerExec *executor.ContainerExecutor
 	cleanup       NodeFailureCleanupFunc
@@ -32,7 +26,6 @@ type NodeDispatcher struct {
 
 func NewNodeDispatcher(
 	repo interfaces.AnalysisRepository,
-	workflowRepo interfaces.WorkflowRepository,
 	bus event.Bus,
 	containerExec *executor.ContainerExecutor,
 	preparer prepare.NodeRuntimePreparer,
@@ -42,7 +35,7 @@ func NewNodeDispatcher(
 	runtime := NewRuntimeEngine(repo)
 	runtime.SetRequestParser(requestParser)
 
-	return &NodeDispatcher{runtime: runtime, repo: repo, workflowRepo: workflowRepo, bus: bus, containerExec: containerExec,
+	return &NodeDispatcher{runtime: runtime, repo: repo, bus: bus, containerExec: containerExec,
 		cleanup: nil, preparer: preparer}
 }
 
@@ -52,7 +45,8 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 		return err
 	}
 	analysisID := node.AnalysisID
-	if err := d.preparer.Prepare(ctx, node); err != nil {
+	artifacts, err := d.preparer.Prepare(ctx, node)
+	if err != nil {
 		// _, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, fmt.Sprintf("prepare runtime failed: %v", err), nil, nil)
 		// d.runCleanup(ctx, node)
 		// d.publish(RuntimeEvent{
@@ -68,12 +62,10 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 		return err
 	}
 
-	// Record the digests of the artifacts that are about to run. Execution-time
-	// preparation is the only place where the authoritative run.sh / params.json
-	// pair is produced (schedulers explicitly skip output cleanup when they probe),
-	// so it is also the only place where the digests can be captured without
-	// preparing the node a second time. Missing digests would only cost a rerun.
-	d.persistArtifactFingerprint(ctx, node)
+	// Record the digests of the artifacts that are about to run. The digests are
+	// computed from the same in-memory artifacts Prepare just wrote, so the
+	// dispatcher never has to re-read or re-hash files.
+	d.persistArtifactFingerprint(ctx, node, artifacts)
 
 	// 容器节点不在这里置 running：容器执行器只把创建请求写入 outbox 就返回
 	// （result.Deferred），此时节点应保持 submitted，表示「已提交、排队等待容器」；
@@ -184,90 +176,26 @@ func (d *NodeDispatcher) runCleanup(ctx context.Context, node *types.AnalysisNod
 // about to execute with, giving the scheduler-side cache policies (cache_type 3/4)
 // a baseline to compare against on the next run.
 //
+// 摘要直接取自 Prepare 渲染并写入同一份产物（Artifacts），不再重复读盘哈希。
 // Failures are logged instead of returned: the digests only drive cache reuse, so
 // a missing baseline degrades to "run the node again" rather than to a wrong result.
-func (d *NodeDispatcher) persistArtifactFingerprint(ctx context.Context, node *types.AnalysisNode) {
-	// 与 scheduler 侧 fingerprint 保持同一口径：
-	//   command_md5 = run.sh + 脚本主文件；params_md5 = params.json + io_schema.json。
-	mainFile, ioSchemaFile, err := resolveNodeScriptArtifactFiles(ctx, d.workflowRepo, node)
-	if err != nil {
-		logger.Warnf(ctx, "[NodeDispatcher] resolve script artifacts failed, node_id=%s err=%v", node.NodeID, err)
+func (d *NodeDispatcher) persistArtifactFingerprint(ctx context.Context, node *types.AnalysisNode, artifacts *prepare.Artifacts) {
+	if artifacts == nil {
+		logger.Warnf(ctx, "[NodeDispatcher] prepare returned nil artifacts, node_id=%s", node.NodeID)
 		return
 	}
-	commandMD5, err := artifactMD5Hex([]string{node.CommandFile(), mainFile}, nil)
+	digests, err := artifacts.Digests()
 	if err != nil {
-		logger.Warnf(ctx, "[NodeDispatcher] hash command artifacts failed, node_id=%s path=%s main=%s err=%v", node.NodeID, node.CommandFile(), mainFile, err)
-		return
-	}
-	paramsMD5, err := artifactMD5Hex([]string{node.ParamsFile()}, []string{ioSchemaFile})
-	if err != nil {
-		logger.Warnf(ctx, "[NodeDispatcher] hash params artifacts failed, node_id=%s path=%s io_schema=%s err=%v", node.NodeID, node.ParamsFile(), ioSchemaFile, err)
+		logger.Warnf(ctx, "[NodeDispatcher] compute artifact digests failed, node_id=%s err=%v", node.NodeID, err)
 		return
 	}
 	if err := d.repo.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
-		"command_md5": commandMD5,
-		"params_md5":  paramsMD5,
+		"command_md5": digests.CommandMD5,
+		"params_md5":  digests.ParamsMD5,
 	}); err != nil {
 		logger.Warnf(ctx, "[NodeDispatcher] persist artifact digests failed, node_id=%s err=%v", node.NodeID, err)
 		return
 	}
-	node.CommandMD5 = commandMD5
-	node.ParamsMD5 = paramsMD5
-}
-
-// artifactMD5Hex 把多个文件的内容按给定顺序串起来算一条 MD5：
-//   - required 中任一文件为空或不可读（含不存在）都返回错误；
-//   - optional 中为空串或文件不存在的路径直接跳过（例如命令节点没有 io_schema.json）。
-func artifactMD5Hex(required []string, optional []string) (string, error) {
-	hasher := md5.New()
-	hashFile := func(path string) error {
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		_, err = io.Copy(hasher, file)
-		return err
-	}
-
-	for _, path := range required {
-		path = strings.TrimSpace(path)
-		if path == "" {
-			return "", fmt.Errorf("file path is empty")
-		}
-		if err := hashFile(path); err != nil {
-			return "", err
-		}
-	}
-	for _, path := range optional {
-		path = strings.TrimSpace(path)
-		if path == "" {
-			continue
-		}
-		if err := hashFile(path); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return "", err
-		}
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-// fileMD5Hex streams a file through MD5 and returns the lowercase hex digest.
-func fileMD5Hex(path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("file path is empty")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	hasher := md5.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	node.CommandMD5 = digests.CommandMD5
+	node.ParamsMD5 = digests.ParamsMD5
 }

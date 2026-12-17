@@ -68,37 +68,44 @@ func shouldSkipCleanOutput(ctx context.Context) bool {
 	return v
 }
 
-func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types.AnalysisNode) error {
+func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types.AnalysisNode) (*Artifacts, error) {
+	artifacts, err := p.Render(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.writeArtifacts(ctx, node, artifacts); err != nil {
+		return nil, err
+	}
+	return artifacts, nil
+}
+
+// Render 生成节点的运行期产物内容但不落盘。
+//
+// 调度器侧的指纹探测只调用 Render：既不修改节点工作目录里的 run.sh / params.json / env.sh，
+// 也不创建目录或清理输出，保证已复用节点的结果不被探测破坏。
+func (p *FileSystemNodeRuntimePreparer) Render(ctx context.Context, node *types.AnalysisNode) (*Artifacts, error) {
 	if node == nil {
-		return fmt.Errorf("analysis node is nil")
+		return nil, fmt.Errorf("analysis node is nil")
 	}
 	if node.IsCommandNode() {
-		return p.prepareCommandNode(ctx, node)
+		return p.renderCommandNode(ctx, node)
 	}
+	return p.renderScriptNode(ctx, node)
+}
+
+func (p *FileSystemNodeRuntimePreparer) renderScriptNode(ctx context.Context, node *types.AnalysisNode) (*Artifacts, error) {
 	script, err := p.workflowRepo.GetScriptByID(ctx, node.ScriptID)
 	if err != nil {
-		return fmt.Errorf("load script failed: %w", err)
+		return nil, fmt.Errorf("load script failed: %w", err)
 	}
 
-	// scriptPath := p.resolveScriptPath(script.ScriptID, scriptType)
 	project, err := p.projectRepo.GetProjectByID(ctx, script.ProjectID)
 	if err != nil {
-		return fmt.Errorf("load project failed: %w", err)
-	}
-	if err := os.MkdirAll(node.OutputDirectory(), 0o755); err != nil {
-		return err
-	}
-	// create cached dir
-	if err := os.MkdirAll(node.CacheDirectory(), 0o755); err != nil {
-		return err
+		return nil, fmt.Errorf("load project failed: %w", err)
 	}
 
 	prefix := filepath.Join(p.baseDir(), "data", strconv.FormatInt(project.ID, 10))
 
-	// projectCachedDir := filepath.Join(prefix, "cached")
-	// if err := os.MkdirAll(projectCachedDir, 0o755); err != nil {
-	// 	return err
-	// }
 	// 脚本路径统一绝对化，供软链与 run script 构造共用。
 	// 主文件名 / io_schema.json 均取自脚本目录（types.Script 的逐文件方法），
 	// 不再在本地维护一份 mainFileByScriptType，避免与脚本创建侧的口径漂移。
@@ -112,68 +119,105 @@ func (p *FileSystemNodeRuntimePreparer) Prepare(ctx context.Context, node *types
 	// 再在条件外统一注入所有分支共享的公共参数。
 	paramsPayload, err := p.resolveBaseParams(ctx, node)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	paramsPayload["project_dir"] = utils.GetProjectDir(p.baseDir(), project.ID)
 	paramsPayload["output_dir"] = node.OutputDirectory()
 	paramsPayload["node_cached_dir"] = node.CacheDirectory()
-	// paramsPayload["project_cached_dir"] = projectCachedDir
 
-	if err := writeJSONAtomic(node.ParamsFile(), paramsPayload, 0o644); err != nil {
-		return fmt.Errorf("write params json failed: %w", err)
+	paramsJSON, err := marshalJSONIndent(paramsPayload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal params json failed: %w", err)
 	}
 
 	// script_dir 仅用于构造 run script，不写入 params.json。
 	paramsPayload["script_dir"] = scriptDir
 
-	// 软链脚本：若已存在但目标失效（或指向其它脚本），先删除再重建。
 	scriptWorkspacePath := filepath.Join(node.Dir(), script.MainFileName())
-	if err := ensureSymlink(scriptWorkspacePath, scriptPath); err != nil {
-		return fmt.Errorf("symlink script %s -> %s failed: %w", scriptWorkspacePath, scriptPath, err)
+	envFile, err := renderEnvFile(scriptDir)
+	if err != nil {
+		return nil, fmt.Errorf("render env.sh failed: %w", err)
+	}
+	runScript, err := p.renderRunScript(node, script.ScriptType, scriptPath, scriptWorkspacePath, paramsPayload)
+	if err != nil {
+		return nil, fmt.Errorf("write command failed: %w", err)
 	}
 
-	// synlink io_schema.json：同样在目标失效或指向错误时重建。
+	artifacts := &Artifacts{
+		ParamsJSON:       paramsJSON,
+		EnvFile:          envFile,
+		RunScript:        []byte(runScript),
+		MainFile:         scriptPath,
+		IOSchemaFile:     script.IOSchemaFile(),
+		ScriptLinkPath:   scriptWorkspacePath,
+		ScriptLinkTarget: scriptPath,
+		CleanPrefix:      prefix,
+	}
+
+	// synlink io_schema.json：仅在源文件存在时需要软链。
 	ioSchemaPath := script.IOSchemaFile()
-	scriptWorkspaceIoSchemaPath := filepath.Join(node.Dir(), utils.IOSchemaFileName)
 	if _, err := os.Lstat(ioSchemaPath); err == nil {
-		if err := ensureSymlink(scriptWorkspaceIoSchemaPath, ioSchemaPath); err != nil {
-			return fmt.Errorf("symlink io_schema %s -> %s failed: %w", scriptWorkspaceIoSchemaPath, ioSchemaPath, err)
-		}
+		artifacts.IOSchemaLinkPath = filepath.Join(node.Dir(), utils.IOSchemaFileName)
+		artifacts.IOSchemaLinkTarget = ioSchemaPath
 	}
-	// 在 node.Dir()/env.sh 中写入
-	//  export PATH={scriptDir}:$PATH
-	envFilePath := utils.GetAnalysisNodeEnvFile(node.Dir())
-	if err := p.WriteEnvFile(ctx, envFilePath, node, scriptDir); err != nil {
-		return fmt.Errorf("write env.sh failed: %w", err)
-	}
-	if err := p.WriteCommand(node, script.ScriptType, scriptPath, scriptWorkspacePath, paramsPayload); err != nil {
-		return fmt.Errorf("write command failed: %w", err)
-	}
-
-	if !shouldSkipCleanOutput(ctx) {
-		if err := cleanDirContents(node.OutputDirectory(), prefix); err != nil {
-			return fmt.Errorf("clean output dir failed: %w", err)
-		}
-	}
-
-	return nil
+	return artifacts, nil
 }
 
-// prepareCommandNode 为 Agent 命令节点准备运行期文件。
+// renderCommandNode 为 Agent 命令节点渲染运行期产物。
 //
 // 命令节点没有绑定脚本 / io_schema：params.json 只带公共路径参数，不需要脚本软链。
 // 脚本正文由创建 / 更新入口写入 node.ScriptFile()（main.sh / main.R / main.py），
-// run.sh 由 writeNodeCommand 按节点语言生成，因此 Prepare 每次都重建 run.sh。
-func (p *FileSystemNodeRuntimePreparer) prepareCommandNode(ctx context.Context, node *types.AnalysisNode) error {
+// run.sh 由 renderRunScript 按节点语言生成。
+func (p *FileSystemNodeRuntimePreparer) renderCommandNode(ctx context.Context, node *types.AnalysisNode) (*Artifacts, error) {
 	project, err := p.projectRepo.GetProjectByID(ctx, node.ProjectID)
 	if err != nil {
-		return fmt.Errorf("load project failed: %w", err)
+		return nil, fmt.Errorf("load project failed: %w", err)
 	}
 	if node.Dir() == "" {
-		return fmt.Errorf("node dir is empty: missing storage base dir, project id or node id")
+		return nil, fmt.Errorf("node dir is empty: missing storage base dir, project id or node id")
+	}
+
+	paramsPayload := cloneAnyMapForNode(map[string]interface{}(node.ResolvedInputs))
+	paramsPayload["project_dir"] = utils.GetProjectDir(p.baseDir(), project.ID)
+	paramsPayload["output_dir"] = node.OutputDirectory()
+	paramsPayload["node_cached_dir"] = node.CacheDirectory()
+	paramsJSON, err := marshalJSONIndent(paramsPayload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal params json failed: %w", err)
+	}
+
+	projectDir := utils.GetProjectDir(p.baseDir(), project.ID)
+	envFile, err := renderEnvFile(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("render env.sh failed: %w", err)
+	}
+
+	// run.sh 是派生产物：由节点脚本（main.sh / main.R / main.py）与语言生成。
+	scriptPath := node.ScriptFile()
+	if scriptPath == "" {
+		return nil, fmt.Errorf("node script file is unknown: unsupported language %q", node.Language)
+	}
+	runScript, err := p.renderRunScript(node, string(node.Language), scriptPath, scriptPath, paramsPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Artifacts{
+		ParamsJSON:  paramsJSON,
+		EnvFile:     envFile,
+		RunScript:   []byte(runScript),
+		MainFile:    scriptPath,
+		CleanPrefix: filepath.Join(p.baseDir(), "data", strconv.FormatInt(project.ID, 10)),
+	}, nil
+}
+
+// writeArtifacts 把渲染好的产物写入节点工作目录，并按需清理输出目录。
+func (p *FileSystemNodeRuntimePreparer) writeArtifacts(ctx context.Context, node *types.AnalysisNode, artifacts *Artifacts) error {
+	if artifacts == nil {
+		return fmt.Errorf("artifacts is nil")
 	}
 	if err := os.MkdirAll(node.Dir(), 0o755); err != nil {
-		return fmt.Errorf("create workspace dir failed: %w", err)
+		return fmt.Errorf("create node workspace dir failed: %w", err)
 	}
 	if err := os.MkdirAll(node.OutputDirectory(), 0o755); err != nil {
 		return fmt.Errorf("create output dir failed: %w", err)
@@ -182,33 +226,49 @@ func (p *FileSystemNodeRuntimePreparer) prepareCommandNode(ctx context.Context, 
 		return fmt.Errorf("create cache dir failed: %w", err)
 	}
 
-	paramsPayload := cloneAnyMapForNode(map[string]interface{}(node.ResolvedInputs))
-	paramsPayload["project_dir"] = utils.GetProjectDir(p.baseDir(), project.ID)
-	paramsPayload["output_dir"] = node.OutputDirectory()
-	paramsPayload["node_cached_dir"] = node.CacheDirectory()
-	if err := writeJSONAtomic(node.ParamsFile(), paramsPayload, 0o644); err != nil {
+	if err := writeBytesAtomic(node.ParamsFile(), artifacts.ParamsJSON, 0o644); err != nil {
 		return fmt.Errorf("write params json failed: %w", err)
 	}
 
-	projectDir := utils.GetProjectDir(p.baseDir(), project.ID)
-	if err := p.WriteEnvFile(ctx, utils.GetAnalysisNodeEnvFile(node.Dir()), node, projectDir); err != nil {
+	if artifacts.ScriptLinkPath != "" && artifacts.ScriptLinkTarget != "" {
+		if err := ensureSymlink(artifacts.ScriptLinkPath, artifacts.ScriptLinkTarget); err != nil {
+			return fmt.Errorf("symlink script %s -> %s failed: %w", artifacts.ScriptLinkPath, artifacts.ScriptLinkTarget, err)
+		}
+	}
+	if artifacts.IOSchemaLinkPath != "" && artifacts.IOSchemaLinkTarget != "" {
+		if err := ensureSymlink(artifacts.IOSchemaLinkPath, artifacts.IOSchemaLinkTarget); err != nil {
+			return fmt.Errorf("symlink io_schema %s -> %s failed: %w", artifacts.IOSchemaLinkPath, artifacts.IOSchemaLinkTarget, err)
+		}
+	}
+
+	if err := writeBytesAtomic(utils.GetAnalysisNodeEnvFile(node.Dir()), artifacts.EnvFile, 0o644); err != nil {
 		return fmt.Errorf("write env.sh failed: %w", err)
 	}
-	// run.sh 是派生产物：由节点脚本（main.sh / main.R / main.py）与语言生成。
-	if err := p.writeNodeCommand(node, paramsPayload); err != nil {
-		return err
+	if err := writeBytesAtomic(node.CommandFile(), artifacts.RunScript, 0o755); err != nil {
+		return fmt.Errorf("write run.sh failed: %w", err)
 	}
 
 	if !shouldSkipCleanOutput(ctx) {
-		prefix := filepath.Join(p.baseDir(), "data", strconv.FormatInt(project.ID, 10))
-		if err := cleanDirContents(node.OutputDirectory(), prefix); err != nil {
+		if err := cleanDirContents(node.OutputDirectory(), artifacts.CleanPrefix); err != nil {
 			return fmt.Errorf("clean output dir failed: %w", err)
 		}
 	}
 	return nil
 }
 
-func (p *FileSystemNodeRuntimePreparer) WriteEnvFile(ctx context.Context, envFilePath string, node *types.AnalysisNode, scriptDir string) error {
+func (p *FileSystemNodeRuntimePreparer) WriteEnvFile(_ context.Context, envFilePath string, node *types.AnalysisNode, scriptDir string) error {
+	content, err := renderEnvFile(scriptDir)
+	if err != nil {
+		return fmt.Errorf("render env.sh failed: %w", err)
+	}
+	if err := writeBytesAtomic(envFilePath, content, 0o644); err != nil {
+		return fmt.Errorf("write env.sh failed: %w", err)
+	}
+	return nil
+}
+
+// renderEnvFile 生成 env.sh 内容（只读目录探测，不写盘）。
+func renderEnvFile(scriptDir string) ([]byte, error) {
 	content := fmt.Sprintf("export PATH=%s:$PATH\n", scriptDir)
 	content += `
 	
@@ -229,10 +289,7 @@ fi
 	if stat, err := os.Stat(libDir); err == nil && stat.IsDir() {
 		content += fmt.Sprintf("export LD_LIBRARY_PATH=%s:$LD_LIBRARY_PATH\n", libDir)
 	}
-	if err := writeTextAtomic(envFilePath, content, 0o644); err != nil {
-		return fmt.Errorf("write env.sh failed: %w", err)
-	}
-	return nil
+	return []byte(content), nil
 }
 
 // resolveBaseParams 构建节点的基础参数（不含公共参数）：
@@ -255,60 +312,34 @@ func (p *FileSystemNodeRuntimePreparer) resolveBaseParams(ctx context.Context, n
 		return nil, fmt.Errorf("load analysis failed: %w", err)
 	}
 
-	if err := p.ensureNodePaths(node, analysis); err != nil {
+	if err := p.resolveNodePaths(node, analysis); err != nil {
 		return nil, err
-	}
-	if err := os.MkdirAll(node.OutputDirectory(), 0o755); err != nil {
-		return nil, fmt.Errorf("create output dir failed: %w", err)
 	}
 
 	return p.buildNodeParams(ctx, node, analysis)
 }
 
-// WriteCommand 为脚本节点生成 run.sh：脚本类型取自绑定脚本（r / python / shell / qmd / jupyter）。
-func (p *FileSystemNodeRuntimePreparer) WriteCommand(node *types.AnalysisNode, scriptType, scriptPath, scriptWorkspacePath string, params map[string]any) error {
-	return p.writeRunScript(node, scriptType, scriptPath, scriptWorkspacePath, params)
-}
-
-// writeNodeCommand 为命令型节点生成 run.sh：脚本类型取自节点语言，脚本就是 node.ScriptFile()
-// （main.sh / main.R / main.py）。
-//
-// 命令节点没有绑定脚本，run.sh 是派生产物，每次 Prepare 都按语言重建，
-// 因此 Agent 只编辑脚本文件、不改 run.sh：
-//   - shell：直接执行脚本正文（支持 pongo2 模板渲染）；
-//   - R / python：Rscript main.R / python main.py，并传入 params.json 与 output 目录。
-func (p *FileSystemNodeRuntimePreparer) writeNodeCommand(node *types.AnalysisNode, params map[string]any) error {
-	scriptPath := node.ScriptFile()
-	if scriptPath == "" {
-		return fmt.Errorf("node script file is unknown: unsupported language %q", node.Language)
-	}
-	return p.writeRunScript(node, string(node.Language), scriptPath, scriptPath, params)
-}
-
-// writeRunScript 读取脚本正文、按脚本类型解析 RunScriptBuilder，并把生成的 run.sh 写盘。
-func (p *FileSystemNodeRuntimePreparer) writeRunScript(node *types.AnalysisNode, scriptType, scriptPath, scriptWorkspacePath string, params map[string]any) error {
+// renderRunScript 读取脚本正文、按脚本类型解析 RunScriptBuilder，并返回生成的 run.sh 内容。
+func (p *FileSystemNodeRuntimePreparer) renderRunScript(node *types.AnalysisNode, scriptType, scriptPath, scriptWorkspacePath string, params map[string]any) (string, error) {
 	scriptContent, err := os.ReadFile(scriptPath)
 	if err != nil {
-		return fmt.Errorf("read script file %s failed: %w", scriptPath, err)
+		return "", fmt.Errorf("read script file %s failed: %w", scriptPath, err)
 	}
 	if p.builders == nil {
-		return fmt.Errorf("run script builder registry is not configured")
+		return "", fmt.Errorf("run script builder registry is not configured")
 	}
 	builder := p.builders.Resolve(scriptType)
 	if builder == nil {
-		return fmt.Errorf("no run script builder registered for script type %q", scriptType)
+		return "", fmt.Errorf("no run script builder registered for script type %q", scriptType)
 	}
 	runScript, err := builder.Build(node, scriptPath, scriptWorkspacePath, string(scriptContent), params)
 	if err != nil {
-		return fmt.Errorf("build run script failed: %w", err)
+		return "", fmt.Errorf("build run script failed: %w", err)
 	}
-	if err := writeTextAtomic(node.CommandFile(), runScript, 0o755); err != nil {
-		return fmt.Errorf("write run.sh failed: %w", err)
-	}
-	return nil
+	return runScript, nil
 }
 
-func (p *FileSystemNodeRuntimePreparer) ensureNodePaths(node *types.AnalysisNode, analysis *types.AnalysisWorkflow) error {
+func (p *FileSystemNodeRuntimePreparer) resolveNodePaths(node *types.AnalysisNode, analysis *types.AnalysisWorkflow) error {
 	// 节点目录由 base_dir + 项目 + 节点主键推导（见 types.AnalysisNode.Dir）。
 	// 节点自身未注入 base_dir 时（例如调度器内存里构造的实例）退回所属分析的主目录。
 	if node.BaseDir() == "" && analysis != nil {
@@ -316,11 +347,6 @@ func (p *FileSystemNodeRuntimePreparer) ensureNodePaths(node *types.AnalysisNode
 	}
 	if node.Dir() == "" {
 		return fmt.Errorf("node dir is empty: missing storage base dir, project id or node id")
-	}
-
-	// 只需保证节点根目录存在：params.json / run.sh 都写在它下面，输出 / 缓存目录由 Prepare 创建。
-	if err := os.MkdirAll(node.Dir(), 0o755); err != nil {
-		return fmt.Errorf("create node workspace dir failed: %w", err)
 	}
 	return nil
 }
@@ -622,12 +648,21 @@ func cleanDirContents(outputDir, prefix string) error {
 	return nil
 }
 
-func writeJSONAtomic(path string, value any, mode os.FileMode) error {
+// marshalJSONIndent 返回与 JSON 文件落盘一致的字节内容（2 空格缩进 + 结尾换行）。
+// 渲染阶段与写盘阶段共用同一份字节，确保指纹与实际文件内容严格一致。
+func marshalJSONIndent(value any) ([]byte, error) {
 	content, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(content, '\n'), nil
+}
+
+func writeJSONAtomic(path string, value any, mode os.FileMode) error {
+	content, err := marshalJSONIndent(value)
 	if err != nil {
 		return err
 	}
-	content = append(content, '\n')
 	return writeBytesAtomic(path, content, mode)
 }
 

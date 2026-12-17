@@ -92,7 +92,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	if err := prepare.WriteNodeScript(node.ScriptFile(), command); err != nil {
 		return result, fmt.Errorf("write node script: %w", err)
 	}
-	if err := r.preparer.Prepare(ctx, node); err != nil {
+	if _, err := r.preparer.Prepare(ctx, node); err != nil {
 		return result, fmt.Errorf("prepare node workspace: %w", err)
 	}
 
