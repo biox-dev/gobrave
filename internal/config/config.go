@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/logger"
+	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/goccy/go-yaml"
 )
 
@@ -540,6 +541,11 @@ type GitConfig struct {
 	// DefaultGitTokenUsername（github 的 PAT 场景为 x-access-token）。
 	// gitee 等要求用户名的平台需要显式配置成自己的账号名。
 	Username string `yaml:"username" json:"username"`
+
+	// Branch 是脚本/工作流目录（发布源）与 store 裸仓库的默认分支名：
+	// 新建仓库的初始化分支、跨仓库同步时的分支兜底都使用它。
+	// 留空时回退到 DefaultGitBranch。
+	Branch string `yaml:"branch" json:"branch"`
 }
 
 // 默认 git 提交身份：config.yml 未配置 git 段或字段为空时使用。
@@ -550,6 +556,10 @@ const (
 	// DefaultGitTokenUsername 是 https 地址未写用户名、且 git.username 为空时的
 	// PAT 用户名兜底：GitHub 接受任意用户名 + PAT，x-access-token 是官方推荐写法。
 	DefaultGitTokenUsername = "x-access-token"
+
+	// DefaultGitBranch 是脚本/工作流目录与 store 仓库的默认分支名。
+	// 需要修改默认分支时只改这一处；config.yml 可用 git.branch 覆盖。
+	DefaultGitBranch = "main"
 )
 
 // envGitAccessToken 是 git.access_token 的环境变量兜底，避免把 token 明文写进
@@ -559,7 +569,7 @@ const envGitAccessToken = "GOBRAVE_GIT_ACCESS_TOKEN"
 // DefaultGitConfig 返回 git 段在代码中的默认配置。
 // LoadConfig 与可视化配置共用它，保证 config.yml 缺失/缺段时的默认值一致。
 func DefaultGitConfig() *GitConfig {
-	return &GitConfig{User: DefaultGitUser, Email: DefaultGitEmail}
+	return &GitConfig{User: DefaultGitUser, Email: DefaultGitEmail, Branch: DefaultGitBranch}
 }
 
 // ResolveGitIdentity 返回 git 提交使用的用户名与邮箱。
@@ -577,6 +587,18 @@ func ResolveGitIdentity(cfg *Config) (string, string) {
 		email = v
 	}
 	return name, email
+}
+
+// ResolveGitBranch 返回脚本/工作流目录与 store 仓库使用的默认分支名。
+// 优先 config.yml 的 git.branch，cfg 为 nil、git 段缺失或字段为空时回退到
+// DefaultGitBranch。保证返回值始终非空（go-git 初始化仓库需要分支名）。
+func ResolveGitBranch(cfg *Config) string {
+	if cfg != nil && cfg.Git != nil {
+		if v := strings.TrimSpace(cfg.Git.Branch); v != "" {
+			return v
+		}
+	}
+	return DefaultGitBranch
 }
 
 // ResolveGitAccessToken 返回 https 远端推送/拉取使用的 Personal Access Token。
@@ -939,6 +961,7 @@ func LoadConfigWith(opts LoadOptions) (*Config, error) {
 			// Apply CLI overrides even when config file is missing
 			applyCLIOverrides(cfg)
 			applyLogConfig(cfg)
+			applyGitConfig(cfg)
 			return cfg, nil
 		}
 		return nil, fmt.Errorf("failed to read config file %s: %w", configPath, err)
@@ -965,6 +988,9 @@ func LoadConfigWith(opts LoadOptions) (*Config, error) {
 	}
 	if strings.TrimSpace(cfg.Git.Email) == "" {
 		cfg.Git.Email = DefaultGitEmail
+	}
+	if strings.TrimSpace(cfg.Git.Branch) == "" {
+		cfg.Git.Branch = DefaultGitBranch
 	}
 	if cfg.Container == nil {
 		cfg.Container = DefaultContainerConfig()
@@ -1093,6 +1119,8 @@ func LoadConfigWith(opts LoadOptions) (*Config, error) {
 
 	// 日志配置立即生效，使 config.yml 的 log.level 控制后续所有日志输出。
 	applyLogConfig(cfg)
+	// 默认分支立即生效，仓库初始化与分支兜底统一从 utils.DefaultBranchName() 读取。
+	applyGitConfig(cfg)
 
 	return cfg, nil
 }
@@ -1115,6 +1143,15 @@ func applyLogConfig(cfg *Config) {
 		Output:      logCfg.Output,
 		LLMRequests: logCfg.LLMRequests,
 	})
+}
+
+// applyGitConfig 把默认分支名应用到 utils（仓库初始化与分支兜底统一走
+// utils.DefaultBranchName）。分支名只在 config.go 定义，由这里桥接到 utils。
+func applyGitConfig(cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	utils.SetDefaultBranchName(ResolveGitBranch(cfg))
 }
 
 // applyConfigData 把 config.yml 的内容合并到 cfg 上，

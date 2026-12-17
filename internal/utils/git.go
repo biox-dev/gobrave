@@ -33,11 +33,28 @@ const defaultGitCommitMessage = "update repository"
 const storeRemoteName = "origin"
 
 const (
-	// defaultBranchName 是新建仓库的默认分支名，也是分支兜底顺序里的首选。
-	defaultBranchName = "main"
 	// branchRefPrefix 是本地分支引用的前缀（按它枚举仓库里实际存在的分支）。
 	branchRefPrefix = "refs/heads/"
 )
+
+// defaultBranchName 是新建仓库的默认分支名，也是分支兜底顺序里的首选。
+//
+// 取值由配置侧（config.go 的 DefaultGitBranch / git.branch）通过
+// SetDefaultBranchName 注入；仓库初始化与分支兜底等所有位置统一经由
+// DefaultBranchName() 读取，不在各处硬编码分支名。
+var defaultBranchName = "main"
+
+// DefaultBranchName 返回当前生效的默认分支名（统一读取入口）。
+func DefaultBranchName() string {
+	return defaultBranchName
+}
+
+// SetDefaultBranchName 设置默认分支名，空白值忽略（保持当前值）。
+func SetDefaultBranchName(branch string) {
+	if v := strings.TrimSpace(branch); v != "" {
+		defaultBranchName = v
+	}
+}
 
 // localGitTransportOnce 保证 file 协议只被替换一次。
 var localGitTransportOnce sync.Once
@@ -62,7 +79,8 @@ type GitIdentity struct {
 
 // EnsureGitRepo 在 dir 目录下初始化一个非裸（带工作区）的 git 仓库。
 // 若 dir 下已存在仓库，则直接打开并复用，不会清空已有历史。
-// DefaultBranch 固定为 main，避免受本机 git 默认分支配置影响。
+// DefaultBranch 取 DefaultBranchName()（默认 main，可由 config.yml 的 git.branch
+// 配置），避免受本机 git 默认分支配置影响。
 func EnsureGitRepo(dir string) (*git.Repository, error) {
 	if dir == "" {
 		return nil, stderrs.New("git repository directory is empty")
@@ -72,7 +90,7 @@ func EnsureGitRepo(dir string) (*git.Repository, error) {
 	}
 
 	repo, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{
-		InitOptions: git.InitOptions{DefaultBranch: plumbing.Main},
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName(DefaultBranchName())},
 	})
 	if err != nil {
 		if stderrs.Is(err, git.ErrRepositoryAlreadyExists) {
@@ -158,7 +176,8 @@ func CommitDirChanges(dir, commitMessage string, identity GitIdentity) error {
 //   - dir 已是裸仓库：直接复用，保留历史，便于多次 publish 增量推送
 //   - dir 存在但不是裸仓库（例如旧版本留下的普通文件产物）：清空后重新初始化
 //
-// DefaultBranch 固定为 main，避免受本机 git 默认分支配置影响。
+// DefaultBranch 取 DefaultBranchName()（默认 main，可由 config.yml 的 git.branch
+// 配置），避免受本机 git 默认分支配置影响。
 func EnsureBareGitRepo(dir string) (*git.Repository, error) {
 	ensureLocalGitTransport()
 
@@ -184,7 +203,7 @@ func EnsureBareGitRepo(dir string) (*git.Repository, error) {
 	}
 
 	return git.PlainInitWithOptions(dir, &git.PlainInitOptions{
-		InitOptions: git.InitOptions{DefaultBranch: plumbing.Main},
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName(DefaultBranchName())},
 		Bare:        true,
 	})
 }
@@ -455,7 +474,7 @@ func referenceBranchNames(repo *git.Repository, prefix string) []string {
 // 这里用确定性的兜底顺序，保证同一仓库多次调用得到同一个分支名。
 func resolveRepoBranch(repo *git.Repository) string {
 	if repo == nil {
-		return defaultBranchName
+		return DefaultBranchName()
 	}
 	if head, err := repo.Head(); err == nil && head.Name().IsBranch() {
 		return head.Name().Short()
@@ -463,9 +482,9 @@ func resolveRepoBranch(repo *git.Repository) string {
 
 	branches := referenceBranchNames(repo, branchRefPrefix)
 	if len(branches) == 0 {
-		return defaultBranchName
+		return DefaultBranchName()
 	}
-	for _, candidate := range []string{defaultBranchName, plumbing.Master.Short()} {
+	for _, candidate := range []string{DefaultBranchName(), plumbing.Master.Short()} {
 		for _, name := range branches {
 			if name == candidate {
 				return name

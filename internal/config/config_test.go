@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/biox-dev/gobrave/internal/utils"
 )
 
 // writeConfig 写入一个临时 config.yml，并把 CLI 配置路径指向它。
@@ -150,6 +152,46 @@ func TestGitConfigDefaultsAndResolve(t *testing.T) {
 	// nil 配置也要安全返回默认身份。
 	if name, email := ResolveGitIdentity(nil); name != DefaultGitUser || email != DefaultGitEmail {
 		t.Fatalf("ResolveGitIdentity(nil) = %s <%s>, want defaults", name, email)
+	}
+}
+
+// TestResolveGitBranch 校验默认分支名的取值优先级：git.branch > DefaultGitBranch。
+func TestResolveGitBranch(t *testing.T) {
+	if got := ResolveGitBranch(nil); got != DefaultGitBranch {
+		t.Fatalf("ResolveGitBranch(nil) = %q, want %q", got, DefaultGitBranch)
+	}
+	if got := ResolveGitBranch(&Config{Git: &GitConfig{}}); got != DefaultGitBranch {
+		t.Fatalf("ResolveGitBranch(zero git) = %q, want %q", got, DefaultGitBranch)
+	}
+
+	cfg := defaultConfig(LoadOptions{})
+	if err := applyConfigData(cfg, []byte("git:\n  branch: dev\n"), LoadOptions{}); err != nil {
+		t.Fatalf("applyConfigData: %v", err)
+	}
+	if got := ResolveGitBranch(cfg); got != "dev" {
+		t.Fatalf("ResolveGitBranch = %q, want dev", got)
+	}
+}
+
+// TestApplyGitConfigSetsUtilsDefaultBranch 校验默认分支名只定义在 config 侧，
+// 加载配置时桥接到 utils（仓库初始化与分支兜底的统一取值入口）。
+func TestApplyGitConfigSetsUtilsDefaultBranch(t *testing.T) {
+	prev := utils.DefaultBranchName()
+	t.Cleanup(func() { utils.SetDefaultBranchName(prev) })
+
+	applyGitConfig(&Config{Git: &GitConfig{Branch: " dev "}})
+	if got := utils.DefaultBranchName(); got != "dev" {
+		t.Fatalf("utils.DefaultBranchName = %q, want dev", got)
+	}
+
+	// nil 配置不改变当前值；空白分支名回退到 DefaultGitBranch。
+	applyGitConfig(nil)
+	if got := utils.DefaultBranchName(); got != "dev" {
+		t.Fatalf("utils.DefaultBranchName after nil cfg = %q, want dev", got)
+	}
+	applyGitConfig(&Config{Git: &GitConfig{Branch: "  "}})
+	if got := utils.DefaultBranchName(); got != DefaultGitBranch {
+		t.Fatalf("utils.DefaultBranchName after blank branch = %q, want %q", got, DefaultGitBranch)
 	}
 }
 
