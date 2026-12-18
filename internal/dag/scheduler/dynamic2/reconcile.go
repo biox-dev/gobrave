@@ -10,6 +10,26 @@ import (
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
 
+const (
+	// blockedReason explains a node that materialized as skipped because an
+	// upstream failed.
+	blockedReason = "blocked by failed upstream dependency"
+	// abortReason explains a node that was converged without running because the
+	// run froze after another node failed.
+	abortReason = "aborted after node failure"
+)
+
+// ReconcileObserver receives the scheduling decisions of one reconcile pass so
+// the orchestrator can trace them without the reconciler depending on the trace
+// subsystem. All methods may be nil-safe no-ops; a nil observer disables
+// observation entirely.
+type ReconcileObserver interface {
+	NodeCreated(node *types.AnalysisNode)
+	NodeDemoted(node *types.AnalysisNode)
+	NodeRerun(node *types.AnalysisNode, reason string)
+	NodeAborted(node *types.AnalysisNode)
+}
+
 // ReconcilerDeps wires the reconciler with its collaborators.
 type ReconcilerDeps struct {
 	// Analyses is the persistence boundary for analysis nodes.
@@ -20,175 +40,227 @@ type ReconcilerDeps struct {
 	Analysis *types.AnalysisWorkflow
 	// Graph is the compiled template graph.
 	Graph *Graph
-	// Tracker answers readiness questions.
-	Tracker *DependencyTracker
 	// Builder assembles analysis node rows.
 	Builder *NodeBuilder
 	// Fingerprinter computes run script / params digests for cache decisions.
 	Fingerprinter dagruntime.NodeArtifactFingerprinter
 	// Policies resolves cache strategies per analysis cache type.
-	Policies *CachePolicyRegistry
-	// Existing is the node set already persisted for this analysis.
-	Existing map[string]*types.AnalysisNode
+	Policies *dagruntime.CachePolicyRegistry
+	// Observer receives scheduling decisions; optional.
+	Observer ReconcileObserver
 }
 
-// Reconciler materializes compiled templates into analysis_node rows.
+// Reconciler materializes compiled templates into analysis_node rows and
+// applies the analysis cache policy.
 //
-// It is the only component allowed to create nodes, and it is idempotent: a
-// node whose scheduling decision has already been taken is remembered in the
-// settled set and never fingerprinted or rewritten again during the same run.
+// It holds no scheduling state: every Reconcile pass loads the persisted rows
+// and derives readiness from them (see passState), which makes the pass
+// idempotent and immune to state drift after reruns, concurrent edits or
+// crash-restarts. It is the only component allowed to create nodes.
 type Reconciler struct {
 	analyses      interfaces.AnalysisRepository
 	workflows     interfaces.WorkflowRepository
 	analysis      *types.AnalysisWorkflow
 	graph         *Graph
-	tracker       *DependencyTracker
 	builder       *NodeBuilder
 	fingerprinter dagruntime.NodeArtifactFingerprinter
-	policies      *CachePolicyRegistry
-
-	known        map[string]*types.AnalysisNode
-	settled      map[string]struct{}
-	materialized int
+	policies      *dagruntime.CachePolicyRegistry
+	observer      ReconcileObserver
 }
 
-// NewReconciler builds a reconciler and seeds its view of persisted nodes.
+// NewReconciler builds a reconciler.
 func NewReconciler(deps ReconcilerDeps) *Reconciler {
-	known := deps.Existing
-	if known == nil {
-		known = make(map[string]*types.AnalysisNode)
-	}
-
-	reconciler := &Reconciler{
+	return &Reconciler{
 		analyses:      deps.Analyses,
 		workflows:     deps.Workflows,
 		analysis:      deps.Analysis,
 		graph:         deps.Graph,
-		tracker:       deps.Tracker,
 		builder:       deps.Builder,
 		fingerprinter: deps.Fingerprinter,
 		policies:      deps.Policies,
-		known:         known,
-		settled:       make(map[string]struct{}, len(known)),
-	}
-
-	for nodeID := range known {
-		if _, ok := deps.Graph.Node(nodeID); ok {
-			reconciler.materialized++
-		}
-	}
-	return reconciler
-}
-
-// AllMaterialized reports whether every template has a persisted node.
-func (r *Reconciler) AllMaterialized() bool {
-	return r.graph != nil && r.materialized >= r.graph.Len()
-}
-
-// Known returns the in-run view of a node.
-func (r *Reconciler) Known(nodeID string) (*types.AnalysisNode, bool) {
-	node, ok := r.known[strings.TrimSpace(nodeID)]
-	return node, ok
-}
-
-// Reopen clears the settled marker of skipped nodes so they are re-evaluated
-// when an upstream that previously failed succeeds (after a retry or rerun).
-func (r *Reconciler) Reopen(nodeIDs []string) {
-	for _, nodeID := range nodeIDs {
-		node, ok := r.known[strings.TrimSpace(nodeID)]
-		if !ok || node == nil {
-			continue
-		}
-		if normaliseStatus(node.Status) == dagruntime.StatusSkipped {
-			delete(r.settled, node.NodeID)
-		}
+		observer:      deps.Observer,
 	}
 }
 
-// Reconcile materializes every candidate whose dependencies are satisfied, and
-// marks blocked candidates as skipped so completion detection stays simple.
-func (r *Reconciler) Reconcile(ctx context.Context, candidates []string) error {
-	if len(candidates) == 0 || r.graph == nil {
+// Reconcile performs one upstream-first pass over the compiled graph.
+//
+// The pass is a single derived-reconciliation: every template is checked in
+// topological order against the persistent rows and only rows that disagree
+// with the derived decision are written.
+//
+//   - Failure freeze comes first: once a node this run dispatched has failed,
+//     the run latches aborted and every not-yet-started node is converged to
+//     skipped so completion can report the failure instead of livelocking.
+//   - A claimable node whose upstream is no longer satisfied is demoted to
+//     pending so it cannot overtake an ancestor that is being rerun.
+//   - A blocked node (failed upstream) is materialized once as skipped so the
+//     completion gate converges; the skip blocks its own dependants through the
+//     same derived query on later iterations.
+//   - A ready node whose upstreams are satisfied is materialized or evaluated
+//     by the cache policy and queued for rerun when its artifacts changed.
+func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error {
+	if r == nil || r.graph == nil || r.analysis == nil {
 		return nil
 	}
+	if progress == nil {
+		progress = newRunProgress()
+	}
 
-	queue := make([]string, 0, len(candidates))
-	queue = append(queue, candidates...)
-	visited := make(map[string]struct{}, len(queue))
-	pending := make([]*types.AnalysisNode, 0, len(queue))
+	persisted, err := r.analyses.ListAnalysisNodesByAnalysisID(ctx, r.analysis.ID)
+	if err != nil {
+		return fmt.Errorf("list analysis nodes failed: %w", err)
+	}
+	state := newPassState(r.graph, persisted)
 
-	for len(queue) > 0 {
-		nodeID := strings.TrimSpace(queue[0])
-		queue = queue[1:]
-		if nodeID == "" {
-			continue
-		}
-		if _, seen := visited[nodeID]; seen {
-			continue
-		}
-		visited[nodeID] = struct{}{}
+	// Failure freeze outranks every other decision in this pass.
+	if progress.aborted || progress.hasAttemptedFailure(state) {
+		progress.aborted = true
+		return r.abortRemaining(ctx, state)
+	}
 
-		if _, done := r.settled[nodeID]; done {
-			continue
-		}
+	newNodes := make([]*types.AnalysisNode, 0)
+	for _, nodeID := range r.graph.Order() {
 		spec, ok := r.graph.Node(nodeID)
 		if !ok {
 			continue
 		}
+		current := state.nodes[nodeID]
 
-		if existing, exists := r.known[nodeID]; exists && existing != nil {
-			settle, err := r.reconcileExisting(ctx, existing, spec)
+		// Derived-readiness invariant: a claimable node whose upstream is not
+		// satisfied must not stay claimable. The dispatch pump claims purely by
+		// persisted status, so leaving it ready would let it overtake the
+		// ancestor it consumes.
+		if current != nil &&
+			normaliseStatus(current.Status) == dagruntime.StatusReady &&
+			!current.CacheHit &&
+			!state.canRun(nodeID) {
+			if err := r.demoteNodeToPending(ctx, state, current); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if state.isBlocked(nodeID) {
+			if current != nil {
+				continue
+			}
+			node, err := r.materialize(ctx, state, spec, dagruntime.StatusSkipped, blockedReason)
 			if err != nil {
 				return err
 			}
-			if settle {
-				r.settled[nodeID] = struct{}{}
+			newNodes = append(newNodes, node)
+			continue
+		}
+
+		if !state.canRun(nodeID) {
+			// Upstream is still in flight or queued for a rerun: leave the node
+			// untouched.
+			continue
+		}
+
+		if current == nil {
+			node, err := r.materialize(ctx, state, spec, dagruntime.StatusReady, "")
+			if err != nil {
+				return err
 			}
+			newNodes = append(newNodes, node)
 			continue
 		}
 
-		if !r.tracker.IsReady(nodeID) && !r.tracker.IsBlocked(nodeID) {
-			// Upstreams are still in flight: leave the node untouched.
+		switch normaliseStatus(current.Status) {
+		case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
+			// The runtime owns this node.
 			continue
+		case dagruntime.StatusReady:
+			if !current.CacheHit {
+				// Already queued for execution.
+				continue
+			}
 		}
 
-		node, err := r.materialize(ctx, spec)
+		probe, decision, err := r.decideExisting(ctx, state, spec, current)
 		if err != nil {
 			return err
 		}
-		if node == nil {
+		if !decision.Rerun {
 			continue
 		}
-		pending = append(pending, node)
-		r.known[nodeID] = node
-		r.materialized++
-		r.settled[nodeID] = struct{}{}
-
-		if normaliseStatus(node.Status) == dagruntime.StatusSkipped {
-			// Cascade the skip immediately so the completion gate converges
-			// even when no further runtime events are produced.
-			queue = append(queue, r.tracker.OnFailure(nodeID)...)
+		if err := r.markReadyForRerun(ctx, state, current, probe, decision.Reason); err != nil {
+			return err
 		}
 	}
 
-	if len(pending) == 0 {
+	if len(newNodes) == 0 {
 		return nil
 	}
-	if err := r.analyses.CreateAnalysisNodes(ctx, pending); err != nil {
+	if err := r.analyses.CreateAnalysisNodes(ctx, newNodes); err != nil {
 		return fmt.Errorf("create analysis nodes failed: %w", err)
 	}
 	return nil
 }
 
-// materialize creates the node row for a ready or blocked template.
-func (r *Reconciler) materialize(ctx context.Context, spec *NodeSpec) (*types.AnalysisNode, error) {
-	status := dagruntime.StatusReady
-	errorMessage := ""
-	if r.tracker.IsBlocked(spec.NodeID) {
-		status = dagruntime.StatusSkipped
-		errorMessage = "blocked by failed upstream dependency"
+// abortRemaining converges a frozen run without launching anything else.
+//
+// Templates that were never materialized become skipped, and materialized nodes
+// that have not started (pending, or ready without a cache hit) move to skipped.
+// In-flight nodes (submitted / running) and ready cache hits are left alone:
+// the runtime owns the former, the latter are reusable results.
+func (r *Reconciler) abortRemaining(ctx context.Context, state *passState) error {
+	newNodes := make([]*types.AnalysisNode, 0)
+	for _, nodeID := range r.graph.Order() {
+		spec, ok := r.graph.Node(nodeID)
+		if !ok {
+			continue
+		}
+		current := state.nodes[nodeID]
+		if current == nil {
+			node, err := r.materialize(ctx, state, spec, dagruntime.StatusSkipped, abortReason)
+			if err != nil {
+				return err
+			}
+			newNodes = append(newNodes, node)
+			continue
+		}
+
+		switch normaliseStatus(current.Status) {
+		case dagruntime.StatusPending:
+			if err := r.markNodeAborted(ctx, state, current); err != nil {
+				return err
+			}
+		case dagruntime.StatusReady:
+			if current.CacheHit {
+				// A cache hit is a reusable result, never claimed.
+				continue
+			}
+			if err := r.markNodeAborted(ctx, state, current); err != nil {
+				return err
+			}
+		}
 	}
 
+	if len(newNodes) == 0 {
+		return nil
+	}
+	if err := r.analyses.CreateAnalysisNodes(ctx, newNodes); err != nil {
+		return fmt.Errorf("create analysis nodes failed: %w", err)
+	}
+	return nil
+}
+
+// materialize creates the node row for one template and registers it in the
+// pass state so later dependants observe it immediately.
+//
+// No runtime artifacts are produced here on purpose: NodeDispatcher prepares
+// run.sh / params.json once at execution, and skipped nodes never execute. The
+// digests cache policies compare are captured by the dispatcher after it
+// prepares a node.
+func (r *Reconciler) materialize(
+	ctx context.Context,
+	state *passState,
+	spec *NodeSpec,
+	status string,
+	errorMessage string,
+) (*types.AnalysisNode, error) {
 	scriptID, err := r.resolveScriptPK(ctx, spec)
 	if err != nil {
 		return nil, fmt.Errorf("resolve node script failed: node_id=%s: %w", spec.NodeID, err)
@@ -201,139 +273,96 @@ func (r *Reconciler) materialize(ctx context.Context, spec *NodeSpec) (*types.An
 		Status:       status,
 		ErrorMessage: errorMessage,
 		Incoming:     r.graph.Incoming(spec.NodeID),
-		Upstream:     r.known,
+		Upstream:     state.nodes,
+		Ctx:          ctx,
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	// Record the digests of the artifacts this node will run with so the next
-	// run can decide whether its script or params changed.
-	if r.fingerprinter != nil {
-		if err := r.fingerprinter.Fingerprint(ctx, node); err != nil {
-			return nil, err
-		}
+	state.registerNode(node)
+	if r.observer != nil {
+		r.observer.NodeCreated(node)
 	}
 	return node, nil
 }
 
-// reconcileExisting decides what to do with a node persisted by a previous run.
-// It returns true when the node decision is final for this run.
-func (r *Reconciler) reconcileExisting(ctx context.Context, existing *types.AnalysisNode, spec *NodeSpec) (bool, error) {
-	nodeID := spec.NodeID
-	if r.tracker.IsBlocked(nodeID) {
-		return true, nil
-	}
-	if !r.tracker.IsReady(nodeID) {
-		return false, nil
-	}
-
-	status := normaliseStatus(existing.Status)
-	switch status {
-	case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
-		// Someone else is already executing this node.
-		return false, nil
-	case dagruntime.StatusReady:
-		if !existing.CacheHit {
-			// Already queued for execution.
-			return false, nil
-		}
-	}
-
+// decideExisting applies the analysis cache policy to a node persisted by a
+// previous run and returns the probe payload used to reset it when a rerun is
+// required.
+func (r *Reconciler) decideExisting(
+	ctx context.Context,
+	state *passState,
+	spec *NodeSpec,
+	existing *types.AnalysisNode,
+) (*types.AnalysisNode, dagruntime.CacheDecision, error) {
 	policy := r.policies.Resolve(r.analysis.CacheType)
 
+	// Policies that do not compare fingerprints decide from the persisted node
+	// alone, so script lookup and probing are skipped entirely. The node itself
+	// is the probe: a rerun only resets its execution state.
 	if !policy.RequiresFingerprint() {
-		decision := policy.Decide(CacheFacts{CacheType: r.analysis.CacheType, Spec: spec, Existing: existing})
-		if !decision.Rerun {
-			return true, nil
-		}
-		return true, r.scheduleRerun(ctx, existing, spec, decision.Reason)
+		decision := policy.Decide(dagruntime.CacheFacts{
+			CacheType: r.analysis.CacheType,
+			Existing:  existing,
+		})
+		return existing, decision, nil
 	}
 
-	probe, err := r.buildProbe(ctx, spec, existing)
+	probe, err := r.buildProbe(ctx, state, spec, existing)
 	if err != nil {
-		return false, err
+		return nil, dagruntime.CacheDecision{}, err
+	}
+	if r.fingerprinter == nil {
+		return nil, dagruntime.CacheDecision{}, fmt.Errorf("node artifact fingerprinter is not configured")
 	}
 	if err := r.fingerprinter.Fingerprint(ctx, probe); err != nil {
-		return false, err
+		return nil, dagruntime.CacheDecision{}, fmt.Errorf("fingerprint node artifacts failed: %w", err)
 	}
 
-	decision := policy.Decide(CacheFacts{
+	decision := policy.Decide(dagruntime.CacheFacts{
 		CacheType:        r.analysis.CacheType,
-		Spec:             spec,
 		Existing:         existing,
 		ProbeScriptMD5:   probe.ScriptMD5,
 		ProbeParamsMD5:   probe.ParamsMD5,
 		ProbeIOSchemaMD5: probe.IOSchemaMD5,
 	})
-	if !decision.Rerun {
-		return true, nil
-	}
-	return true, r.markReadyForRerun(ctx, existing, probe, decision.Reason)
-}
-
-// resolveScriptPK translates the compiler emitted component id (spec.ScriptID)
-// into the pipeline_components primary key stored in analysis_nodes.script_id.
-//
-// The two are different keys: the DAG definition references scripts by their
-// component id, while the runtime preparer and the container executor load the
-// script by primary key. Skipping this translation leaves script_id=0 on the
-// node and makes the preparer fail with "record not found".
-func (r *Reconciler) resolveScriptPK(ctx context.Context, spec *NodeSpec) (int64, error) {
-	if spec == nil {
-		return 0, fmt.Errorf("node spec is required")
-	}
-	componentID := strings.TrimSpace(spec.ScriptID)
-	if componentID == "" {
-		return 0, fmt.Errorf("node template has no script_id")
-	}
-	if r.workflows == nil {
-		return 0, fmt.Errorf("workflow repository is not configured")
-	}
-
-	script, err := r.workflows.GetScriptByScriptID(ctx, r.analysis.ProjectID, componentID)
-	if err != nil {
-		return 0, fmt.Errorf("load script failed: project_id=%d script_id=%s: %w", r.analysis.ProjectID, componentID, err)
-	}
-	if script == nil {
-		return 0, fmt.Errorf("script %s is not registered in project %d", componentID, r.analysis.ProjectID)
-	}
-	return script.ID, nil
+	return probe, decision, nil
 }
 
 // buildProbe rebuilds the node payload from the freshly compiled template.
-func (r *Reconciler) buildProbe(ctx context.Context, spec *NodeSpec, existing *types.AnalysisNode) (*types.AnalysisNode, error) {
-	scriptID := existing.ScriptID
-	if resolved, err := r.resolveScriptPK(ctx, spec); err == nil {
-		scriptID = resolved
+func (r *Reconciler) buildProbe(
+	ctx context.Context,
+	state *passState,
+	spec *NodeSpec,
+	existing *types.AnalysisNode,
+) (*types.AnalysisNode, error) {
+	scriptID, err := r.resolveScriptPK(ctx, spec)
+	if err != nil {
+		return nil, fmt.Errorf("resolve node script failed: node_id=%s: %w", spec.NodeID, err)
 	}
-	return r.builder.Probe(ProbeRequest{
+	probe := r.builder.Probe(ProbeRequest{
 		Analysis: r.analysis,
 		Spec:     spec,
 		Existing: existing,
 		ScriptID: scriptID,
 		Incoming: r.graph.Incoming(spec.NodeID),
-		Upstream: r.known,
-	}), nil
-}
-
-// scheduleRerun fingerprints the node with the current template and flips it
-// back to ready.
-func (r *Reconciler) scheduleRerun(ctx context.Context, existing *types.AnalysisNode, spec *NodeSpec, reason string) error {
-	probe, err := r.buildProbe(ctx, spec, existing)
-	if err != nil {
-		return err
+		Upstream: state.nodes,
+		Ctx:      ctx,
+	})
+	if probe == nil {
+		return existing, nil
 	}
-	if r.fingerprinter != nil {
-		if err := r.fingerprinter.Fingerprint(ctx, probe); err != nil {
-			return err
-		}
-	}
-	return r.markReadyForRerun(ctx, existing, probe, reason)
+	return probe, nil
 }
 
 // markReadyForRerun resets a persisted node so the runtime can claim it again.
-func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.AnalysisNode, probe *types.AnalysisNode, reason string) error {
+func (r *Reconciler) markReadyForRerun(
+	ctx context.Context,
+	state *passState,
+	existing *types.AnalysisNode,
+	probe *types.AnalysisNode,
+	reason string,
+) error {
 	if existing == nil || probe == nil {
 		return nil
 	}
@@ -349,11 +378,14 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 	updates := map[string]any{
 		"node_name":                probe.Name,
 		"sample_id":                probe.SampleID,
+		"request_param":            probe.RequestParam,
+		"input_hash":               probe.InputHash,
 		"script_id":                probe.ScriptID,
 		"inputs_patterns":          probe.InputsPatterns,
 		"resolved_inputs":          probe.ResolvedInputs,
 		"output_patterns":          probe.OutputPatterns,
 		"resolved_outputs":         types.JSONMap{},
+		"output_file_ids":          types.JSONMap{},
 		"status":                   dagruntime.StatusReady,
 		"cache_hit":                false,
 		"script_md5":               probe.ScriptMD5,
@@ -370,12 +402,74 @@ func (r *Reconciler) markReadyForRerun(ctx context.Context, existing *types.Anal
 	}
 
 	applyRerunToNode(existing, probe, reason)
+	if state != nil {
+		state.invalidate()
+	}
+	if r.observer != nil {
+		r.observer.NodeRerun(existing, reason)
+	}
+	return nil
+}
+
+// demoteNodeToPending rolls a claimable node back to pending so it cannot
+// overtake an ancestor that is waiting in flight or queued for rerun.
+func (r *Reconciler) demoteNodeToPending(ctx context.Context, state *passState, node *types.AnalysisNode) error {
+	if node == nil || !isValidNodeIdentity(node.AnalysisNodeID) {
+		return nil
+	}
+	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
+		"status":           dagruntime.StatusPending,
+		"duration_seconds": 0,
+		"error_message":    "",
+		"exit_code":        0,
+	}); err != nil {
+		return fmt.Errorf("demote analysis node to pending failed: %w", err)
+	}
+	node.Status = dagruntime.StatusPending
+	node.DurationSeconds = 0
+	node.ErrorMessage = ""
+	node.ExitCode = 0
+	if state != nil {
+		state.invalidate()
+	}
+	if r.observer != nil {
+		r.observer.NodeDemoted(node)
+	}
+	return nil
+}
+
+// markNodeAborted converges one not-yet-started node to skipped so a frozen
+// run can reach a terminal state.
+func (r *Reconciler) markNodeAborted(ctx context.Context, state *passState, node *types.AnalysisNode) error {
+	if node == nil || !isValidNodeIdentity(node.AnalysisNodeID) {
+		return nil
+	}
+	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
+		"status":           dagruntime.StatusSkipped,
+		"error_message":    abortReason,
+		"duration_seconds": 0,
+		"exit_code":        0,
+	}); err != nil {
+		return fmt.Errorf("abort analysis node failed: %w", err)
+	}
+	node.Status = dagruntime.StatusSkipped
+	node.ErrorMessage = abortReason
+	node.DurationSeconds = 0
+	node.ExitCode = 0
+	if state != nil {
+		state.invalidate()
+	}
+	if r.observer != nil {
+		r.observer.NodeAborted(node)
+	}
 	return nil
 }
 
 // ScheduleRetry moves a failed node back to ready and bumps its retry counter.
-// It is the only mutation performed by the retry strategy path.
-func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode) error {
+//
+// The node's claim memory is cleared so the next pass does not mistake the
+// retry for a permanent failure; the next claim marks it attempted again.
+func (r *Reconciler) ScheduleRetry(ctx context.Context, progress *runProgress, node *types.AnalysisNode) error {
 	if node == nil {
 		return fmt.Errorf("analysis node is nil")
 	}
@@ -400,21 +494,50 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, node *types.AnalysisNode
 	node.Status = dagruntime.StatusReady
 	node.CacheHit = false
 	node.ErrorMessage = ""
+	node.ExitCode = 0
 	node.DurationSeconds = 0
-	delete(r.settled, node.NodeID)
+	node.RerunReason = retryReason(attempt, node.MaxRetry)
+	progress.clearAttempted(node.NodeID)
 	return nil
 }
 
-// applyRerunToNode mirrors a successful rerun reset into the in-memory view so
-// the rest of the run observes the same state as the database.
+// resolveScriptPK translates the compiler emitted component id (spec.ScriptID)
+// into the pipeline_components primary key stored in analysis_nodes.script_id.
+func (r *Reconciler) resolveScriptPK(ctx context.Context, spec *NodeSpec) (int64, error) {
+	if spec == nil {
+		return 0, fmt.Errorf("node spec is required")
+	}
+	componentID := strings.TrimSpace(spec.ScriptID)
+	if componentID == "" {
+		return 0, fmt.Errorf("node template has no script_id")
+	}
+	if r.workflows == nil {
+		return 0, fmt.Errorf("workflow repository is not configured")
+	}
+
+	script, err := r.workflows.GetScriptByScriptID(ctx, r.analysis.ProjectID, componentID)
+	if err != nil {
+		return 0, fmt.Errorf("load script failed: project_id=%d script_id=%s: %w", r.analysis.ProjectID, componentID, err)
+	}
+	if script == nil {
+		return 0, fmt.Errorf("script %s is not registered in project %d", componentID, r.analysis.ProjectID)
+	}
+	return script.ID, nil
+}
+
+// applyRerunToNode mirrors a rerun reset onto the in-memory node so the rest of
+// the pass observes the same state as the database.
 func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, reason string) {
 	existing.Name = probe.Name
 	existing.SampleID = probe.SampleID
+	existing.RequestParam = probe.RequestParam
+	existing.InputHash = probe.InputHash
 	existing.ScriptID = probe.ScriptID
 	existing.InputsPatterns = probe.InputsPatterns
 	existing.ResolvedInputs = probe.ResolvedInputs
 	existing.OutputPatterns = probe.OutputPatterns
 	existing.ResolvedOutputs = types.JSONMap{}
+	existing.OutputFileIDs = types.JSONMap{}
 	existing.Status = dagruntime.StatusReady
 	existing.CacheHit = false
 	existing.ScriptMD5 = probe.ScriptMD5

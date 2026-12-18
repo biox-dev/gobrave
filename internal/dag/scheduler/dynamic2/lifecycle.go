@@ -11,7 +11,6 @@ import (
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/logger"
 	"github.com/biox-dev/gobrave/internal/types"
-	"github.com/biox-dev/gobrave/internal/types/interfaces"
 )
 
 // Name implements interfaces.DagOrchestrator. It is the persisted
@@ -31,7 +30,7 @@ func (o *Orchestrator) WaitForAnalysis(ctx context.Context, analysisID int64) (s
 
 // StopAsync implements interfaces.DagOrchestrator. It persists the "stopping"
 // signal first (the cross-instance stop flag) and then cancels the live
-// in-process run when this process owns one.
+// in-process run, if this process owns one.
 func (o *Orchestrator) StopAsync(ctx context.Context, analysisID int64) error {
 	if analysisID <= 0 {
 		return fmt.Errorf("analysis_id is required")
@@ -52,14 +51,21 @@ func (o *Orchestrator) StopAsync(ctx context.Context, analysisID int64) error {
 	}
 
 	if o.registry != nil && o.registry.RequestStop(analysisID) {
-		// A live run in this process was cancelled; its loop writes the terminal
-		// status, so nothing else to do here.
+		// A live run in this process was cancelled; its supervisor writes the
+		// terminal status and converges active nodes.
 		return nil
 	}
 	return nil
 }
 
 // RecoverRunningAnalyses adopts a single analysis owned by this scheduler.
+//
+// The container recovery loop fetches all running/stopping analyses and routes
+// each one here according to scheduler_mode:
+//   - running:  a stale-lease run is restarted with resume semantics.
+//   - stopping: a live run is cancelled, otherwise the analysis is finalized.
+//
+// It reports whether a live run is now tracked in this process.
 func (o *Orchestrator) RecoverRunningAnalyses(ctx context.Context, item *types.AnalysisWorkflow) (bool, error) {
 	if o == nil || o.repo == nil || !o.ownsAnalysis(item) {
 		return false, nil
@@ -77,6 +83,7 @@ func (o *Orchestrator) RecoverRunningAnalyses(ctx context.Context, item *types.A
 			return false, nil
 		}
 		if !o.isLeaseStale(item) {
+			// Another instance is still heartbeating this run.
 			return false, nil
 		}
 		parseAnalysisResult, dagDefinition, err := o.loadRecoveryInputs(ctx, item)
@@ -143,6 +150,10 @@ func (o *Orchestrator) loadRecoveryInputs(ctx context.Context, item *types.Analy
 
 // prepareNodesForResume rolls back in-flight nodes left behind by a dead
 // process so they can be dispatched again.
+//
+// Semantics match the shared dag.ResumeNodeStatusForRestart decision: submitted
+// nodes always return to ready, while a running node is kept only when its
+// container is still alive.
 func (o *Orchestrator) prepareNodesForResume(ctx context.Context, analysisID int64) error {
 	nodes, err := o.repo.ListAnalysisNodesByAnalysisID(ctx, analysisID)
 	if err != nil {
@@ -154,6 +165,8 @@ func (o *Orchestrator) prepareNodesForResume(ctx context.Context, analysisID int
 
 	instanceByOwnerID, err := o.latestContainerInstanceByNode(ctx, nodes)
 	if err != nil {
+		// Resetting nodes without knowing container liveness could re-dispatch a
+		// node that is still running, so recovery aborts instead of guessing.
 		return err
 	}
 
@@ -165,14 +178,17 @@ func (o *Orchestrator) prepareNodesForResume(ctx context.Context, analysisID int
 		if !shouldReset {
 			continue
 		}
+		fromStatus := node.Status
 		if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-			"status":     targetStatus,
-			"updated_at": time.Now().UTC(),
+			"status":           targetStatus,
+			"duration_seconds": 0,
+			"error_message":    nil,
+			"exit_code":        0,
 		}); err != nil {
 			return fmt.Errorf("reset analysis node %s for resume failed: %w", node.AnalysisNodeID, err)
 		}
-		logger.Infof(ctx, "[Dynamic2DagOrchestrator] reset node for resume, analysis_id=%d node_id=%s from=%s to=%s",
-			analysisID, node.AnalysisNodeID, node.Status, targetStatus)
+		o.traceResumeReset(node, fromStatus, targetStatus)
+		node.Status = targetStatus
 	}
 	return nil
 }
@@ -214,16 +230,16 @@ func (o *Orchestrator) latestContainerInstanceByNode(ctx context.Context, nodes 
 // process has no live run to cancel.
 func (o *Orchestrator) finalizeStop(analysisID int64) {
 	ctx := context.Background()
-	if o.nodeStopper != nil {
-		o.nodeStopper.StopActiveNodes(ctx, analysisID, dagruntime.ReasonStoppedByUser)
-	}
-
 	finalStatus := types.AnalysisStatusStopped
 	if o.nodeStopper != nil {
+		o.nodeStopper.StopActiveNodes(ctx, analysisID, dagruntime.ReasonStoppedByUser)
 		if err := o.nodeStopper.MarkNodesStopped(ctx, analysisID, dagruntime.ReasonStoppedByUser); err != nil {
 			finalStatus = types.AnalysisStatusFailed
 			logger.Warnf(ctx, "[Dynamic2DagOrchestrator] mark nodes stopped failed, analysis_id=%d err=%v", analysisID, err)
 		}
+	}
+	if o.registry != nil {
+		o.registry.MarkFinished(analysisID, finalStatus)
 	}
 	if err := o.repo.UpdateAnalysisByID(ctx, analysisID, map[string]any{
 		"job_status": finalStatus,
@@ -233,5 +249,3 @@ func (o *Orchestrator) finalizeStop(analysisID int64) {
 	}
 	o.completions.Notify(analysisID, finalStatus)
 }
-
-var _ interfaces.DagOrchestrator = (*Orchestrator)(nil)

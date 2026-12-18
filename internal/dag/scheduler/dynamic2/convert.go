@@ -81,47 +81,6 @@ func toInt(v any, fallback int) int {
 	return fallback
 }
 
-// toBool converts a scalar payload into a bool, returning false on failure.
-func toBool(v any) bool {
-	switch value := v.(type) {
-	case bool:
-		return value
-	case string:
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "true", "1", "yes", "y", "on":
-			return true
-		default:
-			return false
-		}
-	case int:
-		return value != 0
-	case int8:
-		return value != 0
-	case int16:
-		return value != 0
-	case int32:
-		return value != 0
-	case int64:
-		return value != 0
-	case uint:
-		return value != 0
-	case uint8:
-		return value != 0
-	case uint16:
-		return value != 0
-	case uint32:
-		return value != 0
-	case uint64:
-		return value != 0
-	case float32:
-		return value != 0
-	case float64:
-		return value != 0
-	default:
-		return false
-	}
-}
-
 // toJSONMap normalises any map-like payload into types.JSONMap.
 func toJSONMap(v any) types.JSONMap {
 	switch value := v.(type) {
@@ -230,47 +189,6 @@ func stringSliceToAny(items []string) []any {
 		out = append(out, item)
 	}
 	return out
-}
-
-// asMap performs best-effort map extraction.
-func asMap(v any) map[string]any {
-	switch value := v.(type) {
-	case map[string]any:
-		return value
-	case types.JSONMap:
-		return map[string]any(value)
-	default:
-		return map[string]any{}
-	}
-}
-
-// isList reports whether the payload already behaves like a list.
-func isList(v any) bool {
-	if v == nil {
-		return false
-	}
-	kind := reflect.ValueOf(v).Kind()
-	return kind == reflect.Slice || kind == reflect.Array
-}
-
-// appendToList appends value to a list-like payload, upgrading scalars into a
-// two-element list so fan-in inputs keep every produced value.
-func appendToList(current any, value any) []any {
-	if current == nil {
-		return []any{value}
-	}
-	if items, ok := current.([]any); ok {
-		return append(items, value)
-	}
-	rv := reflect.ValueOf(current)
-	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
-		out := make([]any, 0, rv.Len()+1)
-		for i := 0; i < rv.Len(); i++ {
-			out = append(out, rv.Index(i).Interface())
-		}
-		return append(out, value)
-	}
-	return []any{current, value}
 }
 
 // cloneAnyMap performs a shallow copy so callers never mutate compiler output.

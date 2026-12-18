@@ -1149,7 +1149,7 @@ func newSchedulerRegistry(
 		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser, completionHub,
 	))
 	registry.Register(schedulerdynamic2.NewDynamic2DagOrchestrator(
-		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, bus, completionHub,
+		repo, workflowRepo, workflowService, containerRepo, dispatcher, fingerprinter, runningRegistry, router, bus, requestParser, completionHub,
 	))
 	registry.Register(schedulerdataflow.NewDataflowDagOrchestratorV3(
 		repo, workflowRepo, workflowService, containerRepo, containerMgr, projectRepo, dispatcher, fingerprinter, cfg, bus, router, requestParser, completionHub,

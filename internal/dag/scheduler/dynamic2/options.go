@@ -1,6 +1,10 @@
 package dynamic2
 
-import "time"
+import (
+	"time"
+
+	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+)
 
 // Scheduler tunables. Every value has a safe default so the orchestrator can be
 // constructed with Dependencies only.
@@ -10,7 +14,6 @@ const (
 	// defaultReadyQueueSize bounds how many claimed nodes wait for a worker.
 	defaultReadyQueueSize = 64
 	// defaultLeaseTTL is the staleness window of the DB "running" lease.
-	// A run whose updated_at is older than now-TTL may be taken over.
 	defaultLeaseTTL = 90 * time.Second
 	// defaultHeartbeatInterval is the lease renewal cadence while a run is active.
 	defaultHeartbeatInterval = 15 * time.Second
@@ -18,15 +21,14 @@ const (
 	defaultStopCheckInterval = 1 * time.Second
 	// defaultWatchdogInterval re-runs reconciliation as a safety net.
 	defaultWatchdogInterval = 5 * time.Second
-	// defaultEventBuffer is the per-run runtime event buffer size.
-	defaultEventBuffer = 256
 )
 
 // Options holds the resolved scheduler tunables.
 type Options struct {
 	// Workers is the number of concurrent node executions.
 	Workers int
-	// ReadyQueueSize bounds claimed-but-not-yet-running nodes.
+	// ReadyQueueSize bounds claimed-but-not-yet-running nodes and the worker
+	// pool queue capacity.
 	ReadyQueueSize int
 	// LeaseTTL is the staleness window of the DB running lease.
 	LeaseTTL time.Duration
@@ -36,10 +38,10 @@ type Options struct {
 	StopCheckInterval time.Duration
 	// WatchdogInterval is the reconciliation safety-net cadence.
 	WatchdogInterval time.Duration
-	// EventBuffer is the runtime event buffer size per run.
-	EventBuffer int
-	// CachePolicies resolves a cache strategy per analysis cache type.
-	CachePolicies *CachePolicyRegistry
+	// CachePolicies resolves a cache strategy per analysis cache type. It is
+	// the shared registry from internal/dag so every scheduler interprets
+	// cache_type identically.
+	CachePolicies *dagruntime.CachePolicyRegistry
 	// Retry decides whether a failed node is re-queued in place.
 	Retry RetryPolicy
 }
@@ -56,8 +58,7 @@ func defaultOptions() Options {
 		HeartbeatInterval: defaultHeartbeatInterval,
 		StopCheckInterval: defaultStopCheckInterval,
 		WatchdogInterval:  defaultWatchdogInterval,
-		EventBuffer:       defaultEventBuffer,
-		CachePolicies:     NewCachePolicyRegistry(),
+		CachePolicies:     dagruntime.NewCachePolicyRegistry(),
 		Retry:             NoRetryPolicy{},
 	}
 }
@@ -91,11 +92,8 @@ func (o Options) normalise() Options {
 	if o.WatchdogInterval <= 0 {
 		o.WatchdogInterval = defaultWatchdogInterval
 	}
-	if o.EventBuffer <= 0 {
-		o.EventBuffer = defaultEventBuffer
-	}
 	if o.CachePolicies == nil {
-		o.CachePolicies = NewCachePolicyRegistry()
+		o.CachePolicies = dagruntime.NewCachePolicyRegistry()
 	}
 	if o.Retry == nil {
 		o.Retry = NoRetryPolicy{}
@@ -133,13 +131,8 @@ func WithWatchdogInterval(interval time.Duration) Option {
 	return func(o *Options) { o.WatchdogInterval = interval }
 }
 
-// WithEventBuffer overrides the per-run runtime event buffer size.
-func WithEventBuffer(size int) Option {
-	return func(o *Options) { o.EventBuffer = size }
-}
-
 // WithCachePolicies replaces the whole cache policy registry.
-func WithCachePolicies(registry *CachePolicyRegistry) Option {
+func WithCachePolicies(registry *dagruntime.CachePolicyRegistry) Option {
 	return func(o *Options) { o.CachePolicies = registry }
 }
 

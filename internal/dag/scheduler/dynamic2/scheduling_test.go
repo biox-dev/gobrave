@@ -1,0 +1,504 @@
+package dynamic2
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/types"
+	"github.com/biox-dev/gobrave/internal/types/interfaces"
+)
+
+// stubAnalysisRepo is an in-memory AnalysisRepository holding the rows the
+// reconciler and dispatch pump touch. Unused methods panic through the embedded
+// nil interface.
+type stubAnalysisRepo struct {
+	interfaces.AnalysisRepository
+
+	nodes  []*types.AnalysisNode
+	edges  []*types.AnalysisEdge
+	claims int
+}
+
+func (r *stubAnalysisRepo) ListAnalysisNodesByAnalysisID(_ context.Context, _ int64) ([]*types.AnalysisNode, error) {
+	return r.nodes, nil
+}
+
+func (r *stubAnalysisRepo) GetAnalysisNodeByID(_ context.Context, id int64) (*types.AnalysisNode, error) {
+	for _, node := range r.nodes {
+		if node.ID == id {
+			return node, nil
+		}
+	}
+	return nil, nil
+}
+
+func (r *stubAnalysisRepo) UpdateAnalysisNodeByAnalysisNodeID(_ context.Context, analysisNodeID string, values map[string]any) error {
+	for _, node := range r.nodes {
+		if node.AnalysisNodeID != analysisNodeID {
+			continue
+		}
+		applyNodeUpdates(node, values)
+		return nil
+	}
+	return fmt.Errorf("stubAnalysisRepo: analysis node %s not found", analysisNodeID)
+}
+
+func (r *stubAnalysisRepo) CreateAnalysisNodes(_ context.Context, items []*types.AnalysisNode) error {
+	r.nodes = append(r.nodes, items...)
+	return nil
+}
+
+func (r *stubAnalysisRepo) ClaimNextReadyNode(_ context.Context, analysisID int64, fromStatus, toStatus string) (*types.AnalysisNode, error) {
+	r.claims++
+	for _, node := range r.nodes {
+		if node.AnalysisID != analysisID {
+			continue
+		}
+		if normaliseStatus(node.Status) != fromStatus || node.CacheHit {
+			continue
+		}
+		node.Status = toStatus
+		return node, nil
+	}
+	return nil, nil
+}
+
+func (r *stubAnalysisRepo) WithTransaction(_ context.Context, fn func(interfaces.AnalysisRepository) error) error {
+	return fn(r)
+}
+
+func (r *stubAnalysisRepo) DeleteAnalysisEdgesByAnalysisID(_ context.Context, _ int64) error {
+	r.edges = nil
+	return nil
+}
+
+func (r *stubAnalysisRepo) CreateAnalysisEdges(_ context.Context, items []*types.AnalysisEdge) error {
+	r.edges = append(r.edges, items...)
+	return nil
+}
+
+func (r *stubAnalysisRepo) DeleteAnalysisNodesByAnalysisID(_ context.Context, analysisID int64) error {
+	kept := r.nodes[:0]
+	for _, node := range r.nodes {
+		if node.AnalysisID != analysisID {
+			kept = append(kept, node)
+		}
+	}
+	r.nodes = kept
+	return nil
+}
+
+func (r *stubAnalysisRepo) UpdateAnalysisByID(_ context.Context, _ int64, _ map[string]any) error {
+	return nil
+}
+
+func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
+	if value, ok := values["status"]; ok {
+		node.Status, _ = value.(string)
+	}
+	if value, ok := values["cache_hit"]; ok {
+		node.CacheHit, _ = value.(bool)
+	}
+	if value, ok := values["script_md5"]; ok {
+		node.ScriptMD5, _ = value.(string)
+	}
+	if value, ok := values["params_md5"]; ok {
+		node.ParamsMD5, _ = value.(string)
+	}
+	if value, ok := values["io_schema_md5"]; ok {
+		node.IOSchemaMD5, _ = value.(string)
+	}
+	if value, ok := values["rerun_reason"]; ok {
+		node.RerunReason, _ = value.(string)
+	}
+	if value, ok := values["error_message"]; ok {
+		if value == nil {
+			node.ErrorMessage = ""
+		} else {
+			node.ErrorMessage, _ = value.(string)
+		}
+	}
+	if value, ok := values["retry"]; ok {
+		node.Retry = toInt(value, node.Retry)
+	}
+	if value, ok := values["duration_seconds"]; ok {
+		node.DurationSeconds, _ = value.(int64)
+	}
+	if value, ok := values["exit_code"]; ok {
+		node.ExitCode = toInt(value, node.ExitCode)
+	}
+}
+
+// stubWorkflowRepo resolves every script to the same row.
+type stubWorkflowRepo struct {
+	interfaces.WorkflowRepository
+}
+
+func (stubWorkflowRepo) GetScriptByScriptID(_ context.Context, _ int64, _ string) (*types.Script, error) {
+	return &types.Script{ID: 42}, nil
+}
+
+// stubFingerprinter derives the digest from the payload, so changing a param
+// really changes the params digest.
+type stubFingerprinter struct{}
+
+func (stubFingerprinter) Fingerprint(_ context.Context, node *types.AnalysisNode) error {
+	if node == nil {
+		return fmt.Errorf("stubFingerprinter: node is nil")
+	}
+	node.ScriptMD5 = "cmd:" + node.NodeID
+	node.ParamsMD5 = fmt.Sprintf("params:%s:%v", node.NodeID, map[string]any(node.ResolvedInputs))
+	node.IOSchemaMD5 = "io:" + node.NodeID
+	return nil
+}
+
+// newChainGraph builds the a -> b -> c fixture in compiler topological order.
+func newChainGraph(t *testing.T) *Graph {
+	t.Helper()
+	node := func(id, upstream string, downstream []any) map[string]any {
+		upstreams := []any{}
+		if upstream != "" {
+			upstreams = []any{upstream}
+		}
+		return map[string]any{
+			"analysis_node_id": "tmpl-" + id,
+			"node_id":          id,
+			"node_name":        "Node " + id,
+			"script_id":        "script-" + id,
+			"params":           types.JSONMap{"p": "new"},
+			"inputs_patterns":  map[string]any{},
+			"output_patterns":  map[string]any{"out": map[string]any{"type": "file"}},
+			"resolved_inputs":  map[string]any{},
+			"resolved_outputs": map[string]any{},
+			"upstream_ids":     upstreams,
+			"downstream_ids":   downstream,
+		}
+	}
+	compiled := map[string]any{
+		"analysis_nodes": []any{
+			node("a", "", []any{"b"}),
+			node("b", "a", []any{"c"}),
+			node("c", "b", []any{}),
+		},
+		"analysis_edges": []any{
+			map[string]any{"source_node": "a", "target_node": "b", "source_handle": "out", "target_handle": "in"},
+			map[string]any{"source_node": "b", "target_node": "c", "source_handle": "out", "target_handle": "in"},
+		},
+	}
+	graph, err := NewGraph(7, compiled)
+	if err != nil {
+		t.Fatalf("NewGraph returned error: %v", err)
+	}
+	return graph
+}
+
+type reconcileFixture struct {
+	repo       *stubAnalysisRepo
+	analysis   *types.AnalysisWorkflow
+	graph      *Graph
+	reconciler *Reconciler
+	progress   *runProgress
+}
+
+func newReconcileFixture(t *testing.T, cacheType int, persisted ...*types.AnalysisNode) *reconcileFixture {
+	t.Helper()
+	initSnowflake(t)
+
+	repo := &stubAnalysisRepo{nodes: persisted}
+	analysis := &types.AnalysisWorkflow{ID: 7, ProjectID: 1, WorkflowID: 2, CacheType: cacheType}
+	analysis.SetBaseDir(t.TempDir())
+	graph := newChainGraph(t)
+	reconciler := NewReconciler(ReconcilerDeps{
+		Analyses:      repo,
+		Workflows:     stubWorkflowRepo{},
+		Analysis:      analysis,
+		Graph:         graph,
+		Builder:       NewNodeBuilder(),
+		Fingerprinter: stubFingerprinter{},
+		Policies:      dagruntime.NewCachePolicyRegistry(),
+	})
+	return &reconcileFixture{
+		repo:       repo,
+		analysis:   analysis,
+		graph:      graph,
+		reconciler: reconciler,
+		progress:   newRunProgress(),
+	}
+}
+
+func failedNode(nodeID string) *types.AnalysisNode {
+	return &types.AnalysisNode{
+		AnalysisNodeID: "node-" + nodeID,
+		NodeID:         nodeID,
+		AnalysisID:     7,
+		Status:         dagruntime.StatusFailed,
+		ErrorMessage:   "container exited with non-zero code (1)",
+	}
+}
+
+func nodeStatuses(nodes []*types.AnalysisNode) map[string]string {
+	statuses := make(map[string]string, len(nodes))
+	for _, node := range nodes {
+		statuses[node.NodeID] = normaliseStatus(node.Status)
+	}
+	return statuses
+}
+
+// TestFailureFreezeConvergesUnstartedNodesToSkipped pins the freeze: once a
+// node this run dispatched failed, nothing else is launched and every
+// not-yet-started node converges to skipped.
+func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
+	cases := []struct {
+		name      string
+		persisted []*types.AnalysisNode
+		want      map[string]string
+	}{
+		{
+			name:      "never materialized templates become skipped",
+			persisted: []*types.AnalysisNode{failedNode("a")},
+			want: map[string]string{
+				"a": dagruntime.StatusFailed,
+				"b": dagruntime.StatusSkipped,
+				"c": dagruntime.StatusSkipped,
+			},
+		},
+		{
+			name: "materialized but unstarted nodes become skipped",
+			persisted: []*types.AnalysisNode{
+				failedNode("a"),
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
+				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusPending},
+			},
+			want: map[string]string{
+				"a": dagruntime.StatusFailed,
+				"b": dagruntime.StatusSkipped,
+				"c": dagruntime.StatusSkipped,
+			},
+		},
+		{
+			name: "a ready cache hit keeps its reusable result",
+			persisted: []*types.AnalysisNode{
+				failedNode("a"),
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady, CacheHit: true},
+			},
+			want: map[string]string{
+				"a": dagruntime.StatusFailed,
+				"b": dagruntime.StatusReady,
+				"c": dagruntime.StatusSkipped,
+			},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, testCase.persisted...)
+			fixture.progress.markAttempted("a")
+
+			if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+				t.Fatalf("reconcile failed: %v", err)
+			}
+			if !fixture.progress.aborted {
+				t.Fatal("the run should have latched the freeze")
+			}
+
+			statuses := nodeStatuses(fixture.repo.nodes)
+			for nodeID, want := range testCase.want {
+				if statuses[nodeID] != want {
+					t.Fatalf("node %s status = %q, want %q (all=%v)", nodeID, statuses[nodeID], want, statuses)
+				}
+			}
+			for _, node := range fixture.repo.nodes {
+				if statuses[node.NodeID] != dagruntime.StatusSkipped {
+					continue
+				}
+				if node.ErrorMessage != abortReason {
+					t.Fatalf("skipped node %s error_message = %q, want the freeze reason", node.NodeID, node.ErrorMessage)
+				}
+			}
+		})
+	}
+}
+
+// TestFailureFreezeIsStickyAcrossPasses is the livelock regression: a later
+// pass must not resurrect the failed node.
+func TestFailureFreezeIsStickyAcrossPasses(t *testing.T) {
+	fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, failedNode("a"))
+	fixture.progress.markAttempted("a")
+	ctx := context.Background()
+
+	for pass := 1; pass <= 3; pass++ {
+		if err := fixture.reconciler.Reconcile(ctx, fixture.progress); err != nil {
+			t.Fatalf("pass %d reconcile failed: %v", pass, err)
+		}
+		statuses := nodeStatuses(fixture.repo.nodes)
+		if statuses["a"] != dagruntime.StatusFailed {
+			t.Fatalf("pass %d re-queued the failed node: %v", pass, statuses)
+		}
+		if statuses["b"] != dagruntime.StatusSkipped || statuses["c"] != dagruntime.StatusSkipped {
+			t.Fatalf("pass %d lost the skipped convergence: %v", pass, statuses)
+		}
+	}
+}
+
+// TestInheritedFailureIsRevivable keeps the other half of the contract: a
+// failure this run did not produce stays a cache-policy decision, which is how
+// a retry of a failed analysis starts.
+func TestInheritedFailureIsRevivable(t *testing.T) {
+	fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, failedNode("a"))
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	if fixture.progress.aborted {
+		t.Fatal("an inherited failure must not freeze the run")
+	}
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != dagruntime.StatusReady {
+		t.Fatalf("inherited failure should be queued for rerun, got %v", statuses)
+	}
+	if len(fixture.repo.nodes) != 1 {
+		t.Fatalf("dependants must wait for the rerun, got %v", statuses)
+	}
+}
+
+// TestRerunHoldsBackDownstreamUntilUpstreamIsQueued pins the derived-rerun
+// ordering: a changed param invalidates all three nodes, but only the root
+// becomes ready until each layer completes.
+func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
+	persisted := []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
+	ctx := context.Background()
+
+	if err := fixture.reconciler.Reconcile(ctx, fixture.progress); err != nil {
+		t.Fatalf("initial reconcile failed: %v", err)
+	}
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != dagruntime.StatusReady {
+		t.Fatalf("root node a should be queued for rerun, got %q", statuses["a"])
+	}
+	if statuses["b"] != dagruntime.StatusDone || statuses["c"] != dagruntime.StatusDone {
+		t.Fatalf("downstream must wait for its upstream rerun, got %v", statuses)
+	}
+
+	// Complete a: only b is released, c still waits for b.
+	persisted[0].Status = dagruntime.StatusDone
+	if err := fixture.reconciler.Reconcile(ctx, fixture.progress); err != nil {
+		t.Fatalf("reconcile after a completed failed: %v", err)
+	}
+	statuses = nodeStatuses(fixture.repo.nodes)
+	if statuses["b"] != dagruntime.StatusReady {
+		t.Fatalf("b should be queued once a completed, got %q", statuses["b"])
+	}
+	if statuses["c"] != dagruntime.StatusDone {
+		t.Fatalf("c must still wait for the rerun of b, got %q", statuses["c"])
+	}
+}
+
+// TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied pins the
+// derived-readiness invariant: a stale ready node must not stay claimable when
+// its ancestor is being rerun.
+func TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied(t *testing.T) {
+	persisted := []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != dagruntime.StatusReady {
+		t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
+	}
+	if statuses["b"] != dagruntime.StatusPending {
+		t.Fatalf("b must be demoted to pending while a reruns, got %q", statuses["b"])
+	}
+}
+
+// TestPumpReadyQueueDoesNotClaimAfterFreeze pins the dispatch half of the freeze.
+func TestPumpReadyQueueDoesNotClaimAfterFreeze(t *testing.T) {
+	ctx := context.Background()
+	repo := &stubAnalysisRepo{}
+	orchestrator := &Orchestrator{repo: repo}
+	runtimeEngine := dagruntime.NewRuntimeEngine(repo)
+	pool := dagruntime.NewWorkerPool(nil, 1, 4)
+
+	frozen := &runProgress{aborted: true}
+	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, frozen, pool, 0); err != nil {
+		t.Fatalf("frozen pump failed: %v", err)
+	}
+	if repo.claims != 0 {
+		t.Fatalf("a frozen run must not claim, got %d claims", repo.claims)
+	}
+
+	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, newRunProgress(), pool, 0); err != nil {
+		t.Fatalf("control pump failed: %v", err)
+	}
+	if repo.claims != 1 {
+		t.Fatalf("control pump should claim once, got %d", repo.claims)
+	}
+}
+
+// TestPumpReadyQueueRespectsFlowLimit verifies the per-analysis in-flight cap.
+func TestPumpReadyQueueRespectsFlowLimit(t *testing.T) {
+	ctx := context.Background()
+	repo := &stubAnalysisRepo{nodes: []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusReady},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
+	}}
+	orchestrator := &Orchestrator{repo: repo}
+	runtimeEngine := dagruntime.NewRuntimeEngine(repo)
+	pool := dagruntime.NewWorkerPool(nil, 4, 8)
+
+	if err := orchestrator.pumpReadyQueue(ctx, runtimeEngine, 7, newRunProgress(), pool, 1); err != nil {
+		t.Fatalf("pump failed: %v", err)
+	}
+	if repo.claims != 1 {
+		t.Fatalf("flow limit 1 must allow a single claim, got %d", repo.claims)
+	}
+	if pool.QueueLen() != 1 {
+		t.Fatalf("expected one queued node, got %d", pool.QueueLen())
+	}
+}
+
+// TestScheduleRetryClearsAttemptedAndRequeues pins the retry path contract.
+func TestScheduleRetryClearsAttemptedAndRequeues(t *testing.T) {
+	node := failedNode("a")
+	node.Retry = 0
+	node.MaxRetry = 2
+	fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, node)
+	fixture.progress.markAttempted("a")
+
+	if err := fixture.reconciler.ScheduleRetry(context.Background(), fixture.progress, node); err != nil {
+		t.Fatalf("ScheduleRetry failed: %v", err)
+	}
+	if node.Status != dagruntime.StatusReady {
+		t.Fatalf("node status = %q, want ready", node.Status)
+	}
+	if node.Retry != 1 {
+		t.Fatalf("node retry = %d, want 1", node.Retry)
+	}
+	if fixture.progress.hasAttemptedFailure(newPassState(fixture.graph, fixture.repo.nodes)) {
+		t.Fatal("a scheduled retry must not look like a run-fatal failure")
+	}
+}
+
+// TestRecoverSetsLeaseStaleHelper sanity-checks lease staleness on a zero timestamp.
+func TestIsLeaseStale(t *testing.T) {
+	orchestrator := &Orchestrator{opts: defaultOptions().normalise()}
+	if !orchestrator.isLeaseStale(&types.AnalysisWorkflow{}) {
+		t.Fatal("a zero updated_at should be treated as stale")
+	}
+	fresh := &types.AnalysisWorkflow{UpdatedAt: time.Now().UTC()}
+	if orchestrator.isLeaseStale(fresh) {
+		t.Fatal("a fresh updated_at must not be stale")
+	}
+}

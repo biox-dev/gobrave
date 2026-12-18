@@ -30,6 +30,9 @@ type NodeSpec struct {
 	OutputPatterns types.JSONMap
 	// ResolvedOutputs holds the statically predicted outputs.
 	ResolvedOutputs types.JSONMap
+	// RequestParam is the original analysis request_param carried onto the node so
+	// a single node can be re-run or edited with the same request context.
+	RequestParam types.JSONMap
 	// UpstreamIDs lists declared upstream node identities.
 	UpstreamIDs []string
 	// DownstreamIDs lists declared downstream node identities.
@@ -66,6 +69,10 @@ type Graph struct {
 	edges    []*EdgeSpec
 	incoming map[string][]*EdgeSpec
 	outgoing map[string][]string
+	// upstream is the precomputed, de-duplicated dependency list per node. It
+	// unions edge-derived and template-declared upstreams, restricted to nodes
+	// that exist in the graph, so readiness queries never re-walk edge lists.
+	upstream map[string][]string
 }
 
 // NewGraph builds a Graph from the payload returned by compiler.BuildRuntimeTasks.
@@ -79,6 +86,7 @@ func NewGraph(analysisID int64, compiled map[string]any) (*Graph, error) {
 		nodes:      make(map[string]*NodeSpec),
 		incoming:   make(map[string][]*EdgeSpec),
 		outgoing:   make(map[string][]string),
+		upstream:   make(map[string][]string),
 	}
 
 	for _, row := range toMapSlice(compiled["analysis_nodes"]) {
@@ -108,8 +116,39 @@ func NewGraph(analysisID int64, compiled map[string]any) (*Graph, error) {
 		graph.incoming[edge.TargetNode] = append(graph.incoming[edge.TargetNode], edge)
 		graph.outgoing[edge.SourceNode] = append(graph.outgoing[edge.SourceNode], edge.TargetNode)
 	}
+	graph.indexUpstream()
 
 	return graph, nil
+}
+
+// indexUpstream precomputes the dependency list of every node.
+//
+// Dependencies come from two places: compiled edge rows and the template's own
+// upstream_ids. Both are unioned and filtered to nodes that exist in the graph,
+// so a dangling declaration can never make a node wait forever.
+func (g *Graph) indexUpstream() {
+	for _, nodeID := range g.order {
+		collected := make([]string, 0, len(g.incoming[nodeID]))
+		for _, edge := range g.incoming[nodeID] {
+			collected = append(collected, edge.SourceNode)
+		}
+		if spec, ok := g.nodes[nodeID]; ok {
+			collected = append(collected, spec.UpstreamIDs...)
+		}
+		deps := compactStrings(collected)
+		upstream := make([]string, 0, len(deps))
+		for _, dep := range deps {
+			if _, ok := g.nodes[dep]; !ok {
+				continue
+			}
+			if dep == nodeID {
+				// Defensive: a self-dependency would deadlock readiness forever.
+				continue
+			}
+			upstream = append(upstream, dep)
+		}
+		g.upstream[nodeID] = upstream
+	}
 }
 
 // newNodeSpec converts one compiler row into a NodeSpec. Rows without a node_id
@@ -129,6 +168,7 @@ func newNodeSpec(row map[string]any) *NodeSpec {
 		ResolvedInputs:        toJSONMap(row["resolved_inputs"]),
 		OutputPatterns:        toJSONMap(row["output_patterns"]),
 		ResolvedOutputs:       toJSONMap(row["resolved_outputs"]),
+		RequestParam:          toJSONMap(row["request_param"]),
 		UpstreamIDs:           toStringSlice(row["upstream_ids"]),
 		DownstreamIDs:         toStringSlice(row["downstream_ids"]),
 		InputValidationErrors: toJSONSlice(row["input_validation_errors"]),
@@ -175,25 +215,11 @@ func (g *Graph) Incoming(nodeID string) []*EdgeSpec {
 	return g.incoming[strings.TrimSpace(nodeID)]
 }
 
-// UpstreamDependencies returns the de-duplicated upstream identities of nodeID
-// restricted to templates that actually exist in the graph.
+// UpstreamDependencies returns the precomputed upstream identities of nodeID.
+//
+// The returned slice is immutable: callers must not modify it.
 func (g *Graph) UpstreamDependencies(nodeID string) []string {
-	nodeID = strings.TrimSpace(nodeID)
-	collected := make([]string, 0)
-	for _, edge := range g.incoming[nodeID] {
-		collected = append(collected, edge.SourceNode)
-	}
-	if spec, ok := g.nodes[nodeID]; ok {
-		collected = append(collected, spec.UpstreamIDs...)
-	}
-	deps := compactStrings(collected)
-	out := make([]string, 0, len(deps))
-	for _, dep := range deps {
-		if _, ok := g.nodes[dep]; ok {
-			out = append(out, dep)
-		}
-	}
-	return out
+	return g.upstream[strings.TrimSpace(nodeID)]
 }
 
 // DownstreamNodes returns the direct downstream identities of nodeID.
@@ -213,22 +239,6 @@ func (g *Graph) AnalysisEdges() []*types.AnalysisEdge {
 			SourceHandle:   edge.SourceHandle,
 			TargetHandle:   edge.TargetHandle,
 		})
-	}
-	return out
-}
-
-// indexNodesByNodeID builds a lookup table keyed by runtime node identity.
-func indexNodesByNodeID(nodes []*types.AnalysisNode) map[string]*types.AnalysisNode {
-	out := make(map[string]*types.AnalysisNode, len(nodes))
-	for _, node := range nodes {
-		if node == nil {
-			continue
-		}
-		nodeID := strings.TrimSpace(node.NodeID)
-		if nodeID == "" {
-			continue
-		}
-		out[nodeID] = node
 	}
 	return out
 }

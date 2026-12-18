@@ -138,11 +138,16 @@ func TestNewGraphAcceptsRealCompilerOutput(t *testing.T) {
 		t.Fatal("expected the fixture to produce at least one node")
 	}
 
-	tracker := NewDependencyTracker(graph)
-	// Every node must be reachable from the tracker so no run can stall.
+	// Every node must be addressable in the derived state so no run can stall:
+	// roots are runnable, dependants wait for their upstream.
+	state := newPassState(graph, nil)
 	for _, nodeID := range graph.Order() {
-		if tracker.PendingUpstreams(nodeID) != len(graph.UpstreamDependencies(nodeID)) {
-			t.Fatalf("tracker did not seed node %s", nodeID)
+		hasUpstream := len(graph.UpstreamDependencies(nodeID)) > 0
+		if hasUpstream && state.canRun(nodeID) {
+			t.Fatalf("node %s with unsatisfied upstream reported runnable", nodeID)
+		}
+		if !hasUpstream && !state.canRun(nodeID) {
+			t.Fatalf("root node %s should be runnable", nodeID)
 		}
 	}
 }

@@ -1,37 +1,47 @@
 package dynamic2
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"strings"
 
+	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/dag/nodebuild"
 	"github.com/biox-dev/gobrave/internal/types"
-	"github.com/biox-dev/gobrave/internal/utils"
-	"github.com/google/uuid"
 )
 
 // NodeBuilder assembles analysis_node entities from compiled templates.
 //
-// It owns the whole "template -> persisted row" translation, including
-// workspace allocation and upstream input bootstrapping, so the reconciler only
-// has to decide *when* to materialize a node.
-type NodeBuilder struct{}
+// The actual "compiled template -> analysis_node row" translation lives in
+// internal/dag/nodebuild, shared with the other schedulers, so every scheduler
+// persists the same layout, input_hash and request_param semantics. The builder
+// only adapts dynamic2's typed template graph to the shared spec.
+type NodeBuilder struct {
+	parser dagruntime.NodeRequestParser
+}
 
-// NewNodeBuilder creates a builder.
-func NewNodeBuilder() *NodeBuilder { return &NodeBuilder{} }
+// NewNodeBuilder creates a builder. The optional request parser turns a node's
+// raw request_param into structured resolved_inputs (for example BaseInputNumber
+// values such as min_contig/threads, and SelectAssay file forms).
+func NewNodeBuilder(parsers ...dagruntime.NodeRequestParser) *NodeBuilder {
+	builder := &NodeBuilder{}
+	if len(parsers) > 0 {
+		builder.parser = parsers[0]
+	}
+	return builder
+}
 
 // MaterializeRequest describes a node that does not exist yet for this run.
 type MaterializeRequest struct {
 	Analysis *types.AnalysisWorkflow
 	Spec     *NodeSpec
 	// ScriptID is the pipeline_components primary key resolved from
-	// Spec.ScriptID (the compiler emitted component id). The runtime preparer
-	// loads the script by primary key, so it must be carried over here.
+	// Spec.ScriptID (the compiler emitted component id).
 	ScriptID     int64
 	Status       string
 	ErrorMessage string
 	Incoming     []*EdgeSpec
 	Upstream     map[string]*types.AnalysisNode
+	Ctx          context.Context
 }
 
 // ProbeRequest describes a re-evaluation of an already persisted node.
@@ -39,10 +49,10 @@ type ProbeRequest struct {
 	Analysis *types.AnalysisWorkflow
 	Spec     *NodeSpec
 	Existing *types.AnalysisNode
-	// ScriptID overrides the script primary key when it was resolved already.
 	ScriptID int64
 	Incoming []*EdgeSpec
 	Upstream map[string]*types.AnalysisNode
+	Ctx      context.Context
 }
 
 // Materialize creates a brand new analysis node row with a dedicated workspace.
@@ -54,44 +64,16 @@ func (b *NodeBuilder) Materialize(req MaterializeRequest) (*types.AnalysisNode, 
 		return nil, fmt.Errorf("node spec is required")
 	}
 
-	nodeID := utils.GenerateID()
-
-	resolvedInputs := cloneJSONMap(req.Spec.ResolvedInputs)
-	mergeUpstreamInputs(req.Spec, resolvedInputs, req.Incoming, req.Upstream)
-
-	node := &types.AnalysisNode{
-		ID:                     nodeID,
-		AnalysisNodeID:         fallbackString(strings.TrimSpace(req.Spec.AnalysisNodeID), "node-"+uuid.NewString()),
-		AnalysisID:             req.Analysis.ID,
-		ProjectID:              req.Analysis.ProjectID,
-		NodeID:                 req.Spec.NodeID,
-		Name:                   req.Spec.NodeName,
-		SampleID:               req.Spec.SampleID,
-		ScriptID:               req.ScriptID,
-		InputsPatterns:         cloneJSONMap(req.Spec.InputsPatterns),
-		ResolvedInputs:         resolvedInputs,
-		OutputPatterns:         cloneJSONMap(req.Spec.OutputPatterns),
-		ResolvedOutputs:        cloneJSONMap(req.Spec.ResolvedOutputs),
-		Status:                 req.Status,
-		Retry:                  req.Spec.Retry,
-		MaxRetry:               req.Spec.MaxRetry,
-		CacheHit:               false,
-		UpstreamIDs:            types.JSONSlice(stringSliceToAny(req.Spec.UpstreamIDs)),
-		DownstreamIDs:          types.JSONSlice(stringSliceToAny(req.Spec.DownstreamIDs)),
-		InputValidationErrors:  cloneJSONSlice(req.Spec.InputValidationErrors),
-		OutputValidationErrors: types.JSONSlice{},
-		ErrorMessage:           req.ErrorMessage,
-		RerunReason:            req.Spec.RerunReason,
-		CreationSource:         creationSourceScheduler,
-	}
-	// 节点目录由 base_dir + 项目 + 节点主键推导（见 types.AnalysisNode.Dir）。
-	node.SetBaseDir(req.Analysis.BaseDir())
-	if outDir := node.OutputDirectory(); outDir != "" {
-		if err := os.MkdirAll(outDir, 0o755); err != nil {
-			return nil, fmt.Errorf("create node output dir failed: %w", err)
-		}
-	}
-	return node, nil
+	return nodebuild.Materialize(nodebuild.MaterializeRequest{
+		Analysis:     req.Analysis,
+		Spec:         toNodeBuildSpec(req.Spec, req.ScriptID),
+		Status:       req.Status,
+		ErrorMessage: req.ErrorMessage,
+		Incoming:     toAnalysisEdges(req.Analysis.ID, req.Incoming),
+		Upstream:     req.Upstream,
+		Ctx:          req.Ctx,
+		Parser:       b.parser,
+	})
 }
 
 // Probe rewrites the volatile fields of an existing node with the freshly
@@ -102,69 +84,63 @@ func (b *NodeBuilder) Probe(req ProbeRequest) *types.AnalysisNode {
 		return nil
 	}
 
-	probe := *req.Existing
-	probe.Name = req.Spec.NodeName
-	probe.SampleID = req.Spec.SampleID
-	if req.ScriptID > 0 {
-		probe.ScriptID = req.ScriptID
+	probe, err := nodebuild.Probe(nodebuild.ProbeRequest{
+		Analysis: req.Analysis,
+		Spec:     toNodeBuildSpec(req.Spec, req.ScriptID),
+		Existing: req.Existing,
+		Incoming: toAnalysisEdges(req.Analysis.ID, req.Incoming),
+		Upstream: req.Upstream,
+		Ctx:      req.Ctx,
+		Parser:   b.parser,
+	})
+	if err != nil {
+		// Probing must never fail the run: fall back to the persisted node, which
+		// makes the cache policy decide from the stored row alone.
+		return req.Existing
 	}
-	probe.InputsPatterns = cloneJSONMap(req.Spec.InputsPatterns)
-	probe.OutputPatterns = cloneJSONMap(req.Spec.OutputPatterns)
-	probe.ResolvedInputs = cloneJSONMap(req.Spec.ResolvedInputs)
-	probe.ResolvedOutputs = cloneJSONMap(req.Spec.ResolvedOutputs)
-	probe.InputValidationErrors = cloneJSONSlice(req.Spec.InputValidationErrors)
-
-	mergeUpstreamInputs(req.Spec, probe.ResolvedInputs, req.Incoming, req.Upstream)
-	return &probe
+	return probe
 }
 
-// creationSourceScheduler marks rows produced by this orchestrator.
-const creationSourceScheduler = types.AnalysisNodeCreationSourceScheduler
-
-// mergeUpstreamInputs injects the resolved outputs of successful upstream nodes
-// into the downstream resolved_inputs payload.
-//
-// The runtime engine performs the same merge when an upstream completes, but a
-// node materialized *after* that point (the normal dynamic-v2 order) is not yet
-// persisted when the propagation happens, so the merge must be repeated here.
-func mergeUpstreamInputs(
-	spec *NodeSpec,
-	resolvedInputs types.JSONMap,
-	incoming []*EdgeSpec,
-	upstream map[string]*types.AnalysisNode,
-) {
-	if spec == nil || len(incoming) == 0 || len(upstream) == 0 {
-		return
+// toNodeBuildSpec adapts the dynamic2 typed template to the shared builder spec.
+func toNodeBuildSpec(spec *NodeSpec, scriptID int64) *nodebuild.Spec {
+	if spec == nil {
+		return nil
 	}
-
-	for _, edge := range incoming {
-		if edge == nil || edge.TargetHandle == "" {
-			continue
-		}
-		source := upstream[edge.SourceNode]
-		if !isSuccessNode(source) {
-			continue
-		}
-		value, ok := source.ResolvedOutputs[edge.SourceHandle]
-		if !ok || value == nil {
-			continue
-		}
-
-		pattern := asMap(spec.InputsPatterns[edge.TargetHandle])
-		fanIn := toBool(pattern["multiple"]) || isList(resolvedInputs[edge.TargetHandle])
-
-		if fanIn {
-			resolvedInputs[edge.TargetHandle] = appendToList(resolvedInputs[edge.TargetHandle], value)
-			continue
-		}
-		resolvedInputs[edge.TargetHandle] = value
+	return &nodebuild.Spec{
+		AnalysisNodeID:        spec.AnalysisNodeID,
+		NodeID:                spec.NodeID,
+		NodeName:              spec.NodeName,
+		SampleID:              spec.SampleID,
+		ScriptID:              scriptID,
+		InputsPatterns:        spec.InputsPatterns,
+		ResolvedInputs:        spec.ResolvedInputs,
+		OutputPatterns:        spec.OutputPatterns,
+		ResolvedOutputs:       spec.ResolvedOutputs,
+		RequestParam:          spec.RequestParam,
+		UpstreamIDs:           spec.UpstreamIDs,
+		DownstreamIDs:         spec.DownstreamIDs,
+		InputValidationErrors: spec.InputValidationErrors,
+		Retry:                 spec.Retry,
+		MaxRetry:              spec.MaxRetry,
+		RerunReason:           spec.RerunReason,
 	}
 }
 
-// cloneJSONSlice copies a JSON slice so callers cannot mutate compiler output.
-func cloneJSONSlice(src types.JSONSlice) types.JSONSlice {
-	if len(src) == 0 {
-		return types.JSONSlice{}
+// toAnalysisEdges converts dynamic2 edge specs into persistence entities.
+func toAnalysisEdges(analysisID int64, edges []*EdgeSpec) []*types.AnalysisEdge {
+	out := make([]*types.AnalysisEdge, 0, len(edges))
+	for _, edge := range edges {
+		if edge == nil {
+			continue
+		}
+		out = append(out, &types.AnalysisEdge{
+			AnalysisEdgeID: edge.AnalysisEdgeID,
+			AnalysisID:     analysisID,
+			SourceNode:     edge.SourceNode,
+			TargetNode:     edge.TargetNode,
+			SourceHandle:   edge.SourceHandle,
+			TargetHandle:   edge.TargetHandle,
+		})
 	}
-	return append(types.JSONSlice(nil), src...)
+	return out
 }
