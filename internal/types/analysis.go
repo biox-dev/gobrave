@@ -299,7 +299,7 @@ const (
 // analysis.scheduler_mode 取值，标识推进该分析的调度器，同时是
 // dag/scheduler.Registry 的查找键。名称直接对应具体实现，不再带 V1/V2/V3 后缀。
 const (
-	// SchedulerModeDag 是静态图调度器（internal/dag/scheduler/dag）。
+	// SchedulerModeDag 是静态图调度器（internal/dag/scheduler/static）。
 	// 历史空值 / dag_v1 / node_v1 都归一到此。
 	SchedulerModeDag = "dag"
 	// SchedulerModeDynamic 是动态物化调度器（internal/dag/scheduler/dynamic）。

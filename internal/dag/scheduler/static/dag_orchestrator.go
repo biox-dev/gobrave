@@ -1,4 +1,4 @@
-package dag
+package static
 
 import (
 	"context"
@@ -45,7 +45,7 @@ type dagOrchestrator struct {
 	completions *dagruntime.AnalysisCompletionWaiter
 }
 
-func NewDagOrchestrator(
+func NewStaticDagOrchestrator(
 	repo interfaces.AnalysisRepository,
 	workflowRepo interfaces.WorkflowRepository,
 	projectRepo interfaces.ProjectRepository,

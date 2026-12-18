@@ -11,7 +11,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/analysisform"
-	"github.com/biox-dev/gobrave/internal/compiler"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/scheduler"
 	"github.com/biox-dev/gobrave/internal/types"

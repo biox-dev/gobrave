@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/analysisform"
-	"github.com/biox-dev/gobrave/internal/compiler"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/config"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/biox-dev/gobrave/internal/compiler"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/trace"
 	"github.com/biox-dev/gobrave/internal/event"

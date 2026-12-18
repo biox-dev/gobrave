@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/biox-dev/gobrave/internal/compiler"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 )
 
 // compiledFixture mirrors the payload produced by compiler.BuildRuntimeTasks:
