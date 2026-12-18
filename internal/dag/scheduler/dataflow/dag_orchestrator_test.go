@@ -4,14 +4,15 @@ import (
 	"testing"
 
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/types"
 )
 
 func TestResumeNodeStatusForRestart(t *testing.T) {
 	tests := []struct {
 		name         string
-		status       string
+		status       types.AnalysisNodeStatus
 		hasContainer bool
-		wantStatus   string
+		wantStatus   types.AnalysisNodeStatus
 		wantReset    bool
 	}{
 		{

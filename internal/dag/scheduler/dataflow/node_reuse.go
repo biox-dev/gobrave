@@ -27,7 +27,7 @@ func (r *persistentDataflowRuntime) decideExistingInstance(ctx context.Context, 
 	}
 	// A node still owned by an in-flight dispatch must never be reset: the submit is
 	// a duplicate of an instance this run is already executing.
-	if isDataflowInFlightStatus(existing.Status) {
+	if isDataflowInFlightStatus(existing.Status.Canonical()) {
 		return false, existing, nil
 	}
 
@@ -183,8 +183,8 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 
 // isDataflowInFlightStatus reports whether a persisted node is currently owned by
 // an active dispatch and therefore must not be reset for a rerun.
-func isDataflowInFlightStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
+func isDataflowInFlightStatus(status types.AnalysisNodeStatus) bool {
+	switch status.Canonical() {
 	case dagruntime.StatusSubmitted, dagruntime.StatusRunning, dagruntime.StatusStopping:
 		return true
 	default:

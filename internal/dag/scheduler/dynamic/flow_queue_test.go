@@ -18,8 +18,8 @@ type flowQueueRepo struct {
 
 func (r *flowQueueRepo) ClaimNextReadyNode(_ context.Context, _ int64, from string, to string) (*types.AnalysisNode, error) {
 	for _, node := range r.nodes {
-		if strings.EqualFold(node.Status, from) {
-			node.Status = to
+		if strings.EqualFold(node.Status.Normalized(), from) {
+			node.Status = types.AnalysisNodeStatus(to)
 			r.claimed++
 			return node, nil
 		}

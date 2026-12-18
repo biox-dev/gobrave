@@ -393,7 +393,7 @@ func (o *dagOrchestrator) prepareNodesForResume(ctx context.Context, analysisID 
 			continue
 		}
 
-		status := strings.TrimSpace(strings.ToLower(node.Status))
+		status := node.Status.Canonical()
 		hasContainer := instancesByOwner[int64(node.ID)] != nil
 		targetStatus, shouldReset := dagruntime.ResumeNodeStatusForRestart(status, hasContainer)
 		if !shouldReset {

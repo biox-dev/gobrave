@@ -13,14 +13,14 @@ import (
 )
 
 type RuntimeSnapshot struct {
-	AnalysisID        int64          `json:"analysis_id,string"`
-	TotalNodes        int            `json:"total_nodes"`
-	StatusCount       map[string]int `json:"status_count"`
-	CompletedCount    int            `json:"completed_count"`
-	CompletionPercent int            `json:"completion_percent"`
-	ReadyCount        int            `json:"ready_count"`
-	RunningCount      int            `json:"running_count"`
-	IsFinished        bool           `json:"is_finished"`
+	AnalysisID        int64                            `json:"analysis_id,string"`
+	TotalNodes        int                              `json:"total_nodes"`
+	StatusCount       map[types.AnalysisNodeStatus]int `json:"status_count"`
+	CompletedCount    int                              `json:"completed_count"`
+	CompletionPercent int                              `json:"completion_percent"`
+	ReadyCount        int                              `json:"ready_count"`
+	RunningCount      int                              `json:"running_count"`
+	IsFinished        bool                             `json:"is_finished"`
 }
 
 // NodeRequestParser 把节点的 request_param（原始输入，例如
@@ -61,13 +61,13 @@ func (e *RuntimeEngine) GetSnapshot(ctx context.Context, analysisID int64) (*Run
 		return nil, err
 	}
 
-	statusCount := map[string]int{}
+	statusCount := map[types.AnalysisNodeStatus]int{}
 	completed := 0
 	readyCount := 0
 	runningCount := 0
 	isFinished := true
 	for _, node := range nodes {
-		status := strings.TrimSpace(strings.ToLower(node.Status))
+		status := node.Status.Canonical()
 		if status == "" {
 			status = StatusPending
 		}
@@ -123,7 +123,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 	}
 
 	for _, node := range nodes {
-		status := strings.TrimSpace(strings.ToLower(node.Status))
+		status := node.Status.Canonical()
 		if status == "" {
 			status = StatusPending
 		}
@@ -137,7 +137,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 			if upstream == nil {
 				continue
 			}
-			upstreamStatus := strings.TrimSpace(strings.ToLower(upstream.Status))
+			upstreamStatus := upstream.Status.Canonical()
 			if !isTerminalNodeStatus(upstream) {
 				canRun = false
 				break
@@ -163,7 +163,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 }
 
 func (e *RuntimeEngine) ClaimNextReadyNode(ctx context.Context, analysisID int64) (*types.AnalysisNode, error) {
-	node, err := e.repo.ClaimNextReadyNode(ctx, analysisID, StatusReady, StatusSubmitted)
+	node, err := e.repo.ClaimNextReadyNode(ctx, analysisID, StatusReady.String(), StatusSubmitted.String())
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -178,7 +178,7 @@ func (e *RuntimeEngine) MarkNodeRunning(ctx context.Context, analysisNodeID int6
 	if err != nil {
 		return nil, err
 	}
-	if err := EnsureTransition(node.Status, StatusRunning); err != nil {
+	if err := EnsureTransition(node.Status.Canonical(), StatusRunning); err != nil {
 		return nil, err
 	}
 	if err := e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
@@ -197,7 +197,7 @@ func (e *RuntimeEngine) MarkNodeRunning(ctx context.Context, analysisNodeID int6
 func (e *RuntimeEngine) CompleteNode(
 	ctx context.Context,
 	analysisNodeID int64,
-	status string,
+	status types.AnalysisNodeStatus,
 	resolvedOutputs map[string]any,
 	exitCode int,
 	errorMessage string,
@@ -209,11 +209,11 @@ func (e *RuntimeEngine) CompleteNode(
 	if err != nil {
 		return nil, err
 	}
-	status = strings.TrimSpace(strings.ToLower(status))
+	status = status.Canonical()
 	if status == "" {
 		status = StatusDone
 	}
-	if err := EnsureTransition(node.Status, status); err != nil {
+	if err := EnsureTransition(node.Status.Canonical(), status); err != nil {
 		return nil, err
 	}
 
@@ -306,7 +306,7 @@ func isTerminalNodeStatus(node *types.AnalysisNode) bool {
 	if node == nil {
 		return false
 	}
-	status := strings.TrimSpace(strings.ToLower(node.Status))
+	status := node.Status.Canonical()
 	if status == StatusReady && node.CacheHit {
 		return true
 	}
@@ -317,7 +317,7 @@ func isSuccessNodeStatus(node *types.AnalysisNode) bool {
 	if node == nil {
 		return false
 	}
-	status := strings.TrimSpace(strings.ToLower(node.Status))
+	status := node.Status.Canonical()
 	if status == StatusReady && node.CacheHit {
 		return true
 	}

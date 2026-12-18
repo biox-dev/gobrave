@@ -62,7 +62,7 @@ func (o *dynamicDagOrchestratorV2) buildDynamicAnalysisNode(
 	row map[string]any,
 	incomingEdges []*types.AnalysisEdge,
 	existingByNodeID map[string]*types.AnalysisNode,
-	status string,
+	status types.AnalysisNodeStatus,
 	errorMessage string,
 ) (*types.AnalysisNode, error) {
 	return nodebuild.Materialize(nodebuild.MaterializeRequest{

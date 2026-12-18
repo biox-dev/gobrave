@@ -1,13 +1,17 @@
 package dag
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/biox-dev/gobrave/internal/types"
+)
 
 func TestResumeNodeStatusForRestart(t *testing.T) {
 	cases := []struct {
 		name         string
-		status       string
+		status       types.AnalysisNodeStatus
 		hasContainer bool
-		wantStatus   string
+		wantStatus   types.AnalysisNodeStatus
 		wantReset    bool
 	}{
 		{name: "submitted always rolls back", status: StatusSubmitted, hasContainer: false, wantStatus: StatusReady, wantReset: true},

@@ -211,17 +211,17 @@ func TestTraceNodeEventRecordsRunningAndTerminalRows(t *testing.T) {
 		trace.ColumnAnalysisNodeID: "node-1",
 		trace.ColumnNodeID:         "align",
 		trace.ColumnNodeName:       "Align",
-		trace.ColumnStatus:         dagruntime.StatusRunning,
+		trace.ColumnStatus:         dagruntime.StatusRunning.String(),
 		trace.ColumnSampleID:       "s1",
 		trace.ColumnScriptID:       "42",
 	})
 	assertTraceRow(t, rows[traceEventNodeCompleted], map[string]string{
 		trace.ColumnAnalysisNodeID: "node-2",
-		trace.ColumnStatus:         dagruntime.StatusDone,
+		trace.ColumnStatus:         dagruntime.StatusDone.String(),
 	})
 	assertTraceRow(t, rows[traceEventNodeFailed], map[string]string{
 		trace.ColumnAnalysisNodeID: "node-3",
-		trace.ColumnStatus:         dagruntime.StatusFailed,
+		trace.ColumnStatus:         dagruntime.StatusFailed.String(),
 		trace.ColumnError:          "container exited with non-zero code (1)",
 	})
 }

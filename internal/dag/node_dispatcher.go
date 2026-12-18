@@ -91,7 +91,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	}
 
 	if result == nil {
-		result = &executor.Result{Status: StatusDone, ExitCode: 0}
+		result = &executor.Result{Status: types.AnalysisNodeStatusDone.String(), ExitCode: 0}
 	}
 	if result.Deferred {
 		// 创建请求已入 outbox，节点保持 submitted；running 等容器启动事件驱动。
@@ -110,7 +110,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 		NodeID:         node.NodeID,
 		OccurredAt:     time.Now().UTC(),
 	})
-	status := result.Status
+	status := types.AnalysisNodeStatus(result.Status).Canonical()
 	if status == "" {
 		status = StatusDone
 	}

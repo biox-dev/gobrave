@@ -100,7 +100,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 	if in.Run != nil && !*in.Run {
 		result = runtimecontext.AgentAnalysisResult{
 			AgentAnalysisID: node.ID,
-			Status:          node.Status,
+			Status:          node.Status.String(),
 			Ran:             false,
 			WorkspaceDir:    node.Dir(),
 			ScriptPath:      node.ScriptFile(),

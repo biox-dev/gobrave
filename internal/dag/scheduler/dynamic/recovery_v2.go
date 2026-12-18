@@ -152,11 +152,11 @@ func (o *dynamicDagOrchestratorV2) prepareNodesForResume(ctx context.Context, an
 		if node == nil || strings.TrimSpace(node.AnalysisNodeID) == "" {
 			continue
 		}
-		targetStatus, shouldReset := dagruntime.ResumeNodeStatusForRestart(node.Status, instanceByOwnerID[int64(node.ID)] != nil)
+		targetStatus, shouldReset := dagruntime.ResumeNodeStatusForRestart(node.Status.Canonical(), instanceByOwnerID[int64(node.ID)] != nil)
 		if !shouldReset {
 			continue
 		}
-		fromStatus := node.Status
+		fromStatus := node.Status.String()
 		if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
 			"status":           targetStatus,
 			"duration_seconds": 0,
@@ -166,7 +166,7 @@ func (o *dynamicDagOrchestratorV2) prepareNodesForResume(ctx context.Context, an
 			return err
 		}
 		o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeResumeReset, node).
-			Set(trace.ColumnStatus, targetStatus).
+			Set(trace.ColumnStatus, targetStatus.String()).
 			Set(trace.ColumnRerunReason, fmt.Sprintf("reset from %s after crash recovery", strings.TrimSpace(fromStatus))))
 	}
 	return nil

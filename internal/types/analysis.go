@@ -388,6 +388,80 @@ func (l ScriptLanguage) MainFileName() string {
 	return utils.ScriptMainFileName(string(l))
 }
 
+// AnalysisNodeStatus 是分析节点的运行状态（analysis_nodes.status 列）。
+//
+// 枚举而不是自由文本：所有调度器（静态图 / dynamic / dynamic2 / dataflow）
+// 共用同一套状态取值，与 internal/dag 的 Status* 常量保持一一对应。
+type AnalysisNodeStatus string
+
+const (
+	// AnalysisNodeStatusPending 节点尚未就绪（等待上游完成）。
+	AnalysisNodeStatusPending AnalysisNodeStatus = "pending"
+	// AnalysisNodeStatusReady 节点就绪，可以被调度执行。
+	AnalysisNodeStatusReady AnalysisNodeStatus = "ready"
+	// AnalysisNodeStatusSubmitted 节点已提交到运行时，等待容器启动。
+	AnalysisNodeStatusSubmitted AnalysisNodeStatus = "submitted"
+	// AnalysisNodeStatusRunning 节点正在执行。
+	AnalysisNodeStatusRunning AnalysisNodeStatus = "running"
+	// AnalysisNodeStatusStopping 节点已收到停止请求，等待收敛。
+	AnalysisNodeStatusStopping AnalysisNodeStatus = "stopping"
+	// AnalysisNodeStatusStopped 节点被用户停止后的终态。
+	AnalysisNodeStatusStopped AnalysisNodeStatus = "stopped"
+	// AnalysisNodeStatusDone 节点正常执行完成。
+	AnalysisNodeStatusDone AnalysisNodeStatus = "done"
+	// AnalysisNodeStatusFailed 节点执行失败。
+	AnalysisNodeStatusFailed AnalysisNodeStatus = "failed"
+	// AnalysisNodeStatusCached 节点命中缓存，跳过执行。
+	AnalysisNodeStatusCached AnalysisNodeStatus = "cached"
+	// AnalysisNodeStatusSkipped 节点因上游失败等原因被跳过。
+	AnalysisNodeStatusSkipped AnalysisNodeStatus = "skipped"
+)
+
+// String 返回枚举的字符串形式。
+func (s AnalysisNodeStatus) String() string {
+	return string(s)
+}
+
+// Normalized 返回小写并去除首尾空白后的状态字符串，便于与历史大小写混用的值比较。
+func (s AnalysisNodeStatus) Normalized() string {
+	return strings.ToLower(strings.TrimSpace(string(s)))
+}
+
+// Canonical 返回归一化后的枚举值（小写、去首尾空白，未知取值原样保留），
+// 供状态机等枚举化逻辑直接比较使用。
+func (s AnalysisNodeStatus) Canonical() AnalysisNodeStatus {
+	return AnalysisNodeStatus(strings.ToLower(strings.TrimSpace(string(s))))
+}
+
+// NormalizeAnalysisNodeStatus 把原始字符串归一化为合法 AnalysisNodeStatus
+// （大小写与首尾空白不敏感）；空值或未知取值返回 ""。
+func NormalizeAnalysisNodeStatus(raw string) AnalysisNodeStatus {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(AnalysisNodeStatusPending):
+		return AnalysisNodeStatusPending
+	case string(AnalysisNodeStatusReady):
+		return AnalysisNodeStatusReady
+	case string(AnalysisNodeStatusSubmitted):
+		return AnalysisNodeStatusSubmitted
+	case string(AnalysisNodeStatusRunning):
+		return AnalysisNodeStatusRunning
+	case string(AnalysisNodeStatusStopping):
+		return AnalysisNodeStatusStopping
+	case string(AnalysisNodeStatusStopped):
+		return AnalysisNodeStatusStopped
+	case string(AnalysisNodeStatusDone):
+		return AnalysisNodeStatusDone
+	case string(AnalysisNodeStatusFailed):
+		return AnalysisNodeStatusFailed
+	case string(AnalysisNodeStatusCached):
+		return AnalysisNodeStatusCached
+	case string(AnalysisNodeStatusSkipped):
+		return AnalysisNodeStatusSkipped
+	default:
+		return ""
+	}
+}
+
 // AnalysisNode maps to Python brave's analysis_nodes table.
 type AnalysisNode struct {
 	// ID                     uint       `json:"id" gorm:"primaryKey;autoIncrement"`
@@ -417,33 +491,33 @@ type AnalysisNode struct {
 	// ScriptName 不是 analysis_nodes 的列，而是按 ScriptID join pipeline_components
 	// 取到的脚本名称（component_name 列）。只有显式 join 的查询才会填充，
 	// 因此用 gorm:"-" 排除在 schema 之外，避免其他查询误选该列。
-	ScriptName             string    `json:"script_name" gorm:"-"`
-	InputsPatterns         JSONMap   `json:"inputs_patterns" gorm:"column:inputs_patterns;type:json"`
-	ResolvedInputs         JSONMap   `json:"resolved_inputs" gorm:"column:resolved_inputs;type:json"`
-	OutputPatterns         JSONMap   `json:"output_patterns" gorm:"column:output_patterns;type:json"`
-	ResolvedOutputs        JSONMap   `json:"resolved_outputs" gorm:"column:resolved_outputs;type:json"`
-	OutputFileIDs          JSONMap   `json:"output_file_ids" gorm:"column:output_file_ids;type:json"` // 输出句柄 -> go_file id，供下游文件选择输入还原为 {"files": "<id>"}
-	RequestParam           string    `json:"request_param" gorm:"column:request_param;type:longtext"`
-	CPU                    int       `json:"cpu" gorm:"column:cpu"`
-	Memory                 string    `json:"memory" gorm:"column:memory;type:varchar(64)"`
-	Disk                   string    `json:"disk" gorm:"column:disk;type:varchar(64)"`
-	GPU                    int       `json:"gpu" gorm:"column:gpu"`
-	Status                 string    `json:"status" gorm:"column:status;type:varchar(64);index:idx_analysis_nodes_analysis_id_status,priority:2"`
-	Retry                  int       `json:"retry" gorm:"column:retry;default:0"`
-	MaxRetry               int       `json:"max_retry" gorm:"column:max_retry;default:3"`
-	ExitCode               int       `json:"exit_code" gorm:"column:exit_code"`
-	ErrorMessage           string    `json:"error_message" gorm:"column:error_message;type:text"`
-	RerunReason            string    `json:"rerun_reason" gorm:"column:rerun_reason;type:text"`
-	InputHash              string    `json:"input_hash" gorm:"column:input_hash;type:varchar(255)"`
-	CacheHit               bool      `json:"cache_hit" gorm:"column:cache_hit"`
-	UpstreamIDs            JSONSlice `json:"upstream_ids" gorm:"column:upstream_ids;type:json"`
-	DownstreamIDs          JSONSlice `json:"downstream_ids" gorm:"column:downstream_ids;type:json"`
-	InputValidationErrors  JSONSlice `json:"input_validation_errors" gorm:"column:input_validation_errors;type:json"`
-	OutputValidationErrors JSONSlice `json:"output_validation_errors" gorm:"column:output_validation_errors;type:json"`
-	ScriptMD5              string    `json:"script_md5" gorm:"column:script_md5;type:varchar(64)"`
-	ParamsMD5              string    `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
-	IOSchemaMD5            string    `json:"io_schema_md5" gorm:"column:io_schema_md5;type:varchar(64)"`
-	CreationSource         string    `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
+	ScriptName             string             `json:"script_name" gorm:"-"`
+	InputsPatterns         JSONMap            `json:"inputs_patterns" gorm:"column:inputs_patterns;type:json"`
+	ResolvedInputs         JSONMap            `json:"resolved_inputs" gorm:"column:resolved_inputs;type:json"`
+	OutputPatterns         JSONMap            `json:"output_patterns" gorm:"column:output_patterns;type:json"`
+	ResolvedOutputs        JSONMap            `json:"resolved_outputs" gorm:"column:resolved_outputs;type:json"`
+	OutputFileIDs          JSONMap            `json:"output_file_ids" gorm:"column:output_file_ids;type:json"` // 输出句柄 -> go_file id，供下游文件选择输入还原为 {"files": "<id>"}
+	RequestParam           string             `json:"request_param" gorm:"column:request_param;type:longtext"`
+	CPU                    int                `json:"cpu" gorm:"column:cpu"`
+	Memory                 string             `json:"memory" gorm:"column:memory;type:varchar(64)"`
+	Disk                   string             `json:"disk" gorm:"column:disk;type:varchar(64)"`
+	GPU                    int                `json:"gpu" gorm:"column:gpu"`
+	Status                 AnalysisNodeStatus `json:"status" gorm:"column:status;type:varchar(64);index:idx_analysis_nodes_analysis_id_status,priority:2"`
+	Retry                  int                `json:"retry" gorm:"column:retry;default:0"`
+	MaxRetry               int                `json:"max_retry" gorm:"column:max_retry;default:3"`
+	ExitCode               int                `json:"exit_code" gorm:"column:exit_code"`
+	ErrorMessage           string             `json:"error_message" gorm:"column:error_message;type:text"`
+	RerunReason            string             `json:"rerun_reason" gorm:"column:rerun_reason;type:text"`
+	InputHash              string             `json:"input_hash" gorm:"column:input_hash;type:varchar(255)"`
+	CacheHit               bool               `json:"cache_hit" gorm:"column:cache_hit"`
+	UpstreamIDs            JSONSlice          `json:"upstream_ids" gorm:"column:upstream_ids;type:json"`
+	DownstreamIDs          JSONSlice          `json:"downstream_ids" gorm:"column:downstream_ids;type:json"`
+	InputValidationErrors  JSONSlice          `json:"input_validation_errors" gorm:"column:input_validation_errors;type:json"`
+	OutputValidationErrors JSONSlice          `json:"output_validation_errors" gorm:"column:output_validation_errors;type:json"`
+	ScriptMD5              string             `json:"script_md5" gorm:"column:script_md5;type:varchar(64)"`
+	ParamsMD5              string             `json:"params_md5" gorm:"column:params_md5;type:varchar(64)"`
+	IOSchemaMD5            string             `json:"io_schema_md5" gorm:"column:io_schema_md5;type:varchar(64)"`
+	CreationSource         string             `json:"creation_source" gorm:"column:creation_source;type:varchar(32)"`
 	// DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：
 	// 只取容器实例的 started_at -> finished_at（真实运行时长），
 	// 没有容器实例或起止时间时记为 0。

@@ -87,7 +87,7 @@ func (r *persistentDataflowRuntime) reconcileReusedInstance(ctx context.Context,
 	if nodeID == "" {
 		return nil
 	}
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	if !dagruntime.IsSuccessStatus(status) {
 		logger.Infof(ctx,
 			"[DataflowDagOrchestratorV3] reused analysis node is not successful, keep as-is, analysis_id=%d node_id=%s status=%s",
@@ -110,9 +110,9 @@ func (r *persistentDataflowRuntime) markNodeSubmitted(ctx context.Context, node 
 	if r == nil || r.repo == nil || node == nil {
 		return nil
 	}
-	status := strings.TrimSpace(strings.ToLower(node.Status))
+	status := node.Status.Canonical()
 	if status == "" {
-		status = dagruntime.StatusReady
+		status = types.AnalysisNodeStatusReady
 	}
 	if err := dagruntime.EnsureTransition(status, dagruntime.StatusSubmitted); err != nil {
 		return err
@@ -132,7 +132,7 @@ func (r *persistentDataflowRuntime) rollbackSubmittedNodeOnDispatchError(ctx con
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(strings.ToLower(node.Status)) != dagruntime.StatusSubmitted {
+	if node.Status.Canonical() != dagruntime.StatusSubmitted {
 		return nil
 	}
 	return r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": dagruntime.StatusReady})
@@ -263,9 +263,9 @@ func (r *persistentDataflowRuntime) buildAnalysisNode(ctx context.Context, scrip
 		analysis = &types.AnalysisWorkflow{ID: payload.AnalysisID, ProjectID: r.projectID}
 	}
 
-	status := strings.ToLower(strings.TrimSpace(payload.Status))
+	status := types.AnalysisNodeStatus(strings.TrimSpace(payload.Status)).Canonical()
 	if status == "" {
-		status = dagruntime.StatusReady
+		status = types.AnalysisNodeStatusReady
 	}
 
 	node, err := nodebuild.Materialize(nodebuild.MaterializeRequest{

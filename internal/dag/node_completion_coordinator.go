@@ -219,7 +219,7 @@ func (c *NodeCompletionCoordinator) markNodeRunningFromContainer(ctx context.Con
 	}
 	// 只接 submitted：ready 表示还没 dispatch，running/终态表示已经处理过，
 	// 迟到或重放的事件都不应该改写节点状态。
-	if strings.TrimSpace(strings.ToLower(node.Status)) != StatusSubmitted {
+	if node.Status.Canonical() != StatusSubmitted {
 		return
 	}
 	if _, err := c.runtime.MarkNodeRunning(ctx, node.ID); err != nil {
@@ -339,7 +339,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 		return
 	}
 
-	nodeStatus := strings.TrimSpace(strings.ToLower(node.Status))
+	nodeStatus := node.Status.Canonical()
 	if IsTerminalStatus(nodeStatus) {
 		c.cleanupOrphanContainer(ctx, inst, source, "analysis node terminal")
 		return
@@ -433,7 +433,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 	durationSeconds := inst.RunDurationSeconds()
 	if _, err := c.runtime.CompleteNode(ctx, node.ID, finalStatus, outputs, exitCode, errorMessage, outputErrors, outputFileIDs, durationSeconds); err != nil {
 		latest, latestErr := c.analysisRepo.GetAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID)
-		if latestErr == nil && latest != nil && IsTerminalStatus(latest.Status) {
+		if latestErr == nil && latest != nil && IsTerminalStatus(latest.Status.Canonical()) {
 			return
 		}
 		logger.Warnf(ctx, "[NodeCompletionCoordinator] complete node failed, source=%s analysis_id=%d node_id=%s status=%s err=%v", source, node.AnalysisID, node.NodeID, finalStatus, err)
@@ -909,7 +909,7 @@ func defaultContainerOutputs(inst *types.ContainerInstance) map[string]any {
 	return outputs
 }
 
-func (c *NodeCompletionCoordinator) resolveNodeStatus(node *types.AnalysisNode, inst *types.ContainerInstance) (string, int, string, bool) {
+func (c *NodeCompletionCoordinator) resolveNodeStatus(node *types.AnalysisNode, inst *types.ContainerInstance) (types.AnalysisNodeStatus, int, string, bool) {
 	if inst == nil {
 		return "", 0, "", false
 	}
@@ -926,7 +926,7 @@ func (c *NodeCompletionCoordinator) resolveNodeStatus(node *types.AnalysisNode, 
 		}
 		return StatusFailed, exitCode, fmt.Sprintf("container execution failed (exit_code=%d)", exitCode), true
 	case string(types.ContainerStopped), string(types.ContainerExited):
-		if node != nil && strings.EqualFold(strings.TrimSpace(node.Status), StatusStopping) {
+		if node != nil && node.Status.Canonical() == StatusStopping {
 			return StatusStopped, 0, "node stopped by user", true
 		}
 		if exitCode == 0 {
@@ -954,16 +954,16 @@ func (c *NodeCompletionCoordinator) isContainerTerminal(status types.ContainerSt
 // 	c.cleanup(ctx, node)
 // }
 
-func (c *NodeCompletionCoordinator) publishNodeResult(node *types.AnalysisNode, status string, exitCode int, errorMessage string) {
+func (c *NodeCompletionCoordinator) publishNodeResult(node *types.AnalysisNode, status types.AnalysisNodeStatus, exitCode int, errorMessage string) {
 	if node == nil {
 		return
 	}
 	eventName := EventNodeCompleted
-	if strings.EqualFold(status, StatusFailed) {
+	if status.Canonical() == types.AnalysisNodeStatusFailed {
 		eventName = EventNodeFailed
 	}
 	payload := map[string]any{
-		"status":    status,
+		"status":    status.String(),
 		"exit_code": exitCode,
 	}
 	if strings.TrimSpace(errorMessage) != "" {

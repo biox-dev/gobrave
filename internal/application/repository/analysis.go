@@ -484,7 +484,7 @@ func (r *analysisRepository) ClaimNextReadyNode(ctx context.Context, analysisID 
 			return gorm.ErrRecordNotFound
 		}
 
-		node.Status = toStatus
+		node.Status = types.AnalysisNodeStatus(toStatus)
 		claimed = node
 		return nil
 	})

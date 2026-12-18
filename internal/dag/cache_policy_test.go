@@ -93,7 +93,7 @@ func TestScriptAndParamsFingerprintPolicy(t *testing.T) {
 }
 
 func TestPoliciesRerunNodesWithoutReusableResult(t *testing.T) {
-	statuses := []string{StatusFailed, StatusStopped, StatusSkipped, "", StatusPending}
+	statuses := []types.AnalysisNodeStatus{StatusFailed, StatusStopped, StatusSkipped, "", StatusPending}
 	for _, status := range statuses {
 		existing := &types.AnalysisNode{NodeID: "a1", Status: status, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
 		facts := CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "bbb", ProbeIOSchemaMD5: "ccc"}

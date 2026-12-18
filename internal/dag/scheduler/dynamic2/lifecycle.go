@@ -174,7 +174,7 @@ func (o *Orchestrator) prepareNodesForResume(ctx context.Context, analysisID int
 		if node == nil || strings.TrimSpace(node.AnalysisNodeID) == "" {
 			continue
 		}
-		targetStatus, shouldReset := dagruntime.ResumeNodeStatusForRestart(node.Status, instanceByOwnerID[int64(node.ID)] != nil)
+		targetStatus, shouldReset := dagruntime.ResumeNodeStatusForRestart(node.Status.Canonical(), instanceByOwnerID[int64(node.ID)] != nil)
 		if !shouldReset {
 			continue
 		}

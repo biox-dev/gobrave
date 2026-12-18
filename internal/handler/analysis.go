@@ -162,7 +162,7 @@ type workflowNodeRuntime struct {
 }
 
 // runtimeStatusKeys 对齐 Python RUNTIME_STATUS_KEYS，保证前端始终拿到固定的状态桶。
-var runtimeStatusKeys = []string{
+var runtimeStatusKeys = []types.AnalysisNodeStatus{
 	dagruntime.StatusPending,
 	dagruntime.StatusReady,
 	dagruntime.StatusSubmitted,
@@ -614,7 +614,7 @@ func (h *AnalysisHandler) SaveAnalysisNodeControllerWithScript(c *gin.Context) {
 			"resolved_outputs": node.ResolvedOutputs,
 			// "params":           node.Params,
 			"request_param": node.RequestParam,
-			"status":        node.Status,
+			"status":        node.Status.String(),
 			// "cache_dir":        node.CacheDir,
 			"retry":     node.Retry,
 			"max_retry": node.MaxRetry,
@@ -1489,7 +1489,7 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			AnalysisResult: analysisResult,
 			AnalysisID:     analysisIDValue,
 			AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
-			Status:         analysisNode.Status,
+			Status:         analysisNode.Status.String(),
 			RequestParam:   requestParam,
 			FormJSON:       formJSON,
 		})
@@ -1523,7 +1523,7 @@ func (h *AnalysisHandler) EditNodeParams(c *gin.Context) {
 			CacheType:      cacheType,
 			AnalysisID:     analysisIDValue,
 			AnalysisNodeID: strconv.FormatInt(analysisNode.ID, 10),
-			Status:         analysisNode.Status,
+			Status:         analysisNode.Status.String(),
 			RequestParam:   requestParam,
 			FormJSON:       formJSON,
 			AnalysisResult: analysisResult,
@@ -1619,7 +1619,7 @@ func (h *AnalysisHandler) VisualizationNodeFile(c *gin.Context) {
 	c.JSON(http.StatusOK, VisualizationNodeFileResponse{
 		Node:   nodePayload,
 		Result: result,
-		Status: analysisNode.Status,
+		Status: analysisNode.Status.String(),
 		// Summaries:    summaries,
 	})
 }
@@ -2915,13 +2915,13 @@ func (h *AnalysisHandler) resolveRunningInfo(
 }
 
 // buildRuntimeStatusCount 以固定状态桶为基础合并实际统计值，未出现的状态补 0。
-func buildRuntimeStatusCount(counts map[string]int) map[string]int {
+func buildRuntimeStatusCount(counts map[types.AnalysisNodeStatus]int) map[string]int {
 	result := make(map[string]int, len(runtimeStatusKeys)+len(counts))
 	for _, key := range runtimeStatusKeys {
-		result[key] = 0
+		result[key.String()] = 0
 	}
 	for key, value := range counts {
-		result[key] = value
+		result[key.String()] = value
 	}
 	return result
 }
@@ -3022,12 +3022,12 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode, instancesByOwner map[
 		if node == nil {
 			continue
 		}
-		status := strings.TrimSpace(strings.ToLower(node.Status))
+		status := node.Status.Canonical()
 		if status == "" {
 			status = dagruntime.StatusPending
 		}
 		runtime.Total++
-		runtime.StatusCount[status]++
+		runtime.StatusCount[status.String()]++
 		switch status {
 		case dagruntime.StatusDone, dagruntime.StatusCached:
 			runtime.CompletedCount++
@@ -3046,7 +3046,7 @@ func buildWorkflowNodeRuntime(nodes []*types.AnalysisNode, instancesByOwner map[
 			ID:             strconv.FormatInt(node.ID, 10),
 			Name:           node.Name,
 			SampleID:       node.SampleID,
-			Status:         status,
+			Status:         status.String(),
 			CacheHit:       node.CacheHit,
 			ExitCode:       node.ExitCode,
 			ErrorMessage:   node.ErrorMessage,
@@ -3064,26 +3064,26 @@ func aggregateWorkflowNodeStatus(counts map[string]int, total int) string {
 	if total == 0 {
 		return ""
 	}
-	if counts[dagruntime.StatusRunning]+counts[dagruntime.StatusSubmitted] > 0 {
-		return dagruntime.StatusRunning
+	if counts[dagruntime.StatusRunning.String()]+counts[dagruntime.StatusSubmitted.String()] > 0 {
+		return dagruntime.StatusRunning.String()
 	}
-	if counts[dagruntime.StatusFailed]+counts[dagruntime.StatusStopped] > 0 {
-		return dagruntime.StatusFailed
+	if counts[dagruntime.StatusFailed.String()]+counts[dagruntime.StatusStopped.String()] > 0 {
+		return dagruntime.StatusFailed.String()
 	}
-	finished := counts[dagruntime.StatusDone] + counts[dagruntime.StatusCached]
+	finished := counts[dagruntime.StatusDone.String()] + counts[dagruntime.StatusCached.String()]
 	if finished >= total {
-		if counts[dagruntime.StatusDone] == 0 && counts[dagruntime.StatusCached] > 0 {
-			return dagruntime.StatusCached
+		if counts[dagruntime.StatusDone.String()] == 0 && counts[dagruntime.StatusCached.String()] > 0 {
+			return dagruntime.StatusCached.String()
 		}
-		return dagruntime.StatusDone
+		return dagruntime.StatusDone.String()
 	}
-	if counts[dagruntime.StatusReady] > 0 {
-		return dagruntime.StatusReady
+	if counts[dagruntime.StatusReady.String()] > 0 {
+		return dagruntime.StatusReady.String()
 	}
-	if counts[dagruntime.StatusPending] > 0 {
-		return dagruntime.StatusPending
+	if counts[dagruntime.StatusPending.String()] > 0 {
+		return dagruntime.StatusPending.String()
 	}
-	return dagruntime.StatusPending
+	return dagruntime.StatusPending.String()
 }
 
 // resolveAnalysisIsCache 兼容 Python nextflow.is_cache：Go 侧持久化在 request_param.is_cache，

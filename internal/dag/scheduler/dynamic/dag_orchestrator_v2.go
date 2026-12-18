@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/trace"
 	"github.com/biox-dev/gobrave/internal/event"
 	"github.com/biox-dev/gobrave/internal/logger"
@@ -679,7 +679,7 @@ func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *
 		// run apart from one inherited from a previous run.
 		plan.markAttempted(node.NodeID)
 		o.trace(analysisID, nodeRecord(trace.LevelInfo, traceEventNodeSubmit, node).
-			Set(trace.ColumnStatus, dagruntime.StatusSubmitted))
+			Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()))
 		if o.bus != nil {
 			o.bus.Publish(dagruntime.RuntimeEvent{
 				Name:           dagruntime.EventNodeSubmitted,
@@ -693,7 +693,7 @@ func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *
 			// ctx was cancelled while handing the node over. It stays claimed
 			// (submitted) and is rolled back by prepareNodesForResume on a later start.
 			o.trace(analysisID, nodeRecord(trace.LevelWarn, traceEventSubmitCancelled, node).
-				Set(trace.ColumnStatus, dagruntime.StatusSubmitted).
+				Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()).
 				Set(trace.ColumnError, "cancelled before the node reached a worker"))
 			return nil
 		}
@@ -895,7 +895,7 @@ func (o *dynamicDagOrchestratorV2) markNodeAborted(ctx context.Context, node *ty
 		return err
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeAbort, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSkipped).
+		Set(trace.ColumnStatus, dagruntime.StatusSkipped.String()).
 		Set(trace.ColumnError, dynamicAbortReason))
 	node.Status = dagruntime.StatusSkipped
 	node.ErrorMessage = dynamicAbortReason
@@ -910,7 +910,7 @@ func (o *dynamicDagOrchestratorV2) materializePlannedNode(
 	plan *dynamicExecutionPlan,
 	state *dynamicState,
 	nodeID string,
-	status string,
+	status types.AnalysisNodeStatus,
 	errorMessage string,
 ) (*types.AnalysisNode, error) {
 	planned, ok := plan.nodes[nodeID]
@@ -939,7 +939,7 @@ func (o *dynamicDagOrchestratorV2) materializePlannedNode(
 	// state (skipped) never reaches a claim, so this row is the only evidence it
 	// was ever considered.
 	o.trace(analysis.ID, nodeRecord(nodeEventLevel(status), traceEventNodeCreate, node).
-		Set(trace.ColumnStatus, status))
+		Set(trace.ColumnStatus, status.String()))
 	return node, nil
 }
 
@@ -958,7 +958,7 @@ func (o *dynamicDagOrchestratorV2) demoteNodeToPending(ctx context.Context, node
 		return err
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeDemote, node).
-		Set(trace.ColumnStatus, dagruntime.StatusPending).
+		Set(trace.ColumnStatus, dagruntime.StatusPending.String()).
 		Set(trace.ColumnRerunReason, "upstream not satisfied"))
 	node.Status = dagruntime.StatusPending
 	return nil
@@ -1068,7 +1068,7 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		return err
 	}
 	o.trace(existing.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeRerun, existing).
-		Set(trace.ColumnStatus, dagruntime.StatusReady).
+		Set(trace.ColumnStatus, dagruntime.StatusReady.String()).
 		Set(trace.ColumnRerunReason, rerunReason))
 	applyRerunToNode(existing, probe, rerunReason)
 	return nil
@@ -1217,7 +1217,7 @@ func isSuccessNode(node *types.AnalysisNode) bool {
 	if node == nil {
 		return false
 	}
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	if status == dagruntime.StatusReady && node.CacheHit {
 		return true
 	}
@@ -1225,11 +1225,11 @@ func isSuccessNode(node *types.AnalysisNode) bool {
 }
 
 // normaliseNodeStatus lowercases and trims a persisted node status.
-func normaliseNodeStatus(node *types.AnalysisNode) string {
+func normaliseNodeStatus(node *types.AnalysisNode) types.AnalysisNodeStatus {
 	if node == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(node.Status))
+	return node.Status.Canonical()
 }
 
 // dynamicToMapSlice converts mixed JSON-decoded list values into []map[string]any.

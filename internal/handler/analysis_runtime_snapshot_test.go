@@ -44,7 +44,7 @@ func TestAnnotateWorkflowVisRuntimeMatchesScatterNodes(t *testing.T) {
 	if align1.Total != 2 {
 		t.Fatalf("align_1 total = %d, want 2 (base + scatter job)", align1.Total)
 	}
-	if align1.Status != dagruntime.StatusRunning {
+	if align1.Status != dagruntime.StatusRunning.String() {
 		t.Fatalf("align_1 status = %q, want running", align1.Status)
 	}
 	if align1.CompletedCount != 1 || align1.RunningCount != 1 {
@@ -62,7 +62,7 @@ func TestBuildWorkflowNodeRuntimeAggregatesCached(t *testing.T) {
 		{NodeID: "a", Status: dagruntime.StatusCached},
 		{NodeID: "b", Status: dagruntime.StatusCached},
 	}, nil)
-	if runtime.Status != dagruntime.StatusCached {
+	if runtime.Status != dagruntime.StatusCached.String() {
 		t.Fatalf("status = %q, want cached", runtime.Status)
 	}
 	if runtime.CompletedCount != 2 {

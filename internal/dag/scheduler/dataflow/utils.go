@@ -10,19 +10,8 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-func resumeNodeStatusForRestart(status string, hasContainer bool) (string, bool) {
-	status = strings.TrimSpace(strings.ToLower(status))
-	switch status {
-	case dagruntime.StatusSubmitted:
-		return dagruntime.StatusReady, true
-	case dagruntime.StatusRunning:
-		if hasContainer {
-			return "", false
-		}
-		return dagruntime.StatusReady, true
-	default:
-		return "", false
-	}
+func resumeNodeStatusForRestart(status types.AnalysisNodeStatus, hasContainer bool) (types.AnalysisNodeStatus, bool) {
+	return dagruntime.ResumeNodeStatusForRestart(status, hasContainer)
 }
 
 func dynamicToJSONMap(v any) types.JSONMap {

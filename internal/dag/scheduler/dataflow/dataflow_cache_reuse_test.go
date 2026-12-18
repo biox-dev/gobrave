@@ -51,7 +51,9 @@ func (r *stubCacheRepoV3) UpdateAnalysisNodeByAnalysisNodeID(_ context.Context, 
 
 func applyNodeUpdatesV3(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["status"]; ok {
-		node.Status, _ = value.(string)
+		if s, ok := value.(string); ok {
+			node.Status = types.AnalysisNodeStatus(s)
+		}
 	}
 	if value, ok := values["cache_hit"]; ok {
 		node.CacheHit, _ = value.(bool)

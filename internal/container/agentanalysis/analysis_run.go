@@ -11,8 +11,8 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/analysisform"
-	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/scheduler"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -468,7 +468,7 @@ func (m *analysisManager) brief(ctx context.Context, analysis *types.AnalysisWor
 			if node == nil {
 				continue
 			}
-			status := strings.TrimSpace(node.Status)
+			status := strings.TrimSpace(node.Status.String())
 			if status == "" {
 				status = "unknown"
 			}

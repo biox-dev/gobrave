@@ -194,43 +194,43 @@ func (n *DagRuntimeEventNotifier) resolveAnalysisNodeID(ctx context.Context, run
 }
 
 func (n *DagRuntimeEventNotifier) resolveNodeRealtimeStatusAndMethod(runtimeEvent RuntimeEvent) (string, string) {
-	payloadStatus := strings.TrimSpace(strings.ToLower(n.payloadString(runtimeEvent, "status")))
+	payloadStatus := types.AnalysisNodeStatus(strings.TrimSpace(strings.ToLower(n.payloadString(runtimeEvent, "status"))))
 
 	switch runtimeEvent.Name {
 	case EventNodeSubmitted:
 		if payloadStatus == "" {
-			payloadStatus = StatusSubmitted
+			payloadStatus = types.AnalysisNodeStatusSubmitted
 		}
-		return payloadStatus, "analysisSubmitted"
+		return payloadStatus.String(), "analysisSubmitted"
 	case EventNodeRunning:
 		if payloadStatus == "" {
-			payloadStatus = StatusRunning
+			payloadStatus = types.AnalysisNodeStatusRunning
 		}
-		return payloadStatus, "analysisStarted"
+		return payloadStatus.String(), "analysisStarted"
 	case EventNodeFailed:
 		if payloadStatus == "" {
-			payloadStatus = StatusFailed
+			payloadStatus = types.AnalysisNodeStatusFailed
 		}
-		return payloadStatus, "analysisDone"
+		return payloadStatus.String(), "analysisDone"
 	case EventNodeCompleted:
 		if payloadStatus == "" {
-			payloadStatus = StatusDone
+			payloadStatus = types.AnalysisNodeStatusDone
 		}
-		return payloadStatus, "analysisDone"
+		return payloadStatus.String(), "analysisDone"
 	case EventNodeStateChange:
 		if payloadStatus == "" {
-			payloadStatus = StatusRunning
+			payloadStatus = types.AnalysisNodeStatusRunning
 		}
 		switch payloadStatus {
-		case StatusDone, StatusFailed, StatusStopped, StatusSkipped, StatusCached:
-			return payloadStatus, "analysisDone"
-		case StatusSubmitted:
-			return payloadStatus, "analysisSubmitted"
+		case types.AnalysisNodeStatusDone, types.AnalysisNodeStatusFailed, types.AnalysisNodeStatusStopped, types.AnalysisNodeStatusSkipped, types.AnalysisNodeStatusCached:
+			return payloadStatus.String(), "analysisDone"
+		case types.AnalysisNodeStatusSubmitted:
+			return payloadStatus.String(), "analysisSubmitted"
 		default:
-			return payloadStatus, "analysisStarted"
+			return payloadStatus.String(), "analysisStarted"
 		}
 	default:
-		return StatusRunning, "analysisStarted"
+		return types.AnalysisNodeStatusRunning.String(), "analysisStarted"
 	}
 }
 

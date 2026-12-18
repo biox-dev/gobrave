@@ -77,7 +77,7 @@ func (s *NodeStopSweeper) StopActiveNodes(ctx context.Context, analysisID int64,
 		if node == nil || strings.TrimSpace(node.AnalysisNodeID) == "" {
 			continue
 		}
-		status := strings.ToLower(strings.TrimSpace(node.Status))
+		status := node.Status.Canonical()
 		if status != StatusRunning && status != StatusSubmitted {
 			continue
 		}
@@ -124,7 +124,7 @@ func (s *NodeStopSweeper) MarkNodesStopped(ctx context.Context, analysisID int64
 		if node == nil || strings.TrimSpace(node.AnalysisNodeID) == "" {
 			continue
 		}
-		if IsTerminalStatus(node.Status) {
+		if IsTerminalStatus(node.Status.Canonical()) {
 			continue
 		}
 		durationSeconds := int64(0)

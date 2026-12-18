@@ -105,8 +105,8 @@ func nodeRecord(level string, event string, node *types.AnalysisNode) *trace.Rec
 }
 
 // nodeEventLevel rates a node transition: a skipped node is worth noticing.
-func nodeEventLevel(status string) string {
-	if normaliseStatus(status) == dagruntime.StatusSkipped {
+func nodeEventLevel(status types.AnalysisNodeStatus) string {
+	if status.Canonical() == dagruntime.StatusSkipped {
 		return trace.LevelWarn
 	}
 	return trace.LevelInfo
@@ -160,7 +160,7 @@ func (o *Orchestrator) traceNodeEvent(ctx context.Context, analysisID int64, evt
 
 	status := strings.TrimSpace(toString(evt.Payload["status"]))
 	if status == "" {
-		status = node.Status
+		status = node.Status.String()
 	}
 	errorMessage := strings.TrimSpace(toString(evt.Payload["error"]))
 	if errorMessage == "" {
@@ -178,7 +178,7 @@ func (o *Orchestrator) NodeCreated(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(nodeEventLevel(node.Status), traceEventNodeCreate, node).
-		Set(trace.ColumnStatus, node.Status))
+		Set(trace.ColumnStatus, node.Status.String()))
 }
 
 // NodeDemoted implements ReconcileObserver.
@@ -187,7 +187,7 @@ func (o *Orchestrator) NodeDemoted(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeDemote, node).
-		Set(trace.ColumnStatus, dagruntime.StatusPending).
+		Set(trace.ColumnStatus, dagruntime.StatusPending.String()).
 		Set(trace.ColumnRerunReason, "upstream not satisfied"))
 }
 
@@ -197,7 +197,7 @@ func (o *Orchestrator) NodeRerun(node *types.AnalysisNode, reason string) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeRerun, node).
-		Set(trace.ColumnStatus, dagruntime.StatusReady).
+		Set(trace.ColumnStatus, dagruntime.StatusReady.String()).
 		Set(trace.ColumnRerunReason, reason))
 }
 
@@ -207,18 +207,18 @@ func (o *Orchestrator) NodeAborted(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeAbort, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSkipped).
+		Set(trace.ColumnStatus, dagruntime.StatusSkipped.String()).
 		Set(trace.ColumnError, abortReason))
 }
 
 // traceResumeReset records a node rolled back by crash recovery.
-func (o *Orchestrator) traceResumeReset(node *types.AnalysisNode, fromStatus, toStatus string) {
+func (o *Orchestrator) traceResumeReset(node *types.AnalysisNode, fromStatus, toStatus types.AnalysisNodeStatus) {
 	if node == nil {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeResumeReset, node).
-		Set(trace.ColumnStatus, toStatus).
-		Set(trace.ColumnRerunReason, "reset from "+strings.TrimSpace(fromStatus)+" after crash recovery"))
+		Set(trace.ColumnStatus, toStatus.String()).
+		Set(trace.ColumnRerunReason, "reset from "+fromStatus.String()+" after crash recovery"))
 }
 
 // traceCacheReset records that the persisted graph was cleared for rerun_all.
@@ -233,7 +233,7 @@ func (o *Orchestrator) traceNodeSubmit(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeSubmit, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSubmitted))
+		Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()))
 }
 
 // traceSubmitCancelled records a claim that was cancelled before reaching a worker.
@@ -242,6 +242,6 @@ func (o *Orchestrator) traceSubmitCancelled(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventSubmitCancelled, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSubmitted).
+		Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()).
 		Set(trace.ColumnError, "cancelled before the node reached a worker"))
 }

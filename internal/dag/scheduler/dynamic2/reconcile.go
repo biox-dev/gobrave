@@ -131,7 +131,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 		// persisted status, so leaving it ready would let it overtake the
 		// ancestor it consumes.
 		if current != nil &&
-			normaliseStatus(current.Status) == dagruntime.StatusReady &&
+			current.Status.Canonical() == dagruntime.StatusReady &&
 			!current.CacheHit &&
 			!state.canRun(nodeID) {
 			if err := r.demoteNodeToPending(ctx, state, current); err != nil {
@@ -167,7 +167,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 			continue
 		}
 
-		switch normaliseStatus(current.Status) {
+		switch current.Status.Canonical() {
 		case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
 			// The runtime owns this node.
 			continue
@@ -222,7 +222,7 @@ func (r *Reconciler) abortRemaining(ctx context.Context, state *passState) error
 			continue
 		}
 
-		switch normaliseStatus(current.Status) {
+		switch current.Status.Canonical() {
 		case dagruntime.StatusPending:
 			if err := r.markNodeAborted(ctx, state, current); err != nil {
 				return err
@@ -258,7 +258,7 @@ func (r *Reconciler) materialize(
 	ctx context.Context,
 	state *passState,
 	spec *NodeSpec,
-	status string,
+	status types.AnalysisNodeStatus,
 	errorMessage string,
 ) (*types.AnalysisNode, error) {
 	scriptID, err := r.resolveScriptPK(ctx, spec)

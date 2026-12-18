@@ -349,7 +349,7 @@ func (h *AnalysisHandler) GetAnalysisNodesFingerprint(c *gin.Context) {
 			AnalysisNodeID: strconv.FormatInt(node.ID, 10),
 			NodeID:         node.NodeID,
 			Name:           node.Name,
-			Status:         node.Status,
+			Status:         node.Status.String(),
 			DBScriptMD5:    node.ScriptMD5,
 			DBParamsMD5:    node.ParamsMD5,
 			DBIOSchemaMD5:  node.IOSchemaMD5,

@@ -100,7 +100,7 @@ func (b *projectResourceBrowser) analysisBrief(ctx context.Context, analysis *ty
 			if node == nil {
 				continue
 			}
-			status := strings.TrimSpace(node.Status)
+			status := strings.TrimSpace(node.Status.String())
 			if status == "" {
 				status = "unknown"
 			}
@@ -286,7 +286,7 @@ func (b *projectResourceBrowser) analysisNodeSummary(ctx context.Context, cache 
 		SampleID:          node.SampleID,
 		ScriptName:        node.ScriptName,
 		AnalysisRunID:     node.AnalysisID,
-		Status:            node.Status,
+		Status:            node.Status.String(),
 		ExitCode:          node.ExitCode,
 		StartedAt:         startedAt,
 		FinishedAt:        finishedAt,
@@ -342,7 +342,7 @@ func filterNodeList(nodes []*types.AnalysisNode, keyword, status string) []*type
 		if node == nil {
 			continue
 		}
-		if status != "" && !strings.EqualFold(strings.TrimSpace(node.Status), status) {
+		if status != "" && !strings.EqualFold(node.Status.Normalized(), status) {
 			continue
 		}
 		if lowerKeyword != "" && !nodeMatchesKeyword(node, lowerKeyword) {
@@ -363,7 +363,7 @@ func filterNodeStatus(nodes []*types.AnalysisNode, status string) []*types.Analy
 		if node == nil {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(node.Status), status) {
+		if strings.EqualFold(node.Status.Normalized(), status) {
 			out = append(out, node)
 		}
 	}

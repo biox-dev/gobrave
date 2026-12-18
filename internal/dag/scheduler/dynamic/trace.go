@@ -143,8 +143,8 @@ func nodeRecord(level string, event string, node *types.AnalysisNode) *trace.Rec
 
 // nodeEventLevel rates a node transition: a skipped node is worth noticing (the
 // run deliberately did not execute it), everything else is routine scheduling.
-func nodeEventLevel(status string) string {
-	if status == dagruntime.StatusSkipped {
+func nodeEventLevel(status types.AnalysisNodeStatus) string {
+	if status.Canonical() == dagruntime.StatusSkipped {
 		return trace.LevelWarn
 	}
 	return trace.LevelInfo
@@ -226,7 +226,7 @@ func (o *dynamicDagOrchestratorV2) traceNodeEvent(ctx context.Context, analysisI
 	if status == "" {
 		// A running transition and the dispatcher's failure path carry no status in
 		// the payload; the persisted row is the authoritative value.
-		status = node.Status
+		status = node.Status.String()
 	}
 	errorMessage := strings.TrimSpace(dynamicToString(evt.Payload["error"]))
 	if errorMessage == "" {

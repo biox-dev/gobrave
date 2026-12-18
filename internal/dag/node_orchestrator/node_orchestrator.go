@@ -3,7 +3,6 @@ package nodeorchestrator
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/config"
@@ -106,7 +105,7 @@ func (o *nodeOrchestrator) StartAsync(ctx context.Context, analysisNodeID int64)
 		return fmt.Errorf("analysis node not found")
 	}
 
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	shouldPublishSubmitted := false
 	switch status {
 	case dagruntime.StatusRunning, dagruntime.StatusDone, dagruntime.StatusFailed, dagruntime.StatusSkipped, dagruntime.StatusCached:
@@ -179,7 +178,7 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 		return fmt.Errorf("analysis node not found")
 	}
 
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	if status == dagruntime.StatusStopping {
 		return nil
 	}

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/config"
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/logger"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -395,19 +394,19 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 			analysisNodeID = "node-" + uuid.NewString()
 		}
 
-		status := fallbackString(toString(row["status"]), dagruntime.StatusPending)
+		status := types.AnalysisNodeStatus(fallbackString(toString(row["status"]), types.AnalysisNodeStatusPending.String()))
 		cacheHit := toBool(row["cache_hit"])
 
 		if useCache {
 			if existing != nil && shouldKeepNodeStatusForCache(existing.Status) {
-				status = strings.TrimSpace(existing.Status)
+				status = existing.Status.Canonical()
 				cacheHit = true
 			} else {
-				status = dagruntime.StatusPending
+				status = types.AnalysisNodeStatusPending
 				cacheHit = false
 			}
 		} else {
-			status = dagruntime.StatusPending
+			status = types.AnalysisNodeStatusPending
 			cacheHit = false
 		}
 		scriptID := toString(row["script_id"])
@@ -456,8 +455,8 @@ func (s *analysisService) persistDagRuntime(ctx context.Context, repo interfaces
 		if err := os.MkdirAll(outputDir, 0o755); err != nil {
 			return err
 		}
-		if strings.TrimSpace(node.Status) == "" {
-			node.Status = dagruntime.StatusPending
+		if node.Status.Canonical() == "" {
+			node.Status = types.AnalysisNodeStatusPending
 		}
 		nodes = append(nodes, node)
 	}
@@ -674,10 +673,9 @@ func parseJSONSlice(raw []byte) types.JSONSlice {
 	return out
 }
 
-func shouldKeepNodeStatusForCache(status string) bool {
-	normalized := strings.TrimSpace(strings.ToLower(status))
-	switch normalized {
-	case dagruntime.StatusReady, dagruntime.StatusDone, dagruntime.StatusCached:
+func shouldKeepNodeStatusForCache(status types.AnalysisNodeStatus) bool {
+	switch status.Canonical() {
+	case types.AnalysisNodeStatusReady, types.AnalysisNodeStatusDone, types.AnalysisNodeStatusCached:
 		return true
 	default:
 		return false

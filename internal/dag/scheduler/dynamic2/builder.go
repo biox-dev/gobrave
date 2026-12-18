@@ -37,7 +37,7 @@ type MaterializeRequest struct {
 	// ScriptID is the pipeline_components primary key resolved from
 	// Spec.ScriptID (the compiler emitted component id).
 	ScriptID     int64
-	Status       string
+	Status       types.AnalysisNodeStatus
 	ErrorMessage string
 	Incoming     []*EdgeSpec
 	Upstream     map[string]*types.AnalysisNode

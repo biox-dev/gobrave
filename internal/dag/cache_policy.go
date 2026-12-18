@@ -250,11 +250,11 @@ func rerunWhenNotReusable(node *types.AnalysisNode) (CacheDecision, bool) {
 }
 
 // normaliseNodeStatus lowercases and trims a persisted node status.
-func normaliseNodeStatus(node *types.AnalysisNode) string {
+func normaliseNodeStatus(node *types.AnalysisNode) types.AnalysisNodeStatus {
 	if node == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(node.Status))
+	return node.Status.Canonical()
 }
 
 // sameFingerprint compares two MD5 digests tolerantly (blank equals blank).

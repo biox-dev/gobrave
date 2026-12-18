@@ -58,10 +58,10 @@ func (r *stubAnalysisRepo) ClaimNextReadyNode(_ context.Context, analysisID int6
 		if node.AnalysisID != analysisID {
 			continue
 		}
-		if normaliseStatus(node.Status) != fromStatus || node.CacheHit {
+		if node.Status.Normalized() != fromStatus || node.CacheHit {
 			continue
 		}
-		node.Status = toStatus
+		node.Status = types.AnalysisNodeStatus(toStatus)
 		return node, nil
 	}
 	return nil, nil
@@ -98,7 +98,9 @@ func (r *stubAnalysisRepo) UpdateAnalysisByID(_ context.Context, _ int64, _ map[
 
 func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["status"]; ok {
-		node.Status, _ = value.(string)
+		if s, ok := value.(string); ok {
+			node.Status = types.AnalysisNodeStatus(s)
+		}
 	}
 	if value, ok := values["cache_hit"]; ok {
 		node.CacheHit, _ = value.(bool)
@@ -246,10 +248,10 @@ func failedNode(nodeID string) *types.AnalysisNode {
 	}
 }
 
-func nodeStatuses(nodes []*types.AnalysisNode) map[string]string {
-	statuses := make(map[string]string, len(nodes))
+func nodeStatuses(nodes []*types.AnalysisNode) map[string]types.AnalysisNodeStatus {
+	statuses := make(map[string]types.AnalysisNodeStatus, len(nodes))
 	for _, node := range nodes {
-		statuses[node.NodeID] = normaliseStatus(node.Status)
+		statuses[node.NodeID] = node.Status.Canonical()
 	}
 	return statuses
 }
@@ -261,12 +263,12 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 	cases := []struct {
 		name      string
 		persisted []*types.AnalysisNode
-		want      map[string]string
+		want      map[string]types.AnalysisNodeStatus
 	}{
 		{
 			name:      "never materialized templates become skipped",
 			persisted: []*types.AnalysisNode{failedNode("a")},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusSkipped,
 				"c": dagruntime.StatusSkipped,
@@ -279,7 +281,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
 				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusPending},
 			},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusSkipped,
 				"c": dagruntime.StatusSkipped,
@@ -291,7 +293,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				failedNode("a"),
 				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady, CacheHit: true},
 			},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusReady,
 				"c": dagruntime.StatusSkipped,

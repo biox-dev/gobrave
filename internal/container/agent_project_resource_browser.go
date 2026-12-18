@@ -643,7 +643,7 @@ func (b *projectResourceBrowser) GetAnalysisByID(ctx context.Context, projectID 
 			if node == nil {
 				continue
 			}
-			status := strings.TrimSpace(node.Status)
+			status := strings.TrimSpace(node.Status.String())
 			if status == "" {
 				status = "unknown"
 			}

@@ -69,12 +69,12 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 	cases := []struct {
 		name      string
 		persisted []*types.AnalysisNode
-		want      map[string]string
+		want      map[string]types.AnalysisNodeStatus
 	}{
 		{
 			name:      "never materialized templates become skipped",
 			persisted: []*types.AnalysisNode{failedThisRun("a")},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusSkipped,
 				"c": dagruntime.StatusSkipped,
@@ -87,7 +87,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
 				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusPending},
 			},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusSkipped,
 				"c": dagruntime.StatusSkipped,
@@ -99,7 +99,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				failedThisRun("a"),
 				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady, CacheHit: true},
 			},
-			want: map[string]string{
+			want: map[string]types.AnalysisNodeStatus{
 				"a": dagruntime.StatusFailed,
 				"b": dagruntime.StatusReady,
 				"c": dagruntime.StatusSkipped,

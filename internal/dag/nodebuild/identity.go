@@ -85,7 +85,7 @@ func isReusable(node *types.AnalysisNode) bool {
 	if node == nil {
 		return false
 	}
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	if status == dagruntime.StatusReady && node.CacheHit {
 		return true
 	}

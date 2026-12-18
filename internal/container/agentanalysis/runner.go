@@ -121,7 +121,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	if node.Status == dag.StatusRunning || node.Status == dag.StatusSubmitted || node.Status == dag.StatusStopping {
 		return runtimecontext.AnalysisNodeRunResult{
 			NodeID:       nodeID,
-			Status:       node.Status,
+			Status:       node.Status.String(),
 			Log:          readAnalysisNodeLog(node.LogFile(), r.maxLogBytes),
 			WorkspaceDir: node.Dir(),
 			CommandPath:  node.CommandFile(),
@@ -416,14 +416,14 @@ func (r *analysisNodeRunner) waitForCompletion(ctx context.Context, node *types.
 			if v := strings.TrimSpace(node.ParamsFile()); v != "" {
 				paramsPath = v
 			}
-			status := strings.ToLower(strings.TrimSpace(node.Status))
+			status := node.Status.Normalized()
 			if isAnalysisNodeTerminal(status) {
 				log := readAnalysisNodeLog(logPath, r.maxLogBytes)
 				success := isAnalysisNodeSuccess(status)
 				result := runtimecontext.AnalysisNodeRunResult{
 					NodeID:       nodeID,
 					ScriptID:     node.ScriptID,
-					Status:       node.Status,
+					Status:       node.Status.String(),
 					Log:          log,
 					Success:      success,
 					WorkspaceDir: node.Dir(),

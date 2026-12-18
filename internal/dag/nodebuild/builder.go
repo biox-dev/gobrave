@@ -70,7 +70,7 @@ type MaterializeRequest struct {
 	// Spec is the compiled process template.
 	Spec *Spec
 	// Status is the initial node status.
-	Status string
+	Status types.AnalysisNodeStatus
 	// ErrorMessage explains a non-ready initial status (for example skipped).
 	ErrorMessage string
 	// CreationSource overrides the default creation_source marker.
@@ -167,7 +167,7 @@ func Materialize(req MaterializeRequest) (*types.AnalysisNode, error) {
 		ResolvedOutputs:        cloneJSONMap(req.Spec.ResolvedOutputs),
 		RequestParam:           requestParam,
 		InputHash:              inputHash,
-		Status:                 strings.TrimSpace(req.Status),
+		Status:                 req.Status.Canonical(),
 		Retry:                  req.Spec.Retry,
 		MaxRetry:               req.Spec.MaxRetry,
 		CacheHit:               false,
@@ -390,7 +390,7 @@ func IsSuccessNode(node *types.AnalysisNode) bool {
 	if node == nil {
 		return false
 	}
-	status := strings.ToLower(strings.TrimSpace(node.Status))
+	status := node.Status.Canonical()
 	if status == dagruntime.StatusReady && node.CacheHit {
 		return true
 	}

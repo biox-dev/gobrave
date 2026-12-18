@@ -49,7 +49,9 @@ func (r *stubAnalysisRepo) CreateAnalysisNodes(_ context.Context, items []*types
 
 func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["status"]; ok {
-		node.Status, _ = value.(string)
+		if s, ok := value.(string); ok {
+			node.Status = types.AnalysisNodeStatus(s)
+		}
 	}
 	if value, ok := values["cache_hit"]; ok {
 		node.CacheHit, _ = value.(bool)
@@ -159,10 +161,10 @@ func completeNode(repo *stubAnalysisRepo, nodeID string) {
 	}
 }
 
-func nodeStatuses(repo *stubAnalysisRepo) map[string]string {
-	statuses := make(map[string]string, len(repo.nodes))
+func nodeStatuses(repo *stubAnalysisRepo) map[string]types.AnalysisNodeStatus {
+	statuses := make(map[string]types.AnalysisNodeStatus, len(repo.nodes))
 	for _, node := range repo.nodes {
-		statuses[node.NodeID] = node.Status
+		statuses[node.NodeID] = node.Status.Canonical()
 	}
 	return statuses
 }
