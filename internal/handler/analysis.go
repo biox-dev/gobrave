@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/analysisform"
-	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/config"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	scheduler "github.com/biox-dev/gobrave/internal/dag/scheduler"
 	"github.com/biox-dev/gobrave/internal/errors"
@@ -52,11 +52,13 @@ type AnalysisHandler struct {
 }
 
 type EditParamsV2Response struct {
-	Name           string                 `json:"name"`
-	CacheType      int                    `json:"cache_type"`
-	AnalysisID     string                 `json:"analysis_id"`
-	WorkflowID     int64                  `json:"workflow_id,string"`
-	Status         string                 `json:"status"`
+	Name       string `json:"name"`
+	CacheType  int    `json:"cache_type"`
+	AnalysisID string `json:"analysis_id"`
+	WorkflowID int64  `json:"workflow_id,string"`
+	Status     string `json:"status"`
+	// SchedulerMode 是持久化的 analysis.scheduler_mode，用于前端回填当前调度器。
+	SchedulerMode  string                 `json:"scheduler_mode"`
 	RequestParam   map[string]interface{} `json:"request_param"`
 	AnalysisResult map[string]interface{} `json:"analysis_result"`
 	FormJSON       []interface{}          `json:"formJson"`
@@ -1351,6 +1353,7 @@ func (h *AnalysisHandler) EditParamsV2(c *gin.Context) {
 		AnalysisID:     analysisItem.AnalysisID,
 		WorkflowID:     analysisItem.WorkflowID,
 		Status:         analysisItem.JobStatus,
+		SchedulerMode:  analysisItem.SchedulerMode,
 		RequestParam:   requestParam,
 		AnalysisResult: analysisResult,
 		FormJSON:       formJSONWrap,
