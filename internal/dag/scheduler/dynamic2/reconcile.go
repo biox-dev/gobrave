@@ -403,10 +403,106 @@ func (r *Reconciler) markReadyForRerun(
 
 	applyRerunToNode(existing, probe, reason)
 	if state != nil {
+		if err := r.invalidateReusableDownstream(ctx, state, existing.NodeID, reason); err != nil {
+			return err
+		}
 		state.invalidate()
 	}
 	if r.observer != nil {
 		r.observer.NodeRerun(existing, reason)
+	}
+	return nil
+}
+
+// invalidateReusableDownstream resets every transitive dependant that still
+// holds a reusable result to pending, clearing its cache-hit flag and produced
+// outputs.
+//
+// A rerun of an upstream node can change the contents of its outputs even when
+// their paths stay the same, so a downstream cache lookup based on the paths
+// alone would wrongly reuse a stale result. Resetting the subtree here makes
+// the next reconcile pass re-evaluate each dependant and queue it once its
+// upstream is satisfied again.
+func (r *Reconciler) invalidateReusableDownstream(
+	ctx context.Context,
+	state *passState,
+	sourceNodeID string,
+	cause string,
+) error {
+	if r.graph == nil || state == nil {
+		return nil
+	}
+
+	cause = strings.TrimSpace(cause)
+	if cause == "" {
+		cause = "upstream node rerun"
+	} else {
+		cause = "upstream rerun: " + cause
+	}
+
+	visited := map[string]bool{strings.TrimSpace(sourceNodeID): true}
+	queue := []string{strings.TrimSpace(sourceNodeID)}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		for _, downstreamID := range r.graph.DownstreamNodes(current) {
+			if visited[downstreamID] {
+				continue
+			}
+			visited[downstreamID] = true
+			queue = append(queue, downstreamID)
+
+			node := state.nodes[downstreamID]
+			if node == nil || !isSuccessNode(node) {
+				continue
+			}
+			if err := r.invalidateDownstreamNode(ctx, state, node, cause); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// invalidateDownstreamNode resets one reusable dependant so the cache policy
+// re-evaluates it instead of treating the old result as still valid.
+func (r *Reconciler) invalidateDownstreamNode(
+	ctx context.Context,
+	state *passState,
+	node *types.AnalysisNode,
+	reason string,
+) error {
+	if node == nil || !isValidNodeIdentity(node.AnalysisNodeID) {
+		return nil
+	}
+	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
+		"status":                   dagruntime.StatusPending,
+		"cache_hit":                false,
+		"resolved_outputs":         types.JSONMap{},
+		"output_file_ids":          types.JSONMap{},
+		"output_validation_errors": types.JSONSlice{},
+		"error_message":            "",
+		"exit_code":                0,
+		"duration_seconds":         0,
+		"rerun_reason":             reason,
+	}); err != nil {
+		return fmt.Errorf("invalidate downstream node for upstream rerun failed: %w", err)
+	}
+
+	node.Status = dagruntime.StatusPending
+	node.CacheHit = false
+	node.ResolvedOutputs = types.JSONMap{}
+	node.OutputFileIDs = types.JSONMap{}
+	node.OutputValidationErrors = types.JSONSlice{}
+	node.ErrorMessage = ""
+	node.ExitCode = 0
+	node.DurationSeconds = 0
+	node.RerunReason = reason
+	if state != nil {
+		state.invalidate()
+	}
+	if r.observer != nil {
+		r.observer.NodeDemoted(node)
 	}
 	return nil
 }

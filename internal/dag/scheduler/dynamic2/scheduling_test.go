@@ -3,6 +3,7 @@ package dynamic2
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,6 +114,12 @@ func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	}
 	if value, ok := values["rerun_reason"]; ok {
 		node.RerunReason, _ = value.(string)
+	}
+	if value, ok := values["resolved_outputs"]; ok {
+		node.ResolvedOutputs, _ = value.(types.JSONMap)
+	}
+	if value, ok := values["output_file_ids"]; ok {
+		node.OutputFileIDs, _ = value.(types.JSONMap)
 	}
 	if value, ok := values["error_message"]; ok {
 		if value == nil {
@@ -383,8 +390,8 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 	if statuses["a"] != dagruntime.StatusReady {
 		t.Fatalf("root node a should be queued for rerun, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusDone || statuses["c"] != dagruntime.StatusDone {
-		t.Fatalf("downstream must wait for its upstream rerun, got %v", statuses)
+	if statuses["b"] != dagruntime.StatusPending || statuses["c"] != dagruntime.StatusPending {
+		t.Fatalf("reusable downstream nodes must be invalidated to pending, got %v", statuses)
 	}
 
 	// Complete a: only b is released, c still waits for b.
@@ -396,9 +403,63 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 	if statuses["b"] != dagruntime.StatusReady {
 		t.Fatalf("b should be queued once a completed, got %q", statuses["b"])
 	}
-	if statuses["c"] != dagruntime.StatusDone {
+	if statuses["c"] != dagruntime.StatusPending {
 		t.Fatalf("c must still wait for the rerun of b, got %q", statuses["c"])
 	}
+}
+
+// TestRerunInvalidatesCacheHitDownstreamTransitively pins the other reusable
+// shape: a ready cache hit and its done dependant are both invalidated, and
+// their cache flags and outputs are cleared.
+func TestRerunInvalidatesCacheHitDownstreamTransitively(t *testing.T) {
+	persisted := []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+		{
+			AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7,
+			Status: dagruntime.StatusReady, CacheHit: true,
+			ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b",
+			ResolvedOutputs: types.JSONMap{"out": "b.out"},
+		},
+		{
+			AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7,
+			Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c",
+			ResolvedOutputs: types.JSONMap{"out": "c.out"},
+		},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != dagruntime.StatusReady {
+		t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
+	}
+	for _, nodeID := range []string{"b", "c"} {
+		node := fixture.repo.nodes[indexOfNode(fixture.repo.nodes, nodeID)]
+		if node.Status != dagruntime.StatusPending {
+			t.Fatalf("%s status = %q, want pending", nodeID, node.Status)
+		}
+		if node.CacheHit {
+			t.Fatalf("%s cache_hit should be cleared", nodeID)
+		}
+		if len(node.ResolvedOutputs) != 0 {
+			t.Fatalf("%s stale outputs should be cleared, got %v", nodeID, node.ResolvedOutputs)
+		}
+		if node.RerunReason == "" || !strings.Contains(node.RerunReason, "upstream rerun") {
+			t.Fatalf("%s rerun_reason = %q, want upstream rerun", nodeID, node.RerunReason)
+		}
+	}
+}
+
+func indexOfNode(nodes []*types.AnalysisNode, nodeID string) int {
+	for i, node := range nodes {
+		if node.NodeID == nodeID {
+			return i
+		}
+	}
+	return -1
 }
 
 // TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied pins the
