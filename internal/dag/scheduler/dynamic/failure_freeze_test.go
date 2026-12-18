@@ -48,7 +48,7 @@ func failedThisRun(nodeID string) *types.AnalysisNode {
 		AnalysisNodeID: "node-" + nodeID,
 		NodeID:         nodeID,
 		AnalysisID:     7,
-		Status:         dagruntime.StatusFailed,
+		Status:         types.AnalysisNodeStatusFailed,
 		ErrorMessage:   "container exited with non-zero code (1)",
 	}
 }
@@ -75,34 +75,34 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 			name:      "never materialized templates become skipped",
 			persisted: []*types.AnalysisNode{failedThisRun("a")},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusSkipped,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusSkipped,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 		{
 			name: "materialized but unstarted nodes become skipped",
 			persisted: []*types.AnalysisNode{
 				failedThisRun("a"),
-				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
-				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusPending},
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
+				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusPending},
 			},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusSkipped,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusSkipped,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 		{
 			name: "a ready cache hit keeps its reusable result",
 			persisted: []*types.AnalysisNode{
 				failedThisRun("a"),
-				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady, CacheHit: true},
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady, CacheHit: true},
 			},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusReady,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusReady,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 	}
@@ -126,7 +126,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				}
 			}
 			for _, node := range repo.nodes {
-				if node.Status != dagruntime.StatusSkipped {
+				if node.Status != types.AnalysisNodeStatusSkipped {
 					continue
 				}
 				if node.ErrorMessage != "aborted after node failure" {
@@ -178,10 +178,10 @@ func TestFailureFreezeIsStickyAcrossPasses(t *testing.T) {
 			t.Fatalf("pass %d reconcile failed: %v", pass, err)
 		}
 		statuses := nodeStatuses(repo)
-		if statuses["a"] != dagruntime.StatusFailed {
+		if statuses["a"] != types.AnalysisNodeStatusFailed {
 			t.Fatalf("pass %d re-queued the failed node: %v", pass, statuses)
 		}
-		if statuses["b"] != dagruntime.StatusSkipped || statuses["c"] != dagruntime.StatusSkipped {
+		if statuses["b"] != types.AnalysisNodeStatusSkipped || statuses["c"] != types.AnalysisNodeStatusSkipped {
 			t.Fatalf("pass %d lost the skipped convergence: %v", pass, statuses)
 		}
 	}
@@ -202,7 +202,7 @@ func TestInheritedFailureIsStillRevivable(t *testing.T) {
 		t.Fatal("an inherited failure must not freeze the run")
 	}
 	statuses := nodeStatuses(repo)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("inherited failure should be queued for rerun, got %v", statuses)
 	}
 	if len(repo.nodes) != 1 {

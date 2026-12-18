@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/nodebuild"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -37,7 +36,7 @@ func TestBuildDynamicAnalysisNodeUsesSharedLayoutAndIdentity(t *testing.T) {
 		"downstream_ids":  []any{},
 	}
 
-	node, err := orchestrator.buildDynamicAnalysisNode(context.Background(), &types.Script{ID: 42}, analysis, "align", row, nil, nil, dagruntime.StatusReady, "")
+	node, err := orchestrator.buildDynamicAnalysisNode(context.Background(), &types.Script{ID: 42}, analysis, "align", row, nil, nil, types.AnalysisNodeStatusReady, "")
 	if err != nil {
 		t.Fatalf("buildDynamicAnalysisNode failed: %v", err)
 	}
@@ -68,7 +67,7 @@ func TestBuildCacheProbeIsACopyWithFreshParams(t *testing.T) {
 		ProjectID:      2,
 		AnalysisNodeID: "node-align",
 		NodeID:         "align",
-		Status:         dagruntime.StatusDone,
+		Status:         types.AnalysisNodeStatusDone,
 		ResolvedInputs: types.JSONMap{"threads": 1},
 	}
 	row := map[string]any{

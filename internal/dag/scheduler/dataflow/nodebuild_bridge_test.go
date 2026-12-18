@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/nodebuild"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"
@@ -118,12 +117,12 @@ func TestV3PersistReusesV2MaterializedNode(t *testing.T) {
 	v2Node, err := nodebuild.Materialize(nodebuild.MaterializeRequest{
 		Analysis: analysis,
 		Spec:     &nodebuild.Spec{NodeID: "align", ResolvedInputs: resolved},
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 	})
 	if err != nil {
 		t.Fatalf("V2-style materialize failed: %v", err)
 	}
-	v2Node.Status = dagruntime.StatusDone
+	v2Node.Status = types.AnalysisNodeStatusDone
 
 	repo := &stubAnalysisRepoV3{analysis: analysis, nodes: []*types.AnalysisNode{v2Node}}
 	runtime := &persistentDataflowRuntime{

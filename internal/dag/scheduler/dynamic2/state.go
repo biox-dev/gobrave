@@ -22,7 +22,7 @@ func isSuccessNode(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == dagruntime.StatusReady && node.CacheHit {
+	if status == types.AnalysisNodeStatusReady && node.CacheHit {
 		return true
 	}
 	return dagruntime.IsSuccessStatus(status)
@@ -48,7 +48,7 @@ func isFailedNode(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == "" || status == dagruntime.StatusPending {
+	if status == "" || status == types.AnalysisNodeStatusPending {
 		return false
 	}
 	return dagruntime.IsTerminalStatus(status) && !isSuccessNode(node)
@@ -60,7 +60,7 @@ func isFailedNode(node *types.AnalysisNode) bool {
 // terminal without a reusable result and must block dependants, but they must
 // not freeze a run.
 func hasFailedStatus(node *types.AnalysisNode) bool {
-	return node.Status.Canonical() == dagruntime.StatusFailed
+	return node.Status.Canonical() == types.AnalysisNodeStatusFailed
 }
 
 // runProgress is the only scheduling memory a run keeps outside the database.

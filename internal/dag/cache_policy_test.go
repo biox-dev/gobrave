@@ -47,7 +47,7 @@ func TestCachePolicyRegistryShouldResetGraph(t *testing.T) {
 func TestScriptFingerprintPolicy(t *testing.T) {
 	existing := &types.AnalysisNode{
 		NodeID:      "a1",
-		Status:      StatusDone,
+		Status:      types.AnalysisNodeStatusDone,
 		ScriptMD5:   "aaa",
 		ParamsMD5:   "bbb",
 		IOSchemaMD5: "ccc",
@@ -71,7 +71,7 @@ func TestScriptFingerprintPolicy(t *testing.T) {
 }
 
 func TestScriptAndParamsFingerprintPolicy(t *testing.T) {
-	existing := &types.AnalysisNode{NodeID: "a1", Status: StatusDone, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
+	existing := &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusDone, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
 	policy := ScriptAndParamsFingerprintPolicy{}
 
 	decision := policy.Decide(CacheFacts{Existing: existing, ProbeScriptMD5: "zzz", ProbeParamsMD5: "zzz", ProbeIOSchemaMD5: "ccc"})
@@ -93,7 +93,7 @@ func TestScriptAndParamsFingerprintPolicy(t *testing.T) {
 }
 
 func TestPoliciesRerunNodesWithoutReusableResult(t *testing.T) {
-	statuses := []types.AnalysisNodeStatus{StatusFailed, StatusStopped, StatusSkipped, "", StatusPending}
+	statuses := []types.AnalysisNodeStatus{types.AnalysisNodeStatusFailed, types.AnalysisNodeStatusStopped, types.AnalysisNodeStatusSkipped, "", types.AnalysisNodeStatusPending}
 	for _, status := range statuses {
 		existing := &types.AnalysisNode{NodeID: "a1", Status: status, ScriptMD5: "aaa", ParamsMD5: "bbb", IOSchemaMD5: "ccc"}
 		facts := CacheFacts{Existing: existing, ProbeScriptMD5: "aaa", ProbeParamsMD5: "bbb", ProbeIOSchemaMD5: "ccc"}
@@ -112,11 +112,11 @@ func TestPoliciesRerunNodesWithoutReusableResult(t *testing.T) {
 }
 
 func TestReusePolicyKeepsSuccessfulNodes(t *testing.T) {
-	existing := &types.AnalysisNode{NodeID: "a1", Status: StatusDone}
+	existing := &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusDone}
 	if decision := (ReuseExistingPolicy{}).Decide(CacheFacts{Existing: existing}); decision.Rerun {
 		t.Fatalf("successful node must be reused, got %+v", decision)
 	}
-	existing = &types.AnalysisNode{NodeID: "a1", Status: StatusReady, CacheHit: true}
+	existing = &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusReady, CacheHit: true}
 	if decision := (ReuseExistingPolicy{}).Decide(CacheFacts{Existing: existing}); decision.Rerun {
 		t.Fatalf("cache hit must be reused, got %+v", decision)
 	}
@@ -138,7 +138,7 @@ func TestRerunAllPolicyIsGraphLevelOnly(t *testing.T) {
 	if !policy.ResetsGraph() {
 		t.Fatal("rerun_all must declare its graph reset")
 	}
-	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: StatusDone}}); decision.Rerun {
+	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusDone}}); decision.Rerun {
 		t.Fatalf("a successful node must be reused, got %+v", decision)
 	}
 	if decision := policy.Decide(CacheFacts{}); decision.Rerun {
@@ -146,10 +146,10 @@ func TestRerunAllPolicyIsGraphLevelOnly(t *testing.T) {
 	}
 	// A node without a result must still become runnable again: that is how a demoted or
 	// resumed node is re-dispatched.
-	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: StatusPending}}); !decision.Rerun {
+	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusPending}}); !decision.Rerun {
 		t.Fatalf("a pending node must be rerun, got %+v", decision)
 	}
-	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: StatusFailed}}); !decision.Rerun {
+	if decision := policy.Decide(CacheFacts{Existing: &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusFailed}}); !decision.Rerun {
 		t.Fatalf("a failed node must be rerun, got %+v", decision)
 	}
 }

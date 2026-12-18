@@ -114,13 +114,13 @@ func (r *persistentDataflowRuntime) markNodeSubmitted(ctx context.Context, node 
 	if status == "" {
 		status = types.AnalysisNodeStatusReady
 	}
-	if err := dagruntime.EnsureTransition(status, dagruntime.StatusSubmitted); err != nil {
+	if err := dagruntime.EnsureTransition(status, types.AnalysisNodeStatusSubmitted); err != nil {
 		return err
 	}
-	if err := r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": dagruntime.StatusSubmitted}); err != nil {
+	if err := r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": types.AnalysisNodeStatusSubmitted}); err != nil {
 		return err
 	}
-	node.Status = dagruntime.StatusSubmitted
+	node.Status = types.AnalysisNodeStatusSubmitted
 	return nil
 }
 
@@ -132,10 +132,10 @@ func (r *persistentDataflowRuntime) rollbackSubmittedNodeOnDispatchError(ctx con
 	if err != nil {
 		return err
 	}
-	if node.Status.Canonical() != dagruntime.StatusSubmitted {
+	if node.Status.Canonical() != types.AnalysisNodeStatusSubmitted {
 		return nil
 	}
-	return r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": dagruntime.StatusReady})
+	return r.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": types.AnalysisNodeStatusReady})
 }
 
 func (r *persistentDataflowRuntime) persistAnalysisNode(ctx context.Context, payload *DataflowAnalysisNodePersistParams) (*types.AnalysisNode, bool, error) {

@@ -144,7 +144,7 @@ func nodeRecord(level string, event string, node *types.AnalysisNode) *trace.Rec
 // nodeEventLevel rates a node transition: a skipped node is worth noticing (the
 // run deliberately did not execute it), everything else is routine scheduling.
 func nodeEventLevel(status types.AnalysisNodeStatus) string {
-	if status.Canonical() == dagruntime.StatusSkipped {
+	if status.Canonical() == types.AnalysisNodeStatusSkipped {
 		return trace.LevelWarn
 	}
 	return trace.LevelInfo

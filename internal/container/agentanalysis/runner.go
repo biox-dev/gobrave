@@ -10,7 +10,6 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/analysisform"
 	"github.com/biox-dev/gobrave/internal/config"
-	"github.com/biox-dev/gobrave/internal/dag"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/prepare"
 	"github.com/biox-dev/gobrave/internal/logger"
@@ -118,7 +117,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	}()
 
 	// 防重复提交：节点已在运行中时直接拒绝，避免并发触发。
-	if node.Status == dag.StatusRunning || node.Status == dag.StatusSubmitted || node.Status == dag.StatusStopping {
+	if node.Status == types.AnalysisNodeStatusRunning || node.Status == types.AnalysisNodeStatusSubmitted || node.Status == types.AnalysisNodeStatusStopping {
 		return runtimecontext.AnalysisNodeRunResult{
 			NodeID:       nodeID,
 			Status:       node.Status.String(),
@@ -267,7 +266,7 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 // 校验错误由调用方在参数解析阶段清空，这里只负责运行态字段与状态。
 func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.AnalysisNode, timeout time.Duration) (runtimecontext.AnalysisNodeRunResult, error) {
 	if err := r.analysisSvc.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
-		"status":        dag.StatusReady,
+		"status":        types.AnalysisNodeStatusReady,
 		"cache_hit":     false,
 		"rerun_reason":  "node rerun requested by agent tool",
 		"error_message": "",

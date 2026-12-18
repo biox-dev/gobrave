@@ -6,23 +6,6 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-// 节点状态常量统一由 types.AnalysisNodeStatus 定义，这里只做兼容别名。
-//
-// 新代码请直接使用 types.AnalysisNodeStatus*；历史调用方保留 dag.Status* 名称，
-// 但取值与 types 枚举完全一致，不再维护第二份字面量。
-const (
-	StatusPending   = types.AnalysisNodeStatusPending
-	StatusReady     = types.AnalysisNodeStatusReady
-	StatusSubmitted = types.AnalysisNodeStatusSubmitted
-	StatusRunning   = types.AnalysisNodeStatusRunning
-	StatusStopping  = types.AnalysisNodeStatusStopping
-	StatusStopped   = types.AnalysisNodeStatusStopped
-	StatusDone      = types.AnalysisNodeStatusDone
-	StatusFailed    = types.AnalysisNodeStatusFailed
-	StatusCached    = types.AnalysisNodeStatusCached
-	StatusSkipped   = types.AnalysisNodeStatusSkipped
-)
-
 var terminalStatuses = map[types.AnalysisNodeStatus]struct{}{
 	types.AnalysisNodeStatusStopped: {},
 	types.AnalysisNodeStatusDone:    {},

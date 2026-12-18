@@ -132,9 +132,9 @@ func newRerunOrderingFixture(t *testing.T, mutate func(nodes []*types.AnalysisNo
 	}
 
 	repo := &stubAnalysisRepo{nodes: []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
 	}}
 	if mutate != nil {
 		mutate(repo.nodes)
@@ -155,7 +155,7 @@ func newRerunOrderingFixture(t *testing.T, mutate func(nodes []*types.AnalysisNo
 func completeNode(repo *stubAnalysisRepo, nodeID string) {
 	for _, node := range repo.nodes {
 		if node.NodeID == nodeID {
-			node.Status = dagruntime.StatusDone
+			node.Status = types.AnalysisNodeStatusDone
 			return
 		}
 	}
@@ -181,13 +181,13 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 	}
 
 	statuses := nodeStatuses(repo)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("root node a should be queued for rerun, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusDone {
+	if statuses["b"] != types.AnalysisNodeStatusDone {
 		t.Fatalf("b must still wait for the rerun of a, got %q", statuses["b"])
 	}
-	if statuses["c"] != dagruntime.StatusDone {
+	if statuses["c"] != types.AnalysisNodeStatusDone {
 		t.Fatalf("c must still wait for the rerun of b, got %q", statuses["c"])
 	}
 
@@ -216,10 +216,10 @@ func TestRerunUnlocksOneLayerAtATime(t *testing.T) {
 		t.Fatalf("reconcile after a completed failed: %v", err)
 	}
 	statuses := nodeStatuses(repo)
-	if statuses["b"] != dagruntime.StatusReady {
+	if statuses["b"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("b should be queued once a completed, got %q", statuses["b"])
 	}
-	if statuses["c"] != dagruntime.StatusDone {
+	if statuses["c"] != types.AnalysisNodeStatusDone {
 		t.Fatalf("c must still wait for b, got %q", statuses["c"])
 	}
 
@@ -227,7 +227,7 @@ func TestRerunUnlocksOneLayerAtATime(t *testing.T) {
 	if err := orchestrator.reconcilePlan(ctx, analysis, plan); err != nil {
 		t.Fatalf("reconcile after b completed failed: %v", err)
 	}
-	if statuses = nodeStatuses(repo); statuses["c"] != dagruntime.StatusReady {
+	if statuses = nodeStatuses(repo); statuses["c"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("c should be queued once b completed, got %q", statuses["c"])
 	}
 }
@@ -237,7 +237,7 @@ func TestRerunUnlocksOneLayerAtATime(t *testing.T) {
 // it to pending so it cannot be claimed ahead of the upstream that is about to rerun.
 func TestRerunHoldsBackAlreadyClaimableDownstream(t *testing.T) {
 	orchestrator, repo, plan := newRerunOrderingFixture(t, func(nodes []*types.AnalysisNode) {
-		nodes[1].Status = dagruntime.StatusReady
+		nodes[1].Status = types.AnalysisNodeStatusReady
 		nodes[1].CacheHit = false
 	})
 	analysis := &types.AnalysisWorkflow{ID: 7, ProjectID: 1, CacheType: types.CacheTypeReuseWhenScriptAndParamsUnchanged}
@@ -247,10 +247,10 @@ func TestRerunHoldsBackAlreadyClaimableDownstream(t *testing.T) {
 	}
 
 	statuses := nodeStatuses(repo)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("root node a should be queued for rerun, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusPending {
+	if statuses["b"] != types.AnalysisNodeStatusPending {
 		t.Fatalf("claimable downstream b must be held back to pending, got %q", statuses["b"])
 	}
 }
@@ -268,7 +268,7 @@ func TestDerivedReadinessIsTransitive(t *testing.T) {
 	}
 
 	// Queue the root for a rerun exactly as the reconcile pass would.
-	repo.nodes[0].Status = dagruntime.StatusReady
+	repo.nodes[0].Status = types.AnalysisNodeStatusReady
 	repo.nodes[0].CacheHit = false
 
 	state = newDynamicState(plan, repo.nodes)

@@ -118,7 +118,7 @@ func (r *persistentDataflowRuntime) buildReuseProbe(ctx context.Context, payload
 		)
 		return existing, nil
 	}
-	probe.Status = dagruntime.StatusReady
+	probe.Status = types.AnalysisNodeStatusReady
 	// 目录由 base_dir + 主键推导，探针只用于指纹对比，无需补路径。
 	return probe, nil
 }
@@ -146,7 +146,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 		"output_patterns":          probe.OutputPatterns,
 		"resolved_outputs":         types.JSONMap{},
 		"output_file_ids":          types.JSONMap{},
-		"status":                   dagruntime.StatusReady,
+		"status":                   types.AnalysisNodeStatusReady,
 		"cache_hit":                false,
 		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
@@ -177,7 +177,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 	existing.DurationSeconds = 0
 	existing.OutputValidationErrors = types.JSONSlice{}
 	existing.CacheHit = false
-	existing.Status = dagruntime.StatusReady
+	existing.Status = types.AnalysisNodeStatusReady
 	return nil
 }
 
@@ -185,7 +185,7 @@ func (r *persistentDataflowRuntime) resetExistingNodeForRerun(ctx context.Contex
 // an active dispatch and therefore must not be reset for a rerun.
 func isDataflowInFlightStatus(status types.AnalysisNodeStatus) bool {
 	switch status.Canonical() {
-	case dagruntime.StatusSubmitted, dagruntime.StatusRunning, dagruntime.StatusStopping:
+	case types.AnalysisNodeStatusSubmitted, types.AnalysisNodeStatusRunning, types.AnalysisNodeStatusStopping:
 		return true
 	default:
 		return false

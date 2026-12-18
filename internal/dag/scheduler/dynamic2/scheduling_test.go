@@ -243,7 +243,7 @@ func failedNode(nodeID string) *types.AnalysisNode {
 		AnalysisNodeID: "node-" + nodeID,
 		NodeID:         nodeID,
 		AnalysisID:     7,
-		Status:         dagruntime.StatusFailed,
+		Status:         types.AnalysisNodeStatusFailed,
 		ErrorMessage:   "container exited with non-zero code (1)",
 	}
 }
@@ -269,34 +269,34 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 			name:      "never materialized templates become skipped",
 			persisted: []*types.AnalysisNode{failedNode("a")},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusSkipped,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusSkipped,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 		{
 			name: "materialized but unstarted nodes become skipped",
 			persisted: []*types.AnalysisNode{
 				failedNode("a"),
-				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
-				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusPending},
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
+				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusPending},
 			},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusSkipped,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusSkipped,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 		{
 			name: "a ready cache hit keeps its reusable result",
 			persisted: []*types.AnalysisNode{
 				failedNode("a"),
-				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady, CacheHit: true},
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady, CacheHit: true},
 			},
 			want: map[string]types.AnalysisNodeStatus{
-				"a": dagruntime.StatusFailed,
-				"b": dagruntime.StatusReady,
-				"c": dagruntime.StatusSkipped,
+				"a": types.AnalysisNodeStatusFailed,
+				"b": types.AnalysisNodeStatusReady,
+				"c": types.AnalysisNodeStatusSkipped,
 			},
 		},
 	}
@@ -320,7 +320,7 @@ func TestFailureFreezeConvergesUnstartedNodesToSkipped(t *testing.T) {
 				}
 			}
 			for _, node := range fixture.repo.nodes {
-				if statuses[node.NodeID] != dagruntime.StatusSkipped {
+				if statuses[node.NodeID] != types.AnalysisNodeStatusSkipped {
 					continue
 				}
 				if node.ErrorMessage != abortReason {
@@ -343,10 +343,10 @@ func TestFailureFreezeIsStickyAcrossPasses(t *testing.T) {
 			t.Fatalf("pass %d reconcile failed: %v", pass, err)
 		}
 		statuses := nodeStatuses(fixture.repo.nodes)
-		if statuses["a"] != dagruntime.StatusFailed {
+		if statuses["a"] != types.AnalysisNodeStatusFailed {
 			t.Fatalf("pass %d re-queued the failed node: %v", pass, statuses)
 		}
-		if statuses["b"] != dagruntime.StatusSkipped || statuses["c"] != dagruntime.StatusSkipped {
+		if statuses["b"] != types.AnalysisNodeStatusSkipped || statuses["c"] != types.AnalysisNodeStatusSkipped {
 			t.Fatalf("pass %d lost the skipped convergence: %v", pass, statuses)
 		}
 	}
@@ -365,7 +365,7 @@ func TestInheritedFailureIsRevivable(t *testing.T) {
 		t.Fatal("an inherited failure must not freeze the run")
 	}
 	statuses := nodeStatuses(fixture.repo.nodes)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("inherited failure should be queued for rerun, got %v", statuses)
 	}
 	if len(fixture.repo.nodes) != 1 {
@@ -378,9 +378,9 @@ func TestInheritedFailureIsRevivable(t *testing.T) {
 // becomes ready until each layer completes.
 func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 	persisted := []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
-		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b", ResolvedInputs: types.JSONMap{"p": "old"}},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c", ResolvedInputs: types.JSONMap{"p": "old"}},
 	}
 	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
 	ctx := context.Background()
@@ -389,23 +389,23 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 		t.Fatalf("initial reconcile failed: %v", err)
 	}
 	statuses := nodeStatuses(fixture.repo.nodes)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("root node a should be queued for rerun, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusPending || statuses["c"] != dagruntime.StatusPending {
+	if statuses["b"] != types.AnalysisNodeStatusPending || statuses["c"] != types.AnalysisNodeStatusPending {
 		t.Fatalf("reusable downstream nodes must be invalidated to pending, got %v", statuses)
 	}
 
 	// Complete a: only b is released, c still waits for b.
-	persisted[0].Status = dagruntime.StatusDone
+	persisted[0].Status = types.AnalysisNodeStatusDone
 	if err := fixture.reconciler.Reconcile(ctx, fixture.progress); err != nil {
 		t.Fatalf("reconcile after a completed failed: %v", err)
 	}
 	statuses = nodeStatuses(fixture.repo.nodes)
-	if statuses["b"] != dagruntime.StatusReady {
+	if statuses["b"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("b should be queued once a completed, got %q", statuses["b"])
 	}
-	if statuses["c"] != dagruntime.StatusPending {
+	if statuses["c"] != types.AnalysisNodeStatusPending {
 		t.Fatalf("c must still wait for the rerun of b, got %q", statuses["c"])
 	}
 }
@@ -415,16 +415,16 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 // their cache flags and outputs are cleared.
 func TestRerunInvalidatesCacheHitDownstreamTransitively(t *testing.T) {
 	persisted := []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
 		{
 			AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7,
-			Status: dagruntime.StatusReady, CacheHit: true,
+			Status: types.AnalysisNodeStatusReady, CacheHit: true,
 			ScriptMD5: "cmd:b", ParamsMD5: "stale", IOSchemaMD5: "io:b",
 			ResolvedOutputs: types.JSONMap{"out": "b.out"},
 		},
 		{
 			AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7,
-			Status: dagruntime.StatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c",
+			Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:c", ParamsMD5: "stale", IOSchemaMD5: "io:c",
 			ResolvedOutputs: types.JSONMap{"out": "c.out"},
 		},
 	}
@@ -435,12 +435,12 @@ func TestRerunInvalidatesCacheHitDownstreamTransitively(t *testing.T) {
 	}
 
 	statuses := nodeStatuses(fixture.repo.nodes)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
 	}
 	for _, nodeID := range []string{"b", "c"} {
 		node := fixture.repo.nodes[indexOfNode(fixture.repo.nodes, nodeID)]
-		if node.Status != dagruntime.StatusPending {
+		if node.Status != types.AnalysisNodeStatusPending {
 			t.Fatalf("%s status = %q, want pending", nodeID, node.Status)
 		}
 		if node.CacheHit {
@@ -469,8 +469,8 @@ func indexOfNode(nodes []*types.AnalysisNode, nodeID string) int {
 // its ancestor is being rerun.
 func TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied(t *testing.T) {
 	persisted := []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
-		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
 	}
 	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
 
@@ -478,10 +478,10 @@ func TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied(t *testing.T) {
 		t.Fatalf("reconcile failed: %v", err)
 	}
 	statuses := nodeStatuses(fixture.repo.nodes)
-	if statuses["a"] != dagruntime.StatusReady {
+	if statuses["a"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusPending {
+	if statuses["b"] != types.AnalysisNodeStatusPending {
 		t.Fatalf("b must be demoted to pending while a reruns, got %q", statuses["b"])
 	}
 }
@@ -514,8 +514,8 @@ func TestPumpReadyQueueDoesNotClaimAfterFreeze(t *testing.T) {
 func TestPumpReadyQueueRespectsFlowLimit(t *testing.T) {
 	ctx := context.Background()
 	repo := &stubAnalysisRepo{nodes: []*types.AnalysisNode{
-		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: dagruntime.StatusReady},
-		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: dagruntime.StatusReady},
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
 	}}
 	orchestrator := &Orchestrator{repo: repo}
 	runtimeEngine := dagruntime.NewRuntimeEngine(repo)
@@ -543,7 +543,7 @@ func TestScheduleRetryClearsAttemptedAndRequeues(t *testing.T) {
 	if err := fixture.reconciler.ScheduleRetry(context.Background(), fixture.progress, node); err != nil {
 		t.Fatalf("ScheduleRetry failed: %v", err)
 	}
-	if node.Status != dagruntime.StatusReady {
+	if node.Status != types.AnalysisNodeStatusReady {
 		t.Fatalf("node status = %q, want ready", node.Status)
 	}
 	if node.Retry != 1 {

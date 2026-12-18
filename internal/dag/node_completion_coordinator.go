@@ -219,7 +219,7 @@ func (c *NodeCompletionCoordinator) markNodeRunningFromContainer(ctx context.Con
 	}
 	// 只接 submitted：ready 表示还没 dispatch，running/终态表示已经处理过，
 	// 迟到或重放的事件都不应该改写节点状态。
-	if node.Status.Canonical() != StatusSubmitted {
+	if node.Status.Canonical() != types.AnalysisNodeStatusSubmitted {
 		return
 	}
 	if _, err := c.runtime.MarkNodeRunning(ctx, node.ID); err != nil {
@@ -344,7 +344,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 		c.cleanupOrphanContainer(ctx, inst, source, "analysis node terminal")
 		return
 	}
-	if nodeStatus != StatusRunning && nodeStatus != StatusSubmitted && nodeStatus != StatusStopping {
+	if nodeStatus != types.AnalysisNodeStatusRunning && nodeStatus != types.AnalysisNodeStatusSubmitted && nodeStatus != types.AnalysisNodeStatusStopping {
 		return
 	}
 
@@ -372,7 +372,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 
 	outputs, outputErrors := c.buildResolvedOutputs(ctx, node, inst)
 	outputValidationFailed := false
-	if finalStatus == StatusDone && len(outputErrors) > 0 {
+	if finalStatus == types.AnalysisNodeStatusDone && len(outputErrors) > 0 {
 		// One line per affected node, carrying the container facts and the outcome.
 		// The container facts cannot decide on their own whether this is a real
 		// failure (the container exited and produced nothing) or a visibility problem
@@ -383,7 +383,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 		// warning is the only place the outcome is stated.
 		logger.Warnf(ctx, "[NodeCompletionCoordinator] declared outputs missing after grace wait, source=%s analysis_id=%d node_id=%s instance_id=%d runtime_id=%s container_status=%s container_exit_code=%s container_started_at=%v container_finished_at=%v output_dir=%s missing=%s",
 			source, node.AnalysisID, node.NodeID, inst.ID, inst.RuntimeID, inst.Status, formatContainerExitCode(inst), inst.StartedAt, inst.FinishedAt, node.OutputDirectory(), strings.Join(outputErrors, "; "))
-		finalStatus = StatusFailed
+		finalStatus = types.AnalysisNodeStatusFailed
 		if exitCode == 0 {
 			exitCode = 1
 		}
@@ -403,7 +403,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 	// 节点产出可用时把 output.md 里的相对图片路径改写成以数据目录为根的绝对路径：
 	// 改写发生在产物落定的同一处，之后所有展示端（报告聚合/HTML 导出/AI 摘要）
 	// 都不再需要按条目拼接图片前缀。
-	if finalStatus == StatusDone {
+	if finalStatus == types.AnalysisNodeStatusDone {
 		c.rewriteNodeOutputMarkdownImages(ctx, node)
 	}
 
@@ -420,7 +420,7 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 
 	// 容器已到终态但节点仍停在 submitted（ContainerStarted 事件丢失，或容器秒退）：
 	// 先把节点迁到 running，否则状态机不允许 submitted -> done。
-	if nodeStatus == StatusSubmitted {
+	if nodeStatus == types.AnalysisNodeStatusSubmitted {
 		if _, err := c.runtime.MarkNodeRunning(ctx, node.ID); err != nil {
 			logger.Warnf(ctx, "[NodeCompletionCoordinator] mark node running before completion failed, source=%s analysis_id=%d node_id=%s err=%v",
 				source, node.AnalysisID, node.NodeID, err)
@@ -440,9 +440,9 @@ func (c *NodeCompletionCoordinator) reconcileContainer(ctx context.Context, inst
 		return
 	}
 	// TODO 目前容器失败直接删除, 后续需要可配置, 方便查看失败日志
-	// if finalStatus == StatusFailed {
+	// if finalStatus == types.AnalysisNodeStatusFailed {
 	// 	c.runCleanup(ctx, node)
-	// } else if finalStatus == StatusDone {
+	// } else if finalStatus == types.AnalysisNodeStatusDone {
 
 	// }
 	c.cleanupSuccessfulContainer(ctx, inst, source)
@@ -924,15 +924,15 @@ func (c *NodeCompletionCoordinator) resolveNodeStatus(node *types.AnalysisNode, 
 		if exitCode == 0 {
 			exitCode = 1
 		}
-		return StatusFailed, exitCode, fmt.Sprintf("container execution failed (exit_code=%d)", exitCode), true
+		return types.AnalysisNodeStatusFailed, exitCode, fmt.Sprintf("container execution failed (exit_code=%d)", exitCode), true
 	case string(types.ContainerStopped), string(types.ContainerExited):
-		if node != nil && node.Status.Canonical() == StatusStopping {
-			return StatusStopped, 0, "node stopped by user", true
+		if node != nil && node.Status.Canonical() == types.AnalysisNodeStatusStopping {
+			return types.AnalysisNodeStatusStopped, 0, "node stopped by user", true
 		}
 		if exitCode == 0 {
-			return StatusDone, 0, "", true
+			return types.AnalysisNodeStatusDone, 0, "", true
 		}
-		return StatusFailed, exitCode, fmt.Sprintf("container exited with non-zero code (%d)", exitCode), true
+		return types.AnalysisNodeStatusFailed, exitCode, fmt.Sprintf("container exited with non-zero code (%d)", exitCode), true
 	default:
 		return "", 0, "", false
 	}

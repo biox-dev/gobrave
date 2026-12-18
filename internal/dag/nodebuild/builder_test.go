@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 )
@@ -36,7 +35,7 @@ func TestMaterializePersistsCanonicalLayout(t *testing.T) {
 	node, err := Materialize(MaterializeRequest{
 		Analysis: analysis,
 		Spec:     spec,
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 	})
 	if err != nil {
 		t.Fatalf("Materialize failed: %v", err)
@@ -71,7 +70,7 @@ func TestMaterializePersistsCanonicalLayout(t *testing.T) {
 
 func TestMaterializeLeavesPathsEmptyWithoutAnalysisOutputDir(t *testing.T) {
 	analysis := &types.AnalysisWorkflow{ID: 1, ProjectID: 1}
-	node, err := Materialize(MaterializeRequest{Analysis: analysis, Spec: &Spec{NodeID: "x"}, Status: dagruntime.StatusReady})
+	node, err := Materialize(MaterializeRequest{Analysis: analysis, Spec: &Spec{NodeID: "x"}, Status: types.AnalysisNodeStatusReady})
 	if err != nil {
 		t.Fatalf("Materialize failed: %v", err)
 	}
@@ -84,7 +83,7 @@ func TestMaterializeMergesUpstreamOutputs(t *testing.T) {
 	analysis := testAnalysis(t)
 	upstream := &types.AnalysisNode{
 		NodeID:          "first",
-		Status:          dagruntime.StatusDone,
+		Status:          types.AnalysisNodeStatusDone,
 		ResolvedOutputs: types.JSONMap{"bam": "a.bam"},
 	}
 	edges := []*types.AnalysisEdge{
@@ -98,7 +97,7 @@ func TestMaterializeMergesUpstreamOutputs(t *testing.T) {
 	node, err := Materialize(MaterializeRequest{
 		Analysis: analysis,
 		Spec:     spec,
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 		Incoming: edges,
 		Upstream: map[string]*types.AnalysisNode{"first": upstream},
 	})
@@ -117,8 +116,8 @@ func TestMaterializeAccumulatesFanInInputs(t *testing.T) {
 		{SourceNode: "s2", TargetNode: "merge", SourceHandle: "out", TargetHandle: "reads"},
 	}
 	upstream := map[string]*types.AnalysisNode{
-		"s1": {NodeID: "s1", Status: dagruntime.StatusDone, ResolvedOutputs: types.JSONMap{"out": "r1"}},
-		"s2": {NodeID: "s2", Status: dagruntime.StatusDone, ResolvedOutputs: types.JSONMap{"out": "r2"}},
+		"s1": {NodeID: "s1", Status: types.AnalysisNodeStatusDone, ResolvedOutputs: types.JSONMap{"out": "r1"}},
+		"s2": {NodeID: "s2", Status: types.AnalysisNodeStatusDone, ResolvedOutputs: types.JSONMap{"out": "r2"}},
 	}
 	spec := &Spec{
 		NodeID:         "merge",
@@ -128,7 +127,7 @@ func TestMaterializeAccumulatesFanInInputs(t *testing.T) {
 	node, err := Materialize(MaterializeRequest{
 		Analysis: analysis,
 		Spec:     spec,
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 		Incoming: edges,
 		Upstream: upstream,
 	})
@@ -148,7 +147,7 @@ func TestProbeKeepsIdentityAndRefreshsTemplate(t *testing.T) {
 		AnalysisNodeID: "node-a",
 		NodeID:         "a",
 		ResolvedInputs: types.JSONMap{"p": "old"},
-		Status:         dagruntime.StatusDone,
+		Status:         types.AnalysisNodeStatusDone,
 	}
 	probe, err := Probe(ProbeRequest{
 		Analysis: testAnalysis(t),
@@ -201,12 +200,12 @@ func TestCrossSchedulerCacheMatch(t *testing.T) {
 	materialized, err := Materialize(MaterializeRequest{
 		Analysis: analysis,
 		Spec:     &Spec{NodeID: "align", ResolvedInputs: inputs},
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 	})
 	if err != nil {
 		t.Fatalf("Materialize failed: %v", err)
 	}
-	materialized.Status = dagruntime.StatusDone
+	materialized.Status = types.AnalysisNodeStatusDone
 
 	// Scheduler B (V3) computes the instance identity for the same work.
 	wantHash := InstanceInputHash("align", inputs)
@@ -226,13 +225,13 @@ func TestCrossSchedulerCacheMatch(t *testing.T) {
 // TestMatchInstanceAcceptsLegacyRowsWithoutHash keeps rows persisted before
 // input_hash existed reusable, so the refactor does not invalidate old caches.
 func TestMatchInstanceAcceptsLegacyRowsWithoutHash(t *testing.T) {
-	legacy := &types.AnalysisNode{NodeID: "align", Status: dagruntime.StatusDone}
+	legacy := &types.AnalysisNode{NodeID: "align", Status: types.AnalysisNodeStatusDone}
 	got := MatchInstance([]*types.AnalysisNode{legacy}, "align", "some-new-hash")
 	if got != legacy {
 		t.Fatalf("legacy successful row should be reusable, got %+v", got)
 	}
 
-	failed := &types.AnalysisNode{NodeID: "align", Status: dagruntime.StatusFailed}
+	failed := &types.AnalysisNode{NodeID: "align", Status: types.AnalysisNodeStatusFailed}
 	if MatchInstance([]*types.AnalysisNode{failed}, "align", "some-new-hash") != nil {
 		t.Fatal("a failed legacy row must not be reused")
 	}
@@ -241,8 +240,8 @@ func TestMatchInstanceAcceptsLegacyRowsWithoutHash(t *testing.T) {
 // TestMatchInstancePrefersExactHash covers scattered processes: several
 // instances share a node id and only the instance hash tells them apart.
 func TestMatchInstancePrefersExactHash(t *testing.T) {
-	first := &types.AnalysisNode{NodeID: "scatter", InputHash: "h1", Status: dagruntime.StatusDone}
-	second := &types.AnalysisNode{NodeID: "scatter", InputHash: "h2", Status: dagruntime.StatusDone}
+	first := &types.AnalysisNode{NodeID: "scatter", InputHash: "h1", Status: types.AnalysisNodeStatusDone}
+	second := &types.AnalysisNode{NodeID: "scatter", InputHash: "h2", Status: types.AnalysisNodeStatusDone}
 
 	got := MatchInstance([]*types.AnalysisNode{first, second}, "scatter", "h2")
 	if got != second {

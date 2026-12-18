@@ -15,8 +15,8 @@ package nodeorchestrator
 // 		name          string
 // 		initialStatus string
 // 	}{
-// 		{name: "from ready", initialStatus: dagruntime.StatusReady},
-// 		{name: "from submitted", initialStatus: dagruntime.StatusSubmitted},
+// 		{name: "from ready", initialStatus: types.AnalysisNodeStatusReady},
+// 		{name: "from submitted", initialStatus: types.AnalysisNodeStatusSubmitted},
 // 	}
 
 // 	for _, tt := range tests {
@@ -46,12 +46,12 @@ package nodeorchestrator
 // 				t.Fatal("node not found after submit")
 // 			}
 // 			firstStatus := strings.ToLower(strings.TrimSpace(first.Status))
-// 			if firstStatus != dagruntime.StatusSubmitted && firstStatus != dagruntime.StatusRunning {
+// 			if firstStatus != types.AnalysisNodeStatusSubmitted && firstStatus != types.AnalysisNodeStatusRunning {
 // 				t.Fatalf("unexpected first status after submit: got=%q want=submitted/running", firstStatus)
 // 			}
 
 // 			deadline := time.Now().Add(3 * time.Second)
-// 			seenRunning := firstStatus == dagruntime.StatusRunning
+// 			seenRunning := firstStatus == types.AnalysisNodeStatusRunning
 // 			for time.Now().Before(deadline) {
 // 				current, getErr := repo.GetAnalysisNodeByAnalysisNodeID(context.Background(), node.AnalysisNodeID)
 // 				if getErr != nil {
@@ -61,11 +61,11 @@ package nodeorchestrator
 // 					t.Fatal("node disappeared during execution")
 // 				}
 // 				status := strings.ToLower(strings.TrimSpace(current.Status))
-// 				if status == dagruntime.StatusRunning {
+// 				if status == types.AnalysisNodeStatusRunning {
 // 					seenRunning = true
 // 				}
-// 				if status == dagruntime.StatusDone {
-// 					if !seenRunning && tt.initialStatus == dagruntime.StatusSubmitted {
+// 				if status == types.AnalysisNodeStatusDone {
+// 					if !seenRunning && tt.initialStatus == types.AnalysisNodeStatusSubmitted {
 // 						// For submitted case, running can be very short. Keep lenient and accept done.
 // 					}
 // 					return

@@ -47,7 +47,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	analysisID := node.AnalysisID
 	artifacts, err := d.preparer.Prepare(ctx, node)
 	if err != nil {
-		// _, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, fmt.Sprintf("prepare runtime failed: %v", err), nil, nil)
+		// _, _ = d.runtime.CompleteNode(ctx, node.ID, types.AnalysisNodeStatusFailed, nil, 1, fmt.Sprintf("prepare runtime failed: %v", err), nil, nil)
 		// d.runCleanup(ctx, node)
 		// d.publish(RuntimeEvent{
 		// 	Name:           EventNodeFailed,
@@ -75,7 +75,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	result, execErr := d.containerExec.Execute(ctx, node)
 	if execErr != nil {
 		// submitted -> failed 是状态机允许的迁移。
-		_, _ = d.runtime.CompleteNode(ctx, node.ID, StatusFailed, nil, 1, execErr.Error(), nil, nil, 0)
+		_, _ = d.runtime.CompleteNode(ctx, node.ID, types.AnalysisNodeStatusFailed, nil, 1, execErr.Error(), nil, nil, 0)
 		d.runCleanup(ctx, node)
 		d.publish(RuntimeEvent{
 			Name:           EventNodeFailed,
@@ -112,7 +112,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	})
 	status := types.AnalysisNodeStatus(result.Status).Canonical()
 	if status == "" {
-		status = StatusDone
+		status = types.AnalysisNodeStatusDone
 	}
 	_, err = d.runtime.CompleteNode(
 		ctx,
@@ -130,7 +130,7 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	}
 
 	eventName := EventNodeCompleted
-	if status == StatusFailed {
+	if status == types.AnalysisNodeStatusFailed {
 		eventName = EventNodeFailed
 		d.runCleanup(ctx, node)
 	}

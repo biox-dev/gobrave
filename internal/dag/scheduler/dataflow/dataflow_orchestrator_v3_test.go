@@ -869,7 +869,7 @@ package dataflow
 
 // 	outputs := simulatedNodeOutputs(node)
 // 	if err := d.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-// 		"status":           dagruntime.StatusDone,
+// 		"status":           types.AnalysisNodeStatusDone,
 // 		"resolved_outputs": outputs,
 // 	}); err != nil {
 // 		return err
@@ -883,7 +883,7 @@ package dataflow
 // 			NodeID:         strings.TrimSpace(node.NodeID),
 // 			OccurredAt:     time.Now().UTC(),
 // 			Payload: map[string]any{
-// 				"status": dagruntime.StatusDone,
+// 				"status": types.AnalysisNodeStatusDone,
 // 			},
 // 		})
 // 	}
@@ -999,7 +999,7 @@ package dataflow
 // 	nodeCounts := map[string]int{}
 // 	for _, n := range nodes {
 // 		nodeCounts[strings.TrimSpace(n.NodeID)]++
-// 		if strings.TrimSpace(strings.ToLower(n.Status)) != dagruntime.StatusDone {
+// 		if strings.TrimSpace(strings.ToLower(n.Status)) != types.AnalysisNodeStatusDone {
 // 			t.Fatalf("node should be done: node_id=%s status=%s", n.NodeID, n.Status)
 // 		}
 // 	}
@@ -1118,7 +1118,7 @@ package dataflow
 // 		allDone := len(nodes) >= 5
 // 		if allDone {
 // 			for _, n := range nodes {
-// 				if strings.TrimSpace(strings.ToLower(n.Status)) != dagruntime.StatusDone {
+// 				if strings.TrimSpace(strings.ToLower(n.Status)) != types.AnalysisNodeStatusDone {
 // 					allDone = false
 // 					break
 // 				}

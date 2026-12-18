@@ -606,7 +606,7 @@ func (o *dynamicDagOrchestratorV2) checkDynamicCompletion(
 	// pool.QueueLen() covers every claimed node that is not running yet: dispatch is a
 	// direct handoff into the pool, so there is no second queue left to account for.
 	if allCreated && snapshot.IsFinished && pool.QueueLen() == 0 {
-		if snapshot.StatusCount[dagruntime.StatusFailed] > 0 {
+		if snapshot.StatusCount[types.AnalysisNodeStatusFailed] > 0 {
 			return true, fmt.Errorf("one or more dynamic dag nodes failed")
 		}
 		return true, nil
@@ -620,9 +620,9 @@ func countFlowInflightNodes(snapshot *dagruntime.RuntimeSnapshot) int {
 	if snapshot == nil {
 		return 0
 	}
-	return snapshot.StatusCount[dagruntime.StatusSubmitted] +
-		snapshot.StatusCount[dagruntime.StatusRunning] +
-		snapshot.StatusCount[dagruntime.StatusStopping]
+	return snapshot.StatusCount[types.AnalysisNodeStatusSubmitted] +
+		snapshot.StatusCount[types.AnalysisNodeStatusRunning] +
+		snapshot.StatusCount[types.AnalysisNodeStatusStopping]
 }
 
 // pumpReadyQueue claims ready nodes and hands them straight to the worker pool.
@@ -679,7 +679,7 @@ func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *
 		// run apart from one inherited from a previous run.
 		plan.markAttempted(node.NodeID)
 		o.trace(analysisID, nodeRecord(trace.LevelInfo, traceEventNodeSubmit, node).
-			Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()))
+			Set(trace.ColumnStatus, types.AnalysisNodeStatusSubmitted.String()))
 		if o.bus != nil {
 			o.bus.Publish(dagruntime.RuntimeEvent{
 				Name:           dagruntime.EventNodeSubmitted,
@@ -693,7 +693,7 @@ func (o *dynamicDagOrchestratorV2) pumpReadyQueue(ctx context.Context, runtime *
 			// ctx was cancelled while handing the node over. It stays claimed
 			// (submitted) and is rolled back by prepareNodesForResume on a later start.
 			o.trace(analysisID, nodeRecord(trace.LevelWarn, traceEventSubmitCancelled, node).
-				Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()).
+				Set(trace.ColumnStatus, types.AnalysisNodeStatusSubmitted.String()).
 				Set(trace.ColumnError, "cancelled before the node reached a worker"))
 			return nil
 		}
@@ -744,7 +744,7 @@ func (o *dynamicDagOrchestratorV2) reconcilePlan(ctx context.Context, analysis *
 		// claimable. The dispatch pump claims purely by persisted status, so leaving it
 		// ready would let it overtake the upstream it consumes.
 		if current != nil &&
-			current.Status == dagruntime.StatusReady &&
+			current.Status == types.AnalysisNodeStatusReady &&
 			!current.CacheHit &&
 			!state.canRun(nodeID) {
 			if err := o.demoteNodeToPending(ctx, current); err != nil {
@@ -771,7 +771,7 @@ func (o *dynamicDagOrchestratorV2) reconcilePlan(ctx context.Context, analysis *
 			}
 			// 首次遇到：以 skipped 状态物化（materialize）这一行，
 			// error_message 标注为“被失败的上游依赖阻塞”，便于回溯原因。
-			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, dagruntime.StatusSkipped, "blocked by failed upstream dependency")
+			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, types.AnalysisNodeStatusSkipped, "blocked by failed upstream dependency")
 			if err != nil {
 				return err
 			}
@@ -786,7 +786,7 @@ func (o *dynamicDagOrchestratorV2) reconcilePlan(ctx context.Context, analysis *
 		}
 
 		if current == nil {
-			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, dagruntime.StatusReady, "")
+			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, types.AnalysisNodeStatusReady, "")
 			if err != nil {
 				return err
 			}
@@ -797,10 +797,10 @@ func (o *dynamicDagOrchestratorV2) reconcilePlan(ctx context.Context, analysis *
 		// The node exists and its upstream is satisfied: decide whether its persisted
 		// result is reusable, or whether it must be flipped back to ready.
 		switch current.Status {
-		case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
+		case types.AnalysisNodeStatusRunning, types.AnalysisNodeStatusSubmitted:
 			// Already executing; the runtime owns it.
 			continue
-		case dagruntime.StatusReady:
+		case types.AnalysisNodeStatusReady:
 			if !current.CacheHit {
 				// Already queued for execution.
 				continue
@@ -849,7 +849,7 @@ func (o *dynamicDagOrchestratorV2) abortRemainingNodes(ctx context.Context, anal
 	for _, nodeID := range plan.order {
 		current := state.nodes[nodeID]
 		if current == nil {
-			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, dagruntime.StatusSkipped, dynamicAbortReason)
+			node, err := o.materializePlannedNode(ctx, analysis, plan, state, nodeID, types.AnalysisNodeStatusSkipped, dynamicAbortReason)
 			if err != nil {
 				return err
 			}
@@ -858,11 +858,11 @@ func (o *dynamicDagOrchestratorV2) abortRemainingNodes(ctx context.Context, anal
 		}
 
 		switch normaliseNodeStatus(current) {
-		case dagruntime.StatusPending:
+		case types.AnalysisNodeStatusPending:
 			if err := o.markNodeAborted(ctx, current); err != nil {
 				return err
 			}
-		case dagruntime.StatusReady:
+		case types.AnalysisNodeStatusReady:
 			if current.CacheHit {
 				// A cache hit is a reusable result: it is satisfied, never claimed, and
 				// already terminal for the completion gate.
@@ -887,7 +887,7 @@ func (o *dynamicDagOrchestratorV2) markNodeAborted(ctx context.Context, node *ty
 		return nil
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           dagruntime.StatusSkipped,
+		"status":           types.AnalysisNodeStatusSkipped,
 		"error_message":    dynamicAbortReason,
 		"duration_seconds": 0,
 		"exit_code":        0,
@@ -895,9 +895,9 @@ func (o *dynamicDagOrchestratorV2) markNodeAborted(ctx context.Context, node *ty
 		return err
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeAbort, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSkipped.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusSkipped.String()).
 		Set(trace.ColumnError, dynamicAbortReason))
-	node.Status = dagruntime.StatusSkipped
+	node.Status = types.AnalysisNodeStatusSkipped
 	node.ErrorMessage = dynamicAbortReason
 	return nil
 }
@@ -950,7 +950,7 @@ func (o *dynamicDagOrchestratorV2) demoteNodeToPending(ctx context.Context, node
 		return nil
 	}
 	if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           dagruntime.StatusPending,
+		"status":           types.AnalysisNodeStatusPending,
 		"duration_seconds": 0,
 		"error_message":    "",
 		"exit_code":        0,
@@ -958,9 +958,9 @@ func (o *dynamicDagOrchestratorV2) demoteNodeToPending(ctx context.Context, node
 		return err
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeDemote, node).
-		Set(trace.ColumnStatus, dagruntime.StatusPending.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusPending.String()).
 		Set(trace.ColumnRerunReason, "upstream not satisfied"))
-	node.Status = dagruntime.StatusPending
+	node.Status = types.AnalysisNodeStatusPending
 	return nil
 }
 
@@ -1054,7 +1054,7 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		"output_patterns":          probe.OutputPatterns,
 		"resolved_outputs":         types.JSONMap{},
 		"output_file_ids":          types.JSONMap{},
-		"status":                   dagruntime.StatusReady,
+		"status":                   types.AnalysisNodeStatusReady,
 		"cache_hit":                false,
 		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
@@ -1068,7 +1068,7 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 		return err
 	}
 	o.trace(existing.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeRerun, existing).
-		Set(trace.ColumnStatus, dagruntime.StatusReady.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusReady.String()).
 		Set(trace.ColumnRerunReason, rerunReason))
 	applyRerunToNode(existing, probe, rerunReason)
 	return nil
@@ -1098,7 +1098,7 @@ func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reaso
 	node.DurationSeconds = 0
 	node.OutputValidationErrors = types.JSONSlice{}
 	node.CacheHit = false
-	node.Status = dagruntime.StatusReady
+	node.Status = types.AnalysisNodeStatusReady
 }
 
 // fingerprintNodeArtifacts fills a probe node's ScriptMD5 / ParamsMD5 / IOSchemaMD5
@@ -1218,7 +1218,7 @@ func isSuccessNode(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == dagruntime.StatusReady && node.CacheHit {
+	if status == types.AnalysisNodeStatusReady && node.CacheHit {
 		return true
 	}
 	return dagruntime.IsSuccessStatus(status)

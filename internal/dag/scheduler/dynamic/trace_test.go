@@ -182,9 +182,9 @@ func TestTraceNodeEventRecordsRunningAndTerminalRows(t *testing.T) {
 	analysis.SetBaseDir(t.TempDir())
 
 	repo := &traceNodeRepoStub{nodes: map[int64]*types.AnalysisNode{
-		100: {ID: 100, AnalysisID: 7, AnalysisNodeID: "node-1", NodeID: "align", Name: "Align", SampleID: "s1", ScriptID: 42, Status: dagruntime.StatusRunning},
-		101: {ID: 101, AnalysisID: 7, AnalysisNodeID: "node-2", NodeID: "call", Name: "Call", Status: dagruntime.StatusDone},
-		102: {ID: 102, AnalysisID: 7, AnalysisNodeID: "node-3", NodeID: "index", Name: "Index", Status: dagruntime.StatusFailed, ErrorMessage: "container exited with non-zero code (1)"},
+		100: {ID: 100, AnalysisID: 7, AnalysisNodeID: "node-1", NodeID: "align", Name: "Align", SampleID: "s1", ScriptID: 42, Status: types.AnalysisNodeStatusRunning},
+		101: {ID: 101, AnalysisID: 7, AnalysisNodeID: "node-2", NodeID: "call", Name: "Call", Status: types.AnalysisNodeStatusDone},
+		102: {ID: 102, AnalysisID: 7, AnalysisNodeID: "node-3", NodeID: "index", Name: "Index", Status: types.AnalysisNodeStatusFailed, ErrorMessage: "container exited with non-zero code (1)"},
 	}}
 	orchestrator := &dynamicDagOrchestratorV2{repo: repo}
 
@@ -195,11 +195,11 @@ func TestTraceNodeEventRecordsRunningAndTerminalRows(t *testing.T) {
 	})
 	orchestrator.traceNodeEvent(context.Background(), analysis.ID, dagruntime.RuntimeEvent{
 		Name: dagruntime.EventNodeCompleted, AnalysisID: analysis.ID, AnalysisNodeID: 101, NodeID: "call",
-		Payload: map[string]any{"status": dagruntime.StatusDone, "exit_code": 0},
+		Payload: map[string]any{"status": types.AnalysisNodeStatusDone, "exit_code": 0},
 	})
 	orchestrator.traceNodeEvent(context.Background(), analysis.ID, dagruntime.RuntimeEvent{
 		Name: dagruntime.EventNodeFailed, AnalysisID: analysis.ID, AnalysisNodeID: 102, NodeID: "index",
-		Payload: map[string]any{"status": dagruntime.StatusFailed, "error": "container exited with non-zero code (1)"},
+		Payload: map[string]any{"status": types.AnalysisNodeStatusFailed, "error": "container exited with non-zero code (1)"},
 	})
 	orchestrator.closeRunTrace(analysis.ID)
 
@@ -211,17 +211,17 @@ func TestTraceNodeEventRecordsRunningAndTerminalRows(t *testing.T) {
 		trace.ColumnAnalysisNodeID: "node-1",
 		trace.ColumnNodeID:         "align",
 		trace.ColumnNodeName:       "Align",
-		trace.ColumnStatus:         dagruntime.StatusRunning.String(),
+		trace.ColumnStatus:         types.AnalysisNodeStatusRunning.String(),
 		trace.ColumnSampleID:       "s1",
 		trace.ColumnScriptID:       "42",
 	})
 	assertTraceRow(t, rows[traceEventNodeCompleted], map[string]string{
 		trace.ColumnAnalysisNodeID: "node-2",
-		trace.ColumnStatus:         dagruntime.StatusDone.String(),
+		trace.ColumnStatus:         types.AnalysisNodeStatusDone.String(),
 	})
 	assertTraceRow(t, rows[traceEventNodeFailed], map[string]string{
 		trace.ColumnAnalysisNodeID: "node-3",
-		trace.ColumnStatus:         dagruntime.StatusFailed.String(),
+		trace.ColumnStatus:         types.AnalysisNodeStatusFailed.String(),
 		trace.ColumnError:          "container exited with non-zero code (1)",
 	})
 }

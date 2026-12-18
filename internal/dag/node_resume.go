@@ -10,7 +10,7 @@ import "github.com/biox-dev/gobrave/internal/types"
 // stay identical across scheduling paths.
 //
 // Return values:
-//   - (StatusReady, true): the node lost its runner, it must be re-dispatched.
+//   - (types.AnalysisNodeStatusReady, true): the node lost its runner, it must be re-dispatched.
 //   - ("", false): keep the current status. This covers nodes that were never
 //     in-flight, and running nodes whose container is still alive — those are
 //     expected to be finalized by deferred reconciliation instead.

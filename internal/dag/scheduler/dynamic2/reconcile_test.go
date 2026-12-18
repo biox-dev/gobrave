@@ -71,7 +71,7 @@ func TestMaterializePersistsResolvedScriptPrimaryKey(t *testing.T) {
 	}
 
 	state := newPassState(reconciler.graph, nil)
-	node, err := reconciler.materialize(context.Background(), state, spec, dagruntime.StatusReady, "")
+	node, err := reconciler.materialize(context.Background(), state, spec, types.AnalysisNodeStatusReady, "")
 	if err != nil {
 		t.Fatalf("materialize returned error: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestMaterializeFailsWhenScriptCannotBeResolved(t *testing.T) {
 
 	spec, _ := reconciler.graph.Node("a1")
 	state := newPassState(reconciler.graph, nil)
-	_, err := reconciler.materialize(context.Background(), state, spec, dagruntime.StatusReady, "")
+	_, err := reconciler.materialize(context.Background(), state, spec, types.AnalysisNodeStatusReady, "")
 	if err == nil {
 		t.Fatal("expected materialize to fail for an unresolvable script")
 	}
@@ -157,7 +157,7 @@ func TestMaterializeParsesRequestParamIntoResolvedInputs(t *testing.T) {
 
 	spec, _ := graph.Node("a1")
 	state := newPassState(graph, nil)
-	node, err := reconciler.materialize(context.Background(), state, spec, dagruntime.StatusReady, "")
+	node, err := reconciler.materialize(context.Background(), state, spec, types.AnalysisNodeStatusReady, "")
 	if err != nil {
 		t.Fatalf("materialize returned error: %v", err)
 	}

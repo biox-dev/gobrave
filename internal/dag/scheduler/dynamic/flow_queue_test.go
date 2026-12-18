@@ -37,7 +37,7 @@ func TestPumpReadyQueueRespectsFlowQueueSize(t *testing.T) {
 			AnalysisNodeID: fmt.Sprintf("node-%d", i),
 			NodeID:         fmt.Sprintf("n%d", i),
 			AnalysisID:     7,
-			Status:         dagruntime.StatusReady,
+			Status:         types.AnalysisNodeStatusReady,
 		})
 	}
 
@@ -56,9 +56,9 @@ func TestPumpReadyQueueRespectsFlowQueueSize(t *testing.T) {
 	submitted, ready := 0, 0
 	for _, status := range nodeStatuses(&repo.stubAnalysisRepo) {
 		switch status {
-		case dagruntime.StatusSubmitted:
+		case types.AnalysisNodeStatusSubmitted:
 			submitted++
-		case dagruntime.StatusReady:
+		case types.AnalysisNodeStatusReady:
 			ready++
 		}
 	}

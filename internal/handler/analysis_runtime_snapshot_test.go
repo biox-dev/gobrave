@@ -3,7 +3,6 @@ package handler
 import (
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -15,9 +14,9 @@ func TestAnnotateWorkflowVisRuntimeMatchesScatterNodes(t *testing.T) {
 		},
 	}
 	nodes := []*types.AnalysisNode{
-		{NodeID: "align_1", Status: dagruntime.StatusDone},
-		{NodeID: "align_1_S1 (R1.fq) (1)", Status: dagruntime.StatusRunning},
-		{NodeID: "align", Status: dagruntime.StatusFailed},
+		{NodeID: "align_1", Status: types.AnalysisNodeStatusDone},
+		{NodeID: "align_1_S1 (R1.fq) (1)", Status: types.AnalysisNodeStatusRunning},
+		{NodeID: "align", Status: types.AnalysisNodeStatusFailed},
 	}
 
 	annotateWorkflowVisRuntime(dag, nodes, nil)
@@ -44,7 +43,7 @@ func TestAnnotateWorkflowVisRuntimeMatchesScatterNodes(t *testing.T) {
 	if align1.Total != 2 {
 		t.Fatalf("align_1 total = %d, want 2 (base + scatter job)", align1.Total)
 	}
-	if align1.Status != dagruntime.StatusRunning.String() {
+	if align1.Status != types.AnalysisNodeStatusRunning.String() {
 		t.Fatalf("align_1 status = %q, want running", align1.Status)
 	}
 	if align1.CompletedCount != 1 || align1.RunningCount != 1 {
@@ -59,10 +58,10 @@ func TestAnnotateWorkflowVisRuntimeMatchesScatterNodes(t *testing.T) {
 
 func TestBuildWorkflowNodeRuntimeAggregatesCached(t *testing.T) {
 	runtime := buildWorkflowNodeRuntime([]*types.AnalysisNode{
-		{NodeID: "a", Status: dagruntime.StatusCached},
-		{NodeID: "b", Status: dagruntime.StatusCached},
+		{NodeID: "a", Status: types.AnalysisNodeStatusCached},
+		{NodeID: "b", Status: types.AnalysisNodeStatusCached},
 	}, nil)
-	if runtime.Status != dagruntime.StatusCached.String() {
+	if runtime.Status != types.AnalysisNodeStatusCached.String() {
 		t.Fatalf("status = %q, want cached", runtime.Status)
 	}
 	if runtime.CompletedCount != 2 {

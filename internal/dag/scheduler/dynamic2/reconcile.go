@@ -131,7 +131,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 		// persisted status, so leaving it ready would let it overtake the
 		// ancestor it consumes.
 		if current != nil &&
-			current.Status.Canonical() == dagruntime.StatusReady &&
+			current.Status.Canonical() == types.AnalysisNodeStatusReady &&
 			!current.CacheHit &&
 			!state.canRun(nodeID) {
 			if err := r.demoteNodeToPending(ctx, state, current); err != nil {
@@ -144,7 +144,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 			if current != nil {
 				continue
 			}
-			node, err := r.materialize(ctx, state, spec, dagruntime.StatusSkipped, blockedReason)
+			node, err := r.materialize(ctx, state, spec, types.AnalysisNodeStatusSkipped, blockedReason)
 			if err != nil {
 				return err
 			}
@@ -159,7 +159,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 		}
 
 		if current == nil {
-			node, err := r.materialize(ctx, state, spec, dagruntime.StatusReady, "")
+			node, err := r.materialize(ctx, state, spec, types.AnalysisNodeStatusReady, "")
 			if err != nil {
 				return err
 			}
@@ -168,10 +168,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 		}
 
 		switch current.Status.Canonical() {
-		case dagruntime.StatusRunning, dagruntime.StatusSubmitted:
+		case types.AnalysisNodeStatusRunning, types.AnalysisNodeStatusSubmitted:
 			// The runtime owns this node.
 			continue
-		case dagruntime.StatusReady:
+		case types.AnalysisNodeStatusReady:
 			if !current.CacheHit {
 				// Already queued for execution.
 				continue
@@ -214,7 +214,7 @@ func (r *Reconciler) abortRemaining(ctx context.Context, state *passState) error
 		}
 		current := state.nodes[nodeID]
 		if current == nil {
-			node, err := r.materialize(ctx, state, spec, dagruntime.StatusSkipped, abortReason)
+			node, err := r.materialize(ctx, state, spec, types.AnalysisNodeStatusSkipped, abortReason)
 			if err != nil {
 				return err
 			}
@@ -223,11 +223,11 @@ func (r *Reconciler) abortRemaining(ctx context.Context, state *passState) error
 		}
 
 		switch current.Status.Canonical() {
-		case dagruntime.StatusPending:
+		case types.AnalysisNodeStatusPending:
 			if err := r.markNodeAborted(ctx, state, current); err != nil {
 				return err
 			}
-		case dagruntime.StatusReady:
+		case types.AnalysisNodeStatusReady:
 			if current.CacheHit {
 				// A cache hit is a reusable result, never claimed.
 				continue
@@ -386,7 +386,7 @@ func (r *Reconciler) markReadyForRerun(
 		"output_patterns":          probe.OutputPatterns,
 		"resolved_outputs":         types.JSONMap{},
 		"output_file_ids":          types.JSONMap{},
-		"status":                   dagruntime.StatusReady,
+		"status":                   types.AnalysisNodeStatusReady,
 		"cache_hit":                false,
 		"script_md5":               probe.ScriptMD5,
 		"params_md5":               probe.ParamsMD5,
@@ -476,7 +476,7 @@ func (r *Reconciler) invalidateDownstreamNode(
 		return nil
 	}
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":                   dagruntime.StatusPending,
+		"status":                   types.AnalysisNodeStatusPending,
 		"cache_hit":                false,
 		"resolved_outputs":         types.JSONMap{},
 		"output_file_ids":          types.JSONMap{},
@@ -489,7 +489,7 @@ func (r *Reconciler) invalidateDownstreamNode(
 		return fmt.Errorf("invalidate downstream node for upstream rerun failed: %w", err)
 	}
 
-	node.Status = dagruntime.StatusPending
+	node.Status = types.AnalysisNodeStatusPending
 	node.CacheHit = false
 	node.ResolvedOutputs = types.JSONMap{}
 	node.OutputFileIDs = types.JSONMap{}
@@ -514,14 +514,14 @@ func (r *Reconciler) demoteNodeToPending(ctx context.Context, state *passState, 
 		return nil
 	}
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           dagruntime.StatusPending,
+		"status":           types.AnalysisNodeStatusPending,
 		"duration_seconds": 0,
 		"error_message":    "",
 		"exit_code":        0,
 	}); err != nil {
 		return fmt.Errorf("demote analysis node to pending failed: %w", err)
 	}
-	node.Status = dagruntime.StatusPending
+	node.Status = types.AnalysisNodeStatusPending
 	node.DurationSeconds = 0
 	node.ErrorMessage = ""
 	node.ExitCode = 0
@@ -541,14 +541,14 @@ func (r *Reconciler) markNodeAborted(ctx context.Context, state *passState, node
 		return nil
 	}
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           dagruntime.StatusSkipped,
+		"status":           types.AnalysisNodeStatusSkipped,
 		"error_message":    abortReason,
 		"duration_seconds": 0,
 		"exit_code":        0,
 	}); err != nil {
 		return fmt.Errorf("abort analysis node failed: %w", err)
 	}
-	node.Status = dagruntime.StatusSkipped
+	node.Status = types.AnalysisNodeStatusSkipped
 	node.ErrorMessage = abortReason
 	node.DurationSeconds = 0
 	node.ExitCode = 0
@@ -575,7 +575,7 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, progress *runProgress, n
 
 	attempt := node.Retry + 1
 	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           dagruntime.StatusReady,
+		"status":           types.AnalysisNodeStatusReady,
 		"retry":            attempt,
 		"cache_hit":        false,
 		"error_message":    "",
@@ -587,7 +587,7 @@ func (r *Reconciler) ScheduleRetry(ctx context.Context, progress *runProgress, n
 	}
 
 	node.Retry = attempt
-	node.Status = dagruntime.StatusReady
+	node.Status = types.AnalysisNodeStatusReady
 	node.CacheHit = false
 	node.ErrorMessage = ""
 	node.ExitCode = 0
@@ -634,7 +634,7 @@ func applyRerunToNode(existing *types.AnalysisNode, probe *types.AnalysisNode, r
 	existing.OutputPatterns = probe.OutputPatterns
 	existing.ResolvedOutputs = types.JSONMap{}
 	existing.OutputFileIDs = types.JSONMap{}
-	existing.Status = dagruntime.StatusReady
+	existing.Status = types.AnalysisNodeStatusReady
 	existing.CacheHit = false
 	existing.ScriptMD5 = probe.ScriptMD5
 	existing.ParamsMD5 = probe.ParamsMD5

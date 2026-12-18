@@ -108,14 +108,14 @@ func (o *nodeOrchestrator) StartAsync(ctx context.Context, analysisNodeID int64)
 	status := node.Status.Canonical()
 	shouldPublishSubmitted := false
 	switch status {
-	case dagruntime.StatusRunning, dagruntime.StatusDone, dagruntime.StatusFailed, dagruntime.StatusSkipped, dagruntime.StatusCached:
+	case types.AnalysisNodeStatusRunning, types.AnalysisNodeStatusDone, types.AnalysisNodeStatusFailed, types.AnalysisNodeStatusSkipped, types.AnalysisNodeStatusCached:
 		return nil
-	case dagruntime.StatusSubmitted:
+	case types.AnalysisNodeStatusSubmitted:
 		// keep status as submitted
 		shouldPublishSubmitted = true
-	case dagruntime.StatusReady:
+	case types.AnalysisNodeStatusReady:
 		if err := o.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-			"status":     dagruntime.StatusSubmitted,
+			"status":     types.AnalysisNodeStatusSubmitted,
 			"updated_at": time.Now().UTC(),
 		}); err != nil {
 			return err
@@ -133,7 +133,7 @@ func (o *nodeOrchestrator) StartAsync(ctx context.Context, analysisNodeID int64)
 			NodeID:         node.NodeID,
 			OccurredAt:     time.Now().UTC(),
 			Payload: map[string]any{
-				"status":           dagruntime.StatusSubmitted,
+				"status":           types.AnalysisNodeStatusSubmitted,
 				"analysis_node_id": node.AnalysisNodeID,
 			},
 		})
@@ -179,18 +179,18 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 	}
 
 	status := node.Status.Canonical()
-	if status == dagruntime.StatusStopping {
+	if status == types.AnalysisNodeStatusStopping {
 		return nil
 	}
-	if status == dagruntime.StatusStopped || status == dagruntime.StatusDone || status == dagruntime.StatusFailed || status == dagruntime.StatusSkipped || status == dagruntime.StatusCached {
+	if status == types.AnalysisNodeStatusStopped || status == types.AnalysisNodeStatusDone || status == types.AnalysisNodeStatusFailed || status == types.AnalysisNodeStatusSkipped || status == types.AnalysisNodeStatusCached {
 		return nil
 	}
-	if status != dagruntime.StatusReady && status != dagruntime.StatusSubmitted && status != dagruntime.StatusRunning {
+	if status != types.AnalysisNodeStatusReady && status != types.AnalysisNodeStatusSubmitted && status != types.AnalysisNodeStatusRunning {
 		return fmt.Errorf("analysis node status must be ready/submitted/running, current=%s", node.Status)
 	}
 
 	values := map[string]any{
-		"status":        dagruntime.StatusStopping,
+		"status":        types.AnalysisNodeStatusStopping,
 		"error_message": "node stop requested by user",
 		"updated_at":    time.Now().UTC(),
 	}
@@ -205,7 +205,7 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 	// 		NodeID:         node.NodeID,
 	// 		OccurredAt:     time.Now().UTC(),
 	// 		Payload: map[string]any{
-	// 			"status":           dagruntime.StatusStopping,
+	// 			"status":           types.AnalysisNodeStatusStopping,
 	// 			"analysis_node_id": node.AnalysisNodeID,
 	// 		},
 	// 	})
@@ -233,7 +233,7 @@ func (o *nodeOrchestrator) StopAsync(ctx context.Context, analysisNodeID int64) 
 			durationSeconds = inst.RunDurationSeconds()
 		}
 		_ = o.repo.UpdateAnalysisNodeByAnalysisNodeID(bgCtx, node.AnalysisNodeID, map[string]any{
-			"status":           dagruntime.StatusFailed,
+			"status":           types.AnalysisNodeStatusFailed,
 			"error_message":    fmt.Sprintf("node stop failed: %v", execErr),
 			"duration_seconds": durationSeconds,
 			"updated_at":       now,

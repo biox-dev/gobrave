@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -30,7 +29,7 @@ func TestRerunAllKeepsCompletedNodes(t *testing.T) {
 		}
 		statuses := nodeStatuses(repo)
 		for _, nodeID := range []string{"a", "b", "c"} {
-			if statuses[nodeID] != dagruntime.StatusDone {
+			if statuses[nodeID] != types.AnalysisNodeStatusDone {
 				t.Fatalf("cycle %d: node %s must stay done, got %q (rerun_reason=%q)",
 					cycle, nodeID, statuses[nodeID], rerunReasonOf(repo, nodeID))
 			}
@@ -48,7 +47,7 @@ func TestRerunAllKeepsCompletedNodes(t *testing.T) {
 // back by a resume - must still be made runnable again, or the graph would deadlock.
 func TestRerunAllStillPromotesNodesWithoutResult(t *testing.T) {
 	orchestrator, repo, plan := newRerunOrderingFixture(t, func(nodes []*types.AnalysisNode) {
-		nodes[1].Status = dagruntime.StatusPending
+		nodes[1].Status = types.AnalysisNodeStatusPending
 	})
 	analysis := &types.AnalysisWorkflow{ID: 7, ProjectID: 1, CacheType: types.CacheTypeRerunAll}
 
@@ -57,13 +56,13 @@ func TestRerunAllStillPromotesNodesWithoutResult(t *testing.T) {
 	}
 
 	statuses := nodeStatuses(repo)
-	if statuses["a"] != dagruntime.StatusDone {
+	if statuses["a"] != types.AnalysisNodeStatusDone {
 		t.Fatalf("a reusable node must stay done, got %q", statuses["a"])
 	}
-	if statuses["b"] != dagruntime.StatusReady {
+	if statuses["b"] != types.AnalysisNodeStatusReady {
 		t.Fatalf("a node without a result must be queued again, got %q", statuses["b"])
 	}
-	if statuses["c"] != dagruntime.StatusDone {
+	if statuses["c"] != types.AnalysisNodeStatusDone {
 		t.Fatalf("c must keep waiting for the rerun of b, got %q", statuses["c"])
 	}
 }

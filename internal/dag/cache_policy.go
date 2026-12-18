@@ -240,7 +240,7 @@ func rerunWhenNotReusable(node *types.AnalysisNode) (CacheDecision, bool) {
 		return CacheDecision{}, false
 	}
 	status := normaliseNodeStatus(node)
-	if status == "" || status == StatusPending {
+	if status == "" || status == types.AnalysisNodeStatusPending {
 		return CacheDecision{Rerun: true, Reason: "node has no execution state"}, true
 	}
 	if IsTerminalStatus(status) && !isSuccessNodeStatus(node) {

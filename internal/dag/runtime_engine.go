@@ -69,7 +69,7 @@ func (e *RuntimeEngine) GetSnapshot(ctx context.Context, analysisID int64) (*Run
 	for _, node := range nodes {
 		status := node.Status.Canonical()
 		if status == "" {
-			status = StatusPending
+			status = types.AnalysisNodeStatusPending
 		}
 		statusCount[status]++
 		if isTerminalNodeStatus(node) {
@@ -77,10 +77,10 @@ func (e *RuntimeEngine) GetSnapshot(ctx context.Context, analysisID int64) (*Run
 		} else {
 			isFinished = false
 		}
-		if status == StatusReady && !node.CacheHit {
+		if status == types.AnalysisNodeStatusReady && !node.CacheHit {
 			readyCount++
 		}
-		if status == StatusRunning || status == StatusSubmitted {
+		if status == types.AnalysisNodeStatusRunning || status == types.AnalysisNodeStatusSubmitted {
 			runningCount++
 		}
 	}
@@ -125,9 +125,9 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 	for _, node := range nodes {
 		status := node.Status.Canonical()
 		if status == "" {
-			status = StatusPending
+			status = types.AnalysisNodeStatusPending
 		}
-		if status != StatusPending {
+		if status != types.AnalysisNodeStatusPending {
 			continue
 		}
 
@@ -145,7 +145,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 			if !isSuccessNodeStatus(upstream) {
 				canRun = false
 				_ = e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-					"status":           StatusSkipped,
+					"status":           types.AnalysisNodeStatusSkipped,
 					"duration_seconds": 0,
 					"error_message":    fmt.Sprintf("upstream node %s ended with status %s", upstream.NodeID, upstreamStatus),
 				})
@@ -153,7 +153,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 			}
 		}
 		if canRun {
-			if err := e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": StatusReady}); err != nil {
+			if err := e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{"status": types.AnalysisNodeStatusReady}); err != nil {
 				return err
 			}
 		}
@@ -163,7 +163,7 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 }
 
 func (e *RuntimeEngine) ClaimNextReadyNode(ctx context.Context, analysisID int64) (*types.AnalysisNode, error) {
-	node, err := e.repo.ClaimNextReadyNode(ctx, analysisID, StatusReady.String(), StatusSubmitted.String())
+	node, err := e.repo.ClaimNextReadyNode(ctx, analysisID, types.AnalysisNodeStatusReady.String(), types.AnalysisNodeStatusSubmitted.String())
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil
@@ -178,15 +178,15 @@ func (e *RuntimeEngine) MarkNodeRunning(ctx context.Context, analysisNodeID int6
 	if err != nil {
 		return nil, err
 	}
-	if err := EnsureTransition(node.Status.Canonical(), StatusRunning); err != nil {
+	if err := EnsureTransition(node.Status.Canonical(), types.AnalysisNodeStatusRunning); err != nil {
 		return nil, err
 	}
 	if err := e.repo.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status": StatusRunning,
+		"status": types.AnalysisNodeStatusRunning,
 	}); err != nil {
 		return nil, err
 	}
-	node.Status = StatusRunning
+	node.Status = types.AnalysisNodeStatusRunning
 	return node, nil
 }
 
@@ -211,7 +211,7 @@ func (e *RuntimeEngine) CompleteNode(
 	}
 	status = status.Canonical()
 	if status == "" {
-		status = StatusDone
+		status = types.AnalysisNodeStatusDone
 	}
 	if err := EnsureTransition(node.Status.Canonical(), status); err != nil {
 		return nil, err
@@ -226,12 +226,12 @@ func (e *RuntimeEngine) CompleteNode(
 		"duration_seconds": durationSeconds,
 		"error_message":    nil,
 	}
-	if status == StatusFailed {
+	if status == types.AnalysisNodeStatusFailed {
 		if strings.TrimSpace(errorMessage) == "" {
 			errorMessage = "node execution failed"
 		}
 		updates["error_message"] = errorMessage
-	} else if status == StatusStopped {
+	} else if status == types.AnalysisNodeStatusStopped {
 		if strings.TrimSpace(errorMessage) == "" {
 			errorMessage = "node stopped by user"
 		}
@@ -307,7 +307,7 @@ func isTerminalNodeStatus(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == StatusReady && node.CacheHit {
+	if status == types.AnalysisNodeStatusReady && node.CacheHit {
 		return true
 	}
 	return IsTerminalStatus(status)
@@ -318,7 +318,7 @@ func isSuccessNodeStatus(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == StatusReady && node.CacheHit {
+	if status == types.AnalysisNodeStatusReady && node.CacheHit {
 		return true
 	}
 	return IsSuccessStatus(status)

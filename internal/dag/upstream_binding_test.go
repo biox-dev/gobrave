@@ -103,7 +103,7 @@ func gatherFixture() ([]*types.AnalysisEdge, map[string]*types.AnalysisNode, *fa
 
 		upstream[nodeID] = &types.AnalysisNode{
 			NodeID:          nodeID,
-			Status:          StatusDone,
+			Status:          types.AnalysisNodeStatusDone,
 			ResolvedOutputs: types.JSONMap{"prokka_fna": path},
 			OutputFileIDs:   types.JSONMap{"prokka_fna": fileID},
 		}
@@ -211,7 +211,7 @@ func TestApplySelectAssayBindingsSingleFileKeepsObjectForm(t *testing.T) {
 	upstream := map[string]*types.AnalysisNode{
 		"align_1": {
 			NodeID:          "align_1",
-			Status:          StatusDone,
+			Status:          types.AnalysisNodeStatusDone,
 			ResolvedOutputs: types.JSONMap{"bam": "/data/a.bam"},
 			OutputFileIDs:   types.JSONMap{"bam": "101"},
 		},
@@ -256,7 +256,7 @@ func TestApplySelectAssayBindingsKeepsOtherRequestValues(t *testing.T) {
 	upstream := map[string]*types.AnalysisNode{
 		"prokka_1": {
 			NodeID:          "prokka_1",
-			Status:          StatusDone,
+			Status:          types.AnalysisNodeStatusDone,
 			ResolvedOutputs: types.JSONMap{"prokka_fna": "/data/prokka/g1.fna"},
 			OutputFileIDs:   types.JSONMap{"prokka_fna": "101"},
 		},
@@ -298,7 +298,7 @@ func TestApplySelectAssayBindingsSkipsUnparseableRequestParam(t *testing.T) {
 	upstream := map[string]*types.AnalysisNode{
 		"prokka_1": {
 			NodeID:          "prokka_1",
-			Status:          StatusDone,
+			Status:          types.AnalysisNodeStatusDone,
 			ResolvedOutputs: types.JSONMap{"prokka_fna": "/data/prokka/g1.fna"},
 			OutputFileIDs:   types.JSONMap{"prokka_fna": "101"},
 		},

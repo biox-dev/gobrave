@@ -106,7 +106,7 @@ func nodeRecord(level string, event string, node *types.AnalysisNode) *trace.Rec
 
 // nodeEventLevel rates a node transition: a skipped node is worth noticing.
 func nodeEventLevel(status types.AnalysisNodeStatus) string {
-	if status.Canonical() == dagruntime.StatusSkipped {
+	if status.Canonical() == types.AnalysisNodeStatusSkipped {
 		return trace.LevelWarn
 	}
 	return trace.LevelInfo
@@ -187,7 +187,7 @@ func (o *Orchestrator) NodeDemoted(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeDemote, node).
-		Set(trace.ColumnStatus, dagruntime.StatusPending.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusPending.String()).
 		Set(trace.ColumnRerunReason, "upstream not satisfied"))
 }
 
@@ -197,7 +197,7 @@ func (o *Orchestrator) NodeRerun(node *types.AnalysisNode, reason string) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeRerun, node).
-		Set(trace.ColumnStatus, dagruntime.StatusReady.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusReady.String()).
 		Set(trace.ColumnRerunReason, reason))
 }
 
@@ -207,7 +207,7 @@ func (o *Orchestrator) NodeAborted(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventNodeAbort, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSkipped.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusSkipped.String()).
 		Set(trace.ColumnError, abortReason))
 }
 
@@ -233,7 +233,7 @@ func (o *Orchestrator) traceNodeSubmit(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelInfo, traceEventNodeSubmit, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()))
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusSubmitted.String()))
 }
 
 // traceSubmitCancelled records a claim that was cancelled before reaching a worker.
@@ -242,6 +242,6 @@ func (o *Orchestrator) traceSubmitCancelled(node *types.AnalysisNode) {
 		return
 	}
 	o.trace(node.AnalysisID, nodeRecord(trace.LevelWarn, traceEventSubmitCancelled, node).
-		Set(trace.ColumnStatus, dagruntime.StatusSubmitted.String()).
+		Set(trace.ColumnStatus, types.AnalysisNodeStatusSubmitted.String()).
 		Set(trace.ColumnError, "cancelled before the node reached a worker"))
 }

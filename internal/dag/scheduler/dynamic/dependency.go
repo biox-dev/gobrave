@@ -208,7 +208,7 @@ func isFailedNode(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := normaliseNodeStatus(node)
-	if status == "" || status == dagruntime.StatusPending {
+	if status == "" || status == types.AnalysisNodeStatusPending {
 		return false
 	}
 	return dagruntime.IsTerminalStatus(status) && !dagruntime.IsSuccessStatus(status)
@@ -222,7 +222,7 @@ func isFailedNode(node *types.AnalysisNode) bool {
 // own convergence, and a skipped node is already a consequence of a freeze or of a
 // failed upstream.
 func hasFailedStatus(node *types.AnalysisNode) bool {
-	return normaliseNodeStatus(node) == dagruntime.StatusFailed
+	return normaliseNodeStatus(node) == types.AnalysisNodeStatusFailed
 }
 
 // markAttempted records that this run has taken ownership of nodeID.

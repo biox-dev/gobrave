@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -90,7 +89,7 @@ func TestMaterializeGatherMatchesStandaloneNodeInputs(t *testing.T) {
 		fileID := []string{"101", "102", "103"}[i]
 		upstream[nodeID] = &types.AnalysisNode{
 			NodeID:          nodeID,
-			Status:          dagruntime.StatusDone,
+			Status:          types.AnalysisNodeStatusDone,
 			ResolvedOutputs: types.JSONMap{"prokka_fna": "/data/prokka/" + name + "/" + name + ".fna"},
 			OutputFileIDs:   types.JSONMap{"prokka_fna": fileID},
 		}
@@ -111,7 +110,7 @@ func TestMaterializeGatherMatchesStandaloneNodeInputs(t *testing.T) {
 			// 编译器对 gather 句柄写的是列表占位，运行期由上游产物填充。
 			ResolvedInputs: types.JSONMap{"genome_list": []any{}},
 		},
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 		Incoming: edges,
 		Upstream: upstream,
 		Ctx:      context.Background(),
@@ -132,7 +131,7 @@ func TestMaterializeGatherMatchesStandaloneNodeInputs(t *testing.T) {
 				"genome_list": map[string]any{"files": []any{"101", "102", "103"}},
 			},
 		},
-		Status: dagruntime.StatusReady,
+		Status: types.AnalysisNodeStatusReady,
 		Ctx:    context.Background(),
 		Parser: parser,
 	})

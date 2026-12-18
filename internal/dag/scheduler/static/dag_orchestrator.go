@@ -229,7 +229,7 @@ func (o *dagOrchestrator) StartAsync(ctx context.Context, analysisID int64, _ ma
 		} else {
 			if result == nil || result.Snapshot == nil {
 				finalStatus = types.AnalysisStatusFailed
-			} else if failedCount := result.Snapshot.StatusCount[dagruntime.StatusFailed]; failedCount > 0 {
+			} else if failedCount := result.Snapshot.StatusCount[types.AnalysisNodeStatusFailed]; failedCount > 0 {
 				finalStatus = types.AnalysisStatusFailed
 			}
 			if finalStatus == types.AnalysisStatusFinished {

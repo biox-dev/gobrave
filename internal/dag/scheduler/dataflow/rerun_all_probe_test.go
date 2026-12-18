@@ -12,7 +12,7 @@ import (
 // a row the current run itself could have created and finished.
 func TestProbeV3RerunAllResetsCompletedRow(t *testing.T) {
 	analysis, existing, repo := materializePersistedV3Node(t, types.CacheTypeRerunAll, "cmd:align", "params:align")
-	existing.Status = dagruntime.StatusDone
+	existing.Status = types.AnalysisNodeStatusDone
 	existing.CacheHit = true
 	runtime := &persistentDataflowRuntime{
 		repo:          repo,

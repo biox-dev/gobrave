@@ -12,7 +12,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/utils"
 )
 
-// analysisNodeDoneStatus 是「分析节点已完成」的状态值，与 dag.StatusDone 保持一致。
+// analysisNodeDoneStatus 是「分析节点已完成」的状态值，与 types.AnalysisNodeStatusDone 保持一致。
 const analysisNodeDoneStatus = "done"
 
 // AgentProjectContextProvider 实现 ProjectContextProvider：

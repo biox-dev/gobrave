@@ -183,9 +183,9 @@ func countFlowInflightNodes(snapshot *dagruntime.RuntimeSnapshot) int {
 	if snapshot == nil {
 		return 0
 	}
-	return snapshot.StatusCount[dagruntime.StatusSubmitted] +
-		snapshot.StatusCount[dagruntime.StatusRunning] +
-		snapshot.StatusCount[dagruntime.StatusStopping]
+	return snapshot.StatusCount[types.AnalysisNodeStatusSubmitted] +
+		snapshot.StatusCount[types.AnalysisNodeStatusRunning] +
+		snapshot.StatusCount[types.AnalysisNodeStatusStopping]
 }
 
 // pumpReadyQueue claims ready nodes and hands them straight to the worker pool.
@@ -276,7 +276,7 @@ func (o *Orchestrator) isRunComplete(
 	if pool.QueueLen() > 0 {
 		return false, nil
 	}
-	if failed := snapshot.StatusCount[dagruntime.StatusFailed]; failed > 0 {
+	if failed := snapshot.StatusCount[types.AnalysisNodeStatusFailed]; failed > 0 {
 		return true, fmt.Errorf("%d dynamic dag node(s) failed", failed)
 	}
 	return true, nil

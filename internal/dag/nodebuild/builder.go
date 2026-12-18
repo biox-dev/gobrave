@@ -391,7 +391,7 @@ func IsSuccessNode(node *types.AnalysisNode) bool {
 		return false
 	}
 	status := node.Status.Canonical()
-	if status == dagruntime.StatusReady && node.CacheHit {
+	if status == types.AnalysisNodeStatusReady && node.CacheHit {
 		return true
 	}
 	return dagruntime.IsSuccessStatus(status)

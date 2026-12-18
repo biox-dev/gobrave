@@ -27,7 +27,7 @@ const (
 	NodeCreationSourceScheduler = types.AnalysisNodeCreationSourceScheduler
 )
 
-// nodeExecutionStatusReady 与 dagruntime.StatusReady 同名同值。
+// nodeExecutionStatusReady 与 types.AnalysisNodeStatusReady 同名同值。
 //
 // analysisform 被 dag 的下游（prepare 等）引用，直接 import dag 会形成循环，故在此复用字面量。
 const nodeExecutionStatusReady = "ready"

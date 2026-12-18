@@ -3,7 +3,6 @@ package dynamic2
 import (
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -42,28 +41,28 @@ func TestPassStateReadsPersistedStatuses(t *testing.T) {
 	}{
 		{
 			name:       "successful upstream unlocks dependant",
-			upstream:   &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusDone},
+			upstream:   &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusDone},
 			wantCanRun: true,
 		},
 		{
 			name:       "cache hit counts as a reusable result",
-			upstream:   &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusReady, CacheHit: true},
+			upstream:   &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusReady, CacheHit: true},
 			wantCanRun: true,
 		},
 		{
 			name:       "running upstream keeps dependant pending",
-			upstream:   &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusRunning},
+			upstream:   &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusRunning},
 			wantCanRun: false,
 		},
 		{
 			name:       "failed upstream blocks dependant",
-			upstream:   &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusFailed},
+			upstream:   &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusFailed},
 			wantCanRun: false,
 			wantBlock:  true,
 		},
 		{
 			name:       "skipped upstream blocks dependant",
-			upstream:   &types.AnalysisNode{NodeID: "a1", Status: dagruntime.StatusSkipped},
+			upstream:   &types.AnalysisNode{NodeID: "a1", Status: types.AnalysisNodeStatusSkipped},
 			wantCanRun: false,
 			wantBlock:  true,
 		},
@@ -85,8 +84,8 @@ func TestPassStateReadsPersistedStatuses(t *testing.T) {
 func TestPassStateSatisfactionIsTransitive(t *testing.T) {
 	graph := newTestGraph(t)
 	done := []*types.AnalysisNode{
-		{NodeID: "a1", Status: dagruntime.StatusDone},
-		{NodeID: "b1", Status: dagruntime.StatusDone},
+		{NodeID: "a1", Status: types.AnalysisNodeStatusDone},
+		{NodeID: "b1", Status: types.AnalysisNodeStatusDone},
 	}
 	state := newPassState(graph, done)
 	if !state.satisfied("b1") {
@@ -95,7 +94,7 @@ func TestPassStateSatisfactionIsTransitive(t *testing.T) {
 
 	// A cache-invalidated ancestor stops its subtree from being satisfied even
 	// though the dependant's own row still says done.
-	done[0].Status = dagruntime.StatusReady
+	done[0].Status = types.AnalysisNodeStatusReady
 	state = newPassState(graph, done)
 	if state.satisfied("b1") {
 		t.Fatal("b1 must not be satisfied while an ancestor is queued for rerun")
@@ -108,7 +107,7 @@ func TestPassStateSatisfactionIsTransitive(t *testing.T) {
 func TestRunProgressAttemptedFailure(t *testing.T) {
 	graph := newTestGraph(t)
 	state := newPassState(graph, []*types.AnalysisNode{
-		{NodeID: "a1", Status: dagruntime.StatusFailed},
+		{NodeID: "a1", Status: types.AnalysisNodeStatusFailed},
 	})
 
 	progress := newRunProgress()

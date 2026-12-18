@@ -85,12 +85,12 @@ func materializePersistedV3Node(t *testing.T, cacheType int, commandMD5, paramsM
 	node, err := nodebuild.Materialize(nodebuild.MaterializeRequest{
 		Analysis: analysis,
 		Spec:     &nodebuild.Spec{NodeID: "align", ResolvedInputs: resolved},
-		Status:   dagruntime.StatusReady,
+		Status:   types.AnalysisNodeStatusReady,
 	})
 	if err != nil {
 		t.Fatalf("materialize persisted node failed: %v", err)
 	}
-	node.Status = dagruntime.StatusDone
+	node.Status = types.AnalysisNodeStatusDone
 	node.ScriptMD5 = commandMD5
 	node.ParamsMD5 = paramsMD5
 	node.IOSchemaMD5 = "io:" + node.NodeID
@@ -134,8 +134,8 @@ func TestV3FingerprintPolicyRerunsWhenScriptChanged(t *testing.T) {
 	if node.AnalysisNodeID != existing.AnalysisNodeID {
 		t.Fatalf("rerun must reset the persisted node in place, got %q want %q", node.AnalysisNodeID, existing.AnalysisNodeID)
 	}
-	if node.Status != dagruntime.StatusReady {
-		t.Fatalf("rerun node status = %q, want %q", node.Status, dagruntime.StatusReady)
+	if node.Status != types.AnalysisNodeStatusReady {
+		t.Fatalf("rerun node status = %q, want %q", node.Status, types.AnalysisNodeStatusReady)
 	}
 	if node.RerunReason != "script changed" {
 		t.Fatalf("rerun reason = %q, want %q", node.RerunReason, "script changed")
@@ -191,7 +191,7 @@ func TestV3ReuseExistingPolicyIgnoresFingerprint(t *testing.T) {
 
 func TestV3DoesNotResetInFlightNode(t *testing.T) {
 	analysis, existing, repo := materializePersistedV3Node(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, "cmd:stale", "params:stale")
-	existing.Status = dagruntime.StatusRunning
+	existing.Status = types.AnalysisNodeStatusRunning
 	runtime := &persistentDataflowRuntime{
 		repo:          repo,
 		workflowRepo:  stubWorkflowRepoV3{script: &types.Script{ID: 42}},
@@ -211,7 +211,7 @@ func TestV3DoesNotResetInFlightNode(t *testing.T) {
 
 func TestV3ReusePolicyRerunsFailedNode(t *testing.T) {
 	analysis, existing, repo := materializePersistedV3Node(t, types.CacheTypeReuseExistingNode, "", "")
-	existing.Status = dagruntime.StatusFailed
+	existing.Status = types.AnalysisNodeStatusFailed
 	runtime := &persistentDataflowRuntime{
 		repo:          repo,
 		workflowRepo:  stubWorkflowRepoV3{script: &types.Script{ID: 42}},

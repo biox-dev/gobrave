@@ -3,7 +3,6 @@ package dataflow
 import (
 	"testing"
 
-	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
@@ -17,28 +16,28 @@ func TestResumeNodeStatusForRestart(t *testing.T) {
 	}{
 		{
 			name:         "submitted should become ready",
-			status:       dagruntime.StatusSubmitted,
+			status:       types.AnalysisNodeStatusSubmitted,
 			hasContainer: false,
-			wantStatus:   dagruntime.StatusReady,
+			wantStatus:   types.AnalysisNodeStatusReady,
 			wantReset:    true,
 		},
 		{
 			name:         "running without container should become ready",
-			status:       dagruntime.StatusRunning,
+			status:       types.AnalysisNodeStatusRunning,
 			hasContainer: false,
-			wantStatus:   dagruntime.StatusReady,
+			wantStatus:   types.AnalysisNodeStatusReady,
 			wantReset:    true,
 		},
 		{
 			name:         "running with container should keep running",
-			status:       dagruntime.StatusRunning,
+			status:       types.AnalysisNodeStatusRunning,
 			hasContainer: true,
 			wantStatus:   "",
 			wantReset:    false,
 		},
 		{
 			name:         "terminal status should not reset",
-			status:       dagruntime.StatusDone,
+			status:       types.AnalysisNodeStatusDone,
 			hasContainer: false,
 			wantStatus:   "",
 			wantReset:    false,
@@ -47,7 +46,7 @@ func TestResumeNodeStatusForRestart(t *testing.T) {
 			name:         "status trim and lowercase",
 			status:       "  SUBMITTED ",
 			hasContainer: false,
-			wantStatus:   dagruntime.StatusReady,
+			wantStatus:   types.AnalysisNodeStatusReady,
 			wantReset:    true,
 		},
 	}
