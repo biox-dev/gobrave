@@ -300,7 +300,7 @@ func (o *Orchestrator) supervise(
 
 	status := types.AnalysisStatusFinished
 	var runErr error
-	switch err := o.execute(runCtx, analysis, graph, sink); {
+	switch err := o.execute(runCtx, analysis, graph, sink, resume); {
 	case errors.Is(err, errRunStopped):
 		status = types.AnalysisStatusStopped
 	case err != nil:

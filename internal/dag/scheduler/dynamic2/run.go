@@ -39,12 +39,13 @@ func (o *Orchestrator) execute(
 	analysis *types.AnalysisWorkflow,
 	graph *Graph,
 	sink *dagruntime.AnalysisEventSink,
+	resume bool,
 ) error {
 	if err := o.persistEdges(ctx, graph); err != nil {
 		return err
 	}
 
-	exec := o.newRunExecution(analysis, graph)
+	exec := o.newRunExecution(analysis, graph, !resume)
 	if sink == nil {
 		// Defensive: without a sink the loop still converges through the watchdog.
 		sink = dagruntime.NewAnalysisEventSink()
@@ -117,20 +118,21 @@ func (o *Orchestrator) execute(
 }
 
 // newRunExecution builds the per-run collaborators.
-func (o *Orchestrator) newRunExecution(analysis *types.AnalysisWorkflow, graph *Graph) *runExecution {
+func (o *Orchestrator) newRunExecution(analysis *types.AnalysisWorkflow, graph *Graph, markReusedAsCached bool) *runExecution {
 	return &runExecution{
 		analysis: analysis,
 		graph:    graph,
 		progress: newRunProgress(),
 		reconciler: NewReconciler(ReconcilerDeps{
-			Analyses:      o.repo,
-			Workflows:     o.workflowRepo,
-			Analysis:      analysis,
-			Graph:         graph,
-			Builder:       NewNodeBuilder(o.requestParser),
-			Fingerprinter: o.fingerprinter,
-			Policies:      o.opts.CachePolicies,
-			Observer:      o,
+			Analyses:           o.repo,
+			Workflows:          o.workflowRepo,
+			Analysis:           analysis,
+			Graph:              graph,
+			Builder:            NewNodeBuilder(o.requestParser),
+			Fingerprinter:      o.fingerprinter,
+			Policies:           o.opts.CachePolicies,
+			Observer:           o,
+			MarkReusedAsCached: markReusedAsCached,
 		}),
 	}
 }

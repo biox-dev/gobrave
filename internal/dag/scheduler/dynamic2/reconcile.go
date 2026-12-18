@@ -48,6 +48,10 @@ type ReconcilerDeps struct {
 	Policies *dagruntime.CachePolicyRegistry
 	// Observer receives scheduling decisions; optional.
 	Observer ReconcileObserver
+	// MarkReusedAsCached rewrites inherited successful nodes to cached once the
+	// cache policy confirms reuse. It is true for a new run and false for crash
+	// recovery, so a resumed run keeps the nodes it already completed as done.
+	MarkReusedAsCached bool
 }
 
 // Reconciler materializes compiled templates into analysis_node rows and
@@ -58,27 +62,29 @@ type ReconcilerDeps struct {
 // idempotent and immune to state drift after reruns, concurrent edits or
 // crash-restarts. It is the only component allowed to create nodes.
 type Reconciler struct {
-	analyses      interfaces.AnalysisRepository
-	workflows     interfaces.WorkflowRepository
-	analysis      *types.AnalysisWorkflow
-	graph         *Graph
-	builder       *NodeBuilder
-	fingerprinter dagruntime.NodeArtifactFingerprinter
-	policies      *dagruntime.CachePolicyRegistry
-	observer      ReconcileObserver
+	analyses           interfaces.AnalysisRepository
+	workflows          interfaces.WorkflowRepository
+	analysis           *types.AnalysisWorkflow
+	graph              *Graph
+	builder            *NodeBuilder
+	fingerprinter      dagruntime.NodeArtifactFingerprinter
+	policies           *dagruntime.CachePolicyRegistry
+	observer           ReconcileObserver
+	markReusedAsCached bool
 }
 
 // NewReconciler builds a reconciler.
 func NewReconciler(deps ReconcilerDeps) *Reconciler {
 	return &Reconciler{
-		analyses:      deps.Analyses,
-		workflows:     deps.Workflows,
-		analysis:      deps.Analysis,
-		graph:         deps.Graph,
-		builder:       deps.Builder,
-		fingerprinter: deps.Fingerprinter,
-		policies:      deps.Policies,
-		observer:      deps.Observer,
+		analyses:           deps.Analyses,
+		workflows:          deps.Workflows,
+		analysis:           deps.Analysis,
+		graph:              deps.Graph,
+		builder:            deps.Builder,
+		fingerprinter:      deps.Fingerprinter,
+		policies:           deps.Policies,
+		observer:           deps.Observer,
+		markReusedAsCached: deps.MarkReusedAsCached,
 	}
 }
 
@@ -183,6 +189,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 			return err
 		}
 		if !decision.Rerun {
+			if err := r.markReusedNodeAsCached(ctx, state, progress, current); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := r.markReadyForRerun(ctx, state, current, probe, decision.Reason); err != nil {
@@ -353,6 +362,52 @@ func (r *Reconciler) buildProbe(
 		return existing, nil
 	}
 	return probe, nil
+}
+
+// markReusedNodeAsCached rewrites an inherited successful result to cached once
+// the cache policy confirms it is reused by this run.
+//
+// The marker lives here (instead of before scheduling starts) because only the
+// policy decision knows whether a node's fingerprints still match: a node whose
+// script/params changed is reset to ready instead. Nodes this run claimed are
+// skipped so a result produced by the current run stays done.
+func (r *Reconciler) markReusedNodeAsCached(
+	ctx context.Context,
+	state *passState,
+	progress *runProgress,
+	node *types.AnalysisNode,
+) error {
+	if r == nil || !r.markReusedAsCached || node == nil || !isValidNodeIdentity(node.AnalysisNodeID) {
+		return nil
+	}
+	switch node.Status.Canonical() {
+	case types.AnalysisNodeStatusCached:
+		if node.CacheHit {
+			return nil
+		}
+	case types.AnalysisNodeStatusDone:
+	case types.AnalysisNodeStatusReady:
+		if !node.CacheHit {
+			return nil
+		}
+	default:
+		return nil
+	}
+	if progress.wasAttempted(node.NodeID) {
+		return nil
+	}
+	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
+		"status":    types.AnalysisNodeStatusCached.String(),
+		"cache_hit": true,
+	}); err != nil {
+		return fmt.Errorf("mark analysis node cached failed: %w", err)
+	}
+	node.Status = types.AnalysisNodeStatusCached
+	node.CacheHit = true
+	if state != nil {
+		state.invalidate()
+	}
+	return nil
 }
 
 // markReadyForRerun resets a persisted node so the runtime can claim it again.

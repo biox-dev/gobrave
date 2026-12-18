@@ -104,6 +104,14 @@ func (p *runProgress) clearAttempted(nodeID string) {
 	delete(p.attempted, strings.TrimSpace(nodeID))
 }
 
+// wasAttempted reports whether nodeID was claimed by this run.
+func (p *runProgress) wasAttempted(nodeID string) bool {
+	if p == nil {
+		return false
+	}
+	return p.attempted[strings.TrimSpace(nodeID)]
+}
+
 // hasAttemptedFailure reports whether a node this run dispatched came back
 // failed. Failures inherited from a previous run are excluded on purpose.
 func (p *runProgress) hasAttemptedFailure(state *passState) bool {

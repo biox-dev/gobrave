@@ -486,6 +486,66 @@ func TestReconcileDemotesReadyNodeWhenUpstreamIsNotSatisfied(t *testing.T) {
 	}
 }
 
+// TestReconcileMarksReusedNodesCached pins the rerun marker: a node the cache
+// policy keeps becomes cached, while a node this run executed stays done.
+func TestReconcileMarksReusedNodesCached(t *testing.T) {
+	cases := []struct {
+		name      string
+		attempted []string
+		want      map[string]types.AnalysisNodeStatus
+	}{
+		{
+			name: "inherited successful nodes become cached",
+			want: map[string]types.AnalysisNodeStatus{
+				"a": types.AnalysisNodeStatusCached,
+				"b": types.AnalysisNodeStatusCached,
+				"c": types.AnalysisNodeStatusCached,
+			},
+		},
+		{
+			name:      "a node executed by this run stays done",
+			attempted: []string{"a"},
+			want: map[string]types.AnalysisNodeStatus{
+				"a": types.AnalysisNodeStatusDone,
+				"b": types.AnalysisNodeStatusCached,
+				"c": types.AnalysisNodeStatusCached,
+			},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode,
+				&types.AnalysisNode{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone},
+				&types.AnalysisNode{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusDone},
+				&types.AnalysisNode{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone},
+			)
+			fixture.reconciler.markReusedAsCached = true
+			for _, nodeID := range testCase.attempted {
+				fixture.progress.markAttempted(nodeID)
+			}
+
+			if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+				t.Fatalf("reconcile failed: %v", err)
+			}
+			statuses := nodeStatuses(fixture.repo.nodes)
+			for nodeID, want := range testCase.want {
+				if statuses[nodeID] != want {
+					t.Fatalf("node %s status = %q, want %q (all=%v)", nodeID, statuses[nodeID], want, statuses)
+				}
+			}
+			for _, node := range fixture.repo.nodes {
+				if node.Status != types.AnalysisNodeStatusCached {
+					continue
+				}
+				if !node.CacheHit {
+					t.Fatalf("cached node %s should have cache_hit=true", node.NodeID)
+				}
+			}
+		})
+	}
+}
+
 // TestPumpReadyQueueDoesNotClaimAfterFreeze pins the dispatch half of the freeze.
 func TestPumpReadyQueueDoesNotClaimAfterFreeze(t *testing.T) {
 	ctx := context.Background()
