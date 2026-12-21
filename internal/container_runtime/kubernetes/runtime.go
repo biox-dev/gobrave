@@ -526,8 +526,19 @@ func (k *KubernetesRuntime) createDeployment(ctx context.Context, namespace stri
 
 	_, err := k.clientset.AppsV1().Deployments(namespace).Create(ctx, deploy, metav1.CreateOptions{})
 	if err != nil {
+		// 资源名由实例 ID 唯一确定（见 buildRuntimeResourceName），同名 Deployment
+		// 说明是同一个实例的创建请求被重试（outbox 重投 / 进程重启）。直接收养
+		// 已存在的资源，交给后续 Start/Monitor 收敛状态，避免无限失败重试；
+		// 正在删除的资源不能收养，返回可重试错误等它消失。
 		if apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("deployment already exists: %s", name)
+			existing, getErr := k.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+			if getErr != nil {
+				return fmt.Errorf("get existing deployment %s: %w", name, getErr)
+			}
+			if existing.DeletionTimestamp != nil {
+				return fmt.Errorf("deployment is being deleted: %s", name)
+			}
+			return nil
 		}
 		return fmt.Errorf("create deployment %s: %w", name, err)
 	}
@@ -580,8 +591,18 @@ func (k *KubernetesRuntime) createJob(ctx context.Context, namespace string, nam
 
 	_, err := k.clientset.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
+		// 与 createDeployment 同理：同名 Job 属于同一实例的重试创建请求，
+		// 幂等收养即可（Start 会取消挂起、Monitor 会按实际状态收敛）；
+		// 正在删除的资源不能收养，返回可重试错误等它消失。
 		if apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("job already exists: %s", name)
+			existing, getErr := k.clientset.BatchV1().Jobs(namespace).Get(ctx, name, metav1.GetOptions{})
+			if getErr != nil {
+				return fmt.Errorf("get existing job %s: %w", name, getErr)
+			}
+			if existing.DeletionTimestamp != nil {
+				return fmt.Errorf("job is being deleted: %s", name)
+			}
+			return nil
 		}
 		return fmt.Errorf("create job %s: %w", name, err)
 	}

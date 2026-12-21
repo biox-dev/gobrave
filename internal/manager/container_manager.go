@@ -279,8 +279,17 @@ func concurrencyOccupiedStatuses() []types.ContainerStatus {
 		types.ContainerRunning,
 		types.ContainerStarting,
 		types.ContainerStopping,
-		types.ContainerStopPending,
 	}
+}
+
+// containerStatusOccupiesConcurrency 判断状态是否计入创建并发额度。
+func containerStatusOccupiesConcurrency(status types.ContainerStatus) bool {
+	for _, item := range concurrencyOccupiedStatuses() {
+		if status == item {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ContainerManager) GetMaxConcurrency() int {
@@ -413,7 +422,8 @@ func (m *ContainerManager) CreateByTemplateWithOptions(ctx context.Context, opts
 		OwnerType:   opts.OwnerType,
 		OwnerID:     opts.OwnerID,
 		Name:        opts.Name,
-		Status:      types.ContainerCreatePending,
+		// 没有 pending 中转态：入队即进入 creating，worker 消费时同态迁移只补事件。
+		Status: types.ContainerCreating,
 	}
 	// Kind 只在实例上落一次：异步链路的 worker 从实例读它来决定怎么组装运行时 spec，
 	// 因此这里必须与 Sync 与否无关地写进数据库。
@@ -446,8 +456,8 @@ func (m *ContainerManager) CreateByTemplateWithOptions(ctx context.Context, opts
 	// }
 	req := types.ContainerEvent{
 		ContainerInstanceID: inst.ID,
-		Event:               string(types.ContainerCreatePending),
-		Message:             string(types.ContainerCreatePending),
+		Event:               string(types.ContainerCreating),
+		Message:             string(types.ContainerCreating),
 	}
 	maxPending := m.getCreateQueueMaxPending()
 
@@ -640,7 +650,7 @@ func (m *ContainerManager) Start(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instance, types.ContainerStartPending, OutboxEventTypeStartRequest); err != nil {
+	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instance, types.ContainerStarting, OutboxEventTypeStartRequest); err != nil {
 		logger.Errorf(ctx, "[ContainerManager] enqueue start failed, instance_id=%d err=%v", id, err)
 
 		return err
@@ -674,7 +684,7 @@ func (m *ContainerManager) Stop(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instaince, types.ContainerStopPending, OutboxEventTypeStopRequest); err != nil {
+	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instaince, types.ContainerStopping, OutboxEventTypeStopRequest); err != nil {
 		logger.Errorf(ctx, "[ContainerManager] enqueue stop failed, instance_id=%d err=%v", id, err)
 		return err
 	}
@@ -715,8 +725,7 @@ func (m *ContainerManager) StopByOwner(ctx context.Context, ownerType types.Cont
 	}
 	switch strings.TrimSpace(strings.ToLower(string(inst.Status))) {
 	case string(types.ContainerStopped), string(types.ContainerFailed), string(types.ContainerExited),
-		string(types.ContainerStopPending), string(types.ContainerStopping),
-		string(types.ContainerStartPending), string(types.ContainerStarting):
+		string(types.ContainerStopping), string(types.ContainerStarting):
 		return nil
 	}
 	return m.Stop(ctx, inst.ID)
@@ -736,7 +745,7 @@ func (m *ContainerManager) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instance, types.ContainerDeletePending, OutboxEventTypeDeleteRequest); err != nil {
+	if err := m.TransitionContainerAndEnqueueOutbox(ctx, instance, types.ContainerDeleting, OutboxEventTypeDeleteRequest); err != nil {
 		logger.Errorf(ctx, "[ContainerManager] enqueue delete failed, instance_id=%d err=%v", id, err)
 		return err
 	}
@@ -835,7 +844,7 @@ func (m *ContainerManager) deleteRoutesForInstance(ctx context.Context, instance
 // deleteInstanceForce 同步删除单个容器实例：优先复用 worker 的删除链路
 // （含 FSM 状态迁移与 outbox 事件），失败后退化为「直接删运行时资源 + 删实例行」。
 //
-// 退化路径用于清理卡在 create_pending / recreating 等 FSM 没有 delete 边的实例，
+// 退化路径用于清理卡在 FSM 没有删除出边的异常状态的实例，
 // 保证「清理全部容器」不会因为个别实例的状态而残留。
 func (m *ContainerManager) deleteInstanceForce(ctx context.Context, inst *types.ContainerInstance) error {
 	if m.createWorker != nil {
@@ -1070,7 +1079,7 @@ func (m *ContainerManager) OnEvent(e containerruntime.RuntimeEvent) {
 		}
 		// _ = m.transition(ctx, inst, fsm.Failed, "ContainerFailed")
 		if inst.Status == types.ContainerReCreating {
-			_ = m.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerCreatePending, OutboxEventTypeCreateRequest)
+			_ = m.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerCreating, OutboxEventTypeCreateRequest)
 
 		} else {
 			_ = m.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerFailed, "ContainerFailed")
@@ -1089,7 +1098,7 @@ func (m *ContainerManager) OnEvent(e containerruntime.RuntimeEvent) {
 		// 	})
 		// }
 		if inst.Status == types.ContainerReCreating {
-			_ = m.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerCreatePending, OutboxEventTypeCreateRequest)
+			_ = m.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerCreating, OutboxEventTypeCreateRequest)
 
 		} else {
 			// 只把实例收敛到 deleted，不在事件回调里删行。

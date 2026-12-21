@@ -6,23 +6,8 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-// type State string
-
-// const (
-// 	Pending       State = "create_pending"
-// 	Creating      State = "creating"
-// 	Running       State = "running"
-// 	Paused        State = "paused"
-// 	StopPending   State = "stop_pending"
-// 	Stopping      State = "stopping"
-// 	StartPending  State = "start_pending"
-// 	Starting      State = "starting"
-// 	DeletePending State = "delete_pending"
-// 	Deleting      State = "deleting"
-// 	Failed        State = "failed"
-// 	Stopped       State = "stopped"
-// )
-
+// ContainerStatus 没有 *_pending 中转态（见 types.ContainerStatus）：入队时就把
+// 实例置为目标进行态，因此这里的边直接描述「进行态 → 结果态」的关系。
 type FSM struct{}
 
 func (f *FSM) Transition(
@@ -32,30 +17,24 @@ func (f *FSM) Transition(
 
 	switch from {
 	case types.ContainerReCreating:
-		if to == types.ContainerCreatePending {
-			return nil
-		}
-	case types.ContainerReCreatePending:
-		if to == types.ContainerReCreating {
-			return nil
-		}
-	case types.ContainerCreatePending:
-		if to == types.ContainerCreating || to == types.ContainerFailed {
+		// 重建流程：删除旧运行时资源后由事件驱动进入 creating；
+		// 期间也允许失败收敛或直接删除。
+		if to == types.ContainerCreating || to == types.ContainerFailed || to == types.ContainerDeleting || to == types.ContainerDeleted {
 			return nil
 		}
 
-		// 如果容器运行太快，ContainerStarted与 ContainerExited可能会竞争
+	// 如果容器运行太快，ContainerStarted与 ContainerExited可能会竞争
 	case types.ContainerCreating:
-		if to == types.ContainerRunning || to == types.ContainerFailed || to == types.ContainerStopped || to == types.ContainerDeletePending || to == types.ContainerDeleted {
+		if to == types.ContainerRunning || to == types.ContainerFailed || to == types.ContainerStopped || to == types.ContainerDeleting || to == types.ContainerDeleted {
 			return nil
 		}
 
 	case types.ContainerRunning:
 		if to == types.ContainerStopped ||
-			to == types.ContainerStopPending ||
-			to == types.ContainerStartPending ||
-			to == types.ContainerDeletePending ||
-			to == types.ContainerReCreatePending ||
+			to == types.ContainerStopping ||
+			to == types.ContainerStarting ||
+			to == types.ContainerDeleting ||
+			to == types.ContainerReCreating ||
 			to == types.ContainerPaused ||
 			to == types.ContainerDeleted ||
 			to == types.ContainerFailed {
@@ -63,37 +42,22 @@ func (f *FSM) Transition(
 		}
 
 	case types.ContainerPaused:
-		if to == types.ContainerRunning || to == types.ContainerStopped || to == types.ContainerStopPending || to == types.ContainerStartPending || to == types.ContainerDeletePending || to == types.ContainerFailed || to == types.ContainerReCreatePending {
-			return nil
-		}
-
-	case types.ContainerStopPending:
-		if to == types.ContainerStopping || to == types.ContainerDeletePending || to == types.ContainerFailed {
+		if to == types.ContainerRunning || to == types.ContainerStopped || to == types.ContainerStopping || to == types.ContainerStarting || to == types.ContainerDeleting || to == types.ContainerFailed || to == types.ContainerReCreating {
 			return nil
 		}
 
 	case types.ContainerStopping:
-		if to == types.ContainerStopped || to == types.ContainerDeletePending || to == types.ContainerFailed || to == types.ContainerDeleted {
+		if to == types.ContainerStopped || to == types.ContainerDeleting || to == types.ContainerFailed || to == types.ContainerDeleted {
 			return nil
 		}
 
 	case types.ContainerStopped:
-		if to == types.ContainerRunning || to == types.ContainerStartPending || to == types.ContainerDeletePending || to == types.ContainerReCreatePending {
-			return nil
-		}
-
-	case types.ContainerStartPending:
-		if to == types.ContainerStarting || to == types.ContainerFailed || to == types.ContainerStopPending || to == types.ContainerDeletePending {
+		if to == types.ContainerRunning || to == types.ContainerStarting || to == types.ContainerDeleting || to == types.ContainerReCreating {
 			return nil
 		}
 
 	case types.ContainerStarting:
-		if to == types.ContainerRunning || to == types.ContainerFailed || to == types.ContainerDeletePending || to == types.ContainerStopPending {
-			return nil
-		}
-
-	case types.ContainerDeletePending:
-		if to == types.ContainerDeleting || to == types.ContainerFailed {
+		if to == types.ContainerRunning || to == types.ContainerFailed || to == types.ContainerDeleting || to == types.ContainerStopping {
 			return nil
 		}
 
@@ -103,10 +67,13 @@ func (f *FSM) Transition(
 		}
 
 	case types.ContainerFailed:
-		// failed 允许被重新拉起：start_pending 走「重新 start 已有运行时资源」的链路，
-		// re_create_pending 走「销毁后按模板重建」的链路，两者都在 failed 上有意义
-		// （例如容器因启动命令失败进入 failed，用户修好后直接 Start）。
-		if to == types.ContainerDeletePending || to == types.ContainerRunning || to == types.ContainerStopped || to == types.ContainerStartPending || to == types.ContainerReCreatePending || to == types.ContainerDeleted {
+		// failed 允许被重新拉起：
+		//   - creating 走「创建请求重试」链路；
+		//   - starting 走「重新 start 已有运行时资源」链路；
+		//   - recreating 走「销毁后按模板重建」链路；
+		//   - running 用于运行时事件补偿（创建阶段直接收到 Started）。
+		// 这些在 failed 上都有意义（例如容器因启动命令失败进入 failed，用户修好后直接 Start）。
+		if to == types.ContainerCreating || to == types.ContainerDeleting || to == types.ContainerRunning || to == types.ContainerStopped || to == types.ContainerStarting || to == types.ContainerReCreating || to == types.ContainerDeleted {
 			return nil
 		}
 

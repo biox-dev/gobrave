@@ -63,6 +63,11 @@ func (l *ContainerLifecycle) Transition(ctx context.Context, inst *types.Contain
 				if err != nil {
 					return err
 				}
+				// 入队时状态已经是 creating/starting（没有 pending 中转态），
+				// 统计占用额度时实例会把自己算进去，这里排除自身。
+				if containerStatusOccupiesConcurrency(latest.Status) {
+					active--
+				}
 				if active >= int64(max) {
 					return fmt.Errorf("%w: active=%d max=%d", errWorkerConcurrencyLimit, active, max)
 				}
@@ -70,18 +75,20 @@ func (l *ContainerLifecycle) Transition(ctx context.Context, inst *types.Contain
 		}
 
 		if latest.Status == to {
+			// 同态迁移（入队时已置为目标进行态，worker 消费时再次迁移到同一状态）：
+			// 不需要更新行，但仍要落一条领域事件（如 ContainerCreating /
+			// ContainerStopping），否则事件消费方会漏掉这次状态变化。
 			inst.Status = latest.Status
-			return nil
-		}
+		} else {
+			f := &fsm.FSM{}
+			if err := f.Transition(latest.Status, to); err != nil {
+				return err
+			}
 
-		f := &fsm.FSM{}
-		if err := f.Transition(latest.Status, to); err != nil {
-			return err
-		}
-
-		inst.Status = to
-		if err := tx.UpdateContainerInstance(ctx, inst); err != nil {
-			return err
+			inst.Status = to
+			if err := tx.UpdateContainerInstance(ctx, inst); err != nil {
+				return err
+			}
 		}
 
 		if !enqueueOutbox {

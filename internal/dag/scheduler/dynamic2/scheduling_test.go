@@ -455,6 +455,112 @@ func TestRerunInvalidatesCacheHitDownstreamTransitively(t *testing.T) {
 	}
 }
 
+// TestUpstreamRerunResetsDownstreamRegardlessOfStatus pins the broadened
+// invalidation: a failed, skipped or stopped dependant is just as stale as a
+// done one once its upstream reruns, so it must return to pending instead of
+// blocking its own descendants with an outdated terminal status.
+func TestUpstreamRerunResetsDownstreamRegardlessOfStatus(t *testing.T) {
+	cases := []struct {
+		name   string
+		status types.AnalysisNodeStatus
+	}{
+		{name: "failed", status: types.AnalysisNodeStatusFailed},
+		{name: "skipped", status: types.AnalysisNodeStatusSkipped},
+		{name: "stopped", status: types.AnalysisNodeStatusStopped},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			persisted := []*types.AnalysisNode{
+				{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+				{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: testCase.status, ErrorMessage: "stale failure"},
+				{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ResolvedOutputs: types.JSONMap{"out": "c.out"}},
+			}
+			fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
+
+			if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+				t.Fatalf("reconcile failed: %v", err)
+			}
+
+			statuses := nodeStatuses(fixture.repo.nodes)
+			if statuses["a"] != types.AnalysisNodeStatusReady {
+				t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
+			}
+			for _, nodeID := range []string{"b", "c"} {
+				if statuses[nodeID] != types.AnalysisNodeStatusPending {
+					t.Fatalf("%s status = %q, want pending (all=%v)", nodeID, statuses[nodeID], statuses)
+				}
+				node := fixture.repo.nodes[indexOfNode(fixture.repo.nodes, nodeID)]
+				if node.ErrorMessage != "" {
+					t.Fatalf("%s stale error_message should be cleared, got %q", nodeID, node.ErrorMessage)
+				}
+				if len(node.ResolvedOutputs) != 0 {
+					t.Fatalf("%s stale outputs should be cleared, got %v", nodeID, node.ResolvedOutputs)
+				}
+			}
+		})
+	}
+}
+
+// TestUpstreamRerunKeepsInFlightDownstream pins the runtime-owned exception:
+// a running dependant must not be rewound while its container is live, even
+// though its own descendants are still invalidated.
+func TestUpstreamRerunKeepsInFlightDownstream(t *testing.T) {
+	persisted := []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ScriptMD5: "cmd:a", ParamsMD5: "stale", IOSchemaMD5: "io:a"},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusRunning},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ResolvedOutputs: types.JSONMap{"out": "c.out"}},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseWhenScriptAndParamsUnchanged, persisted...)
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != types.AnalysisNodeStatusReady {
+		t.Fatalf("a should be queued for rerun, got %q", statuses["a"])
+	}
+	if statuses["b"] != types.AnalysisNodeStatusRunning {
+		t.Fatalf("in-flight node b must stay running, got %q", statuses["b"])
+	}
+	if statuses["c"] != types.AnalysisNodeStatusPending {
+		t.Fatalf("descendant c must still be invalidated to pending, got %q", statuses["c"])
+	}
+}
+
+// TestUnsatisfiedUpstreamDemotesDownstreamRegardlessOfStatus pins the
+// derived-readiness invariant when the upstream is already queued (for example
+// after a manual node rerun or a crash resume): persisted downstream rows in
+// any non-in-flight state are rolled back to pending instead of waiting with a
+// stale result.
+func TestUnsatisfiedUpstreamDemotesDownstreamRegardlessOfStatus(t *testing.T) {
+	persisted := []*types.AnalysisNode{
+		{AnalysisNodeID: "node-a", NodeID: "a", AnalysisID: 7, Status: types.AnalysisNodeStatusReady},
+		{AnalysisNodeID: "node-b", NodeID: "b", AnalysisID: 7, Status: types.AnalysisNodeStatusFailed, ErrorMessage: "stale failure"},
+		{AnalysisNodeID: "node-c", NodeID: "c", AnalysisID: 7, Status: types.AnalysisNodeStatusDone, ResolvedOutputs: types.JSONMap{"out": "c.out"}},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, persisted...)
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["a"] != types.AnalysisNodeStatusReady {
+		t.Fatalf("a should stay queued, got %q", statuses["a"])
+	}
+	for _, nodeID := range []string{"b", "c"} {
+		if statuses[nodeID] != types.AnalysisNodeStatusPending {
+			t.Fatalf("%s status = %q, want pending (all=%v)", nodeID, statuses[nodeID], statuses)
+		}
+		node := fixture.repo.nodes[indexOfNode(fixture.repo.nodes, nodeID)]
+		if !strings.Contains(node.RerunReason, upstreamNotSatisfiedReason) {
+			t.Fatalf("%s rerun_reason = %q, want %q", nodeID, node.RerunReason, upstreamNotSatisfiedReason)
+		}
+	}
+}
+
 func indexOfNode(nodes []*types.AnalysisNode, nodeID string) int {
 	for i, node := range nodes {
 		if node.NodeID == nodeID {

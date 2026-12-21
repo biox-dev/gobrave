@@ -348,8 +348,8 @@ func (w *ContainerCreateWorker) handleStartRequest(ctx context.Context, req Outb
 // executeCreateInstance 是「按实例创建并启动容器」的统一实现。
 //
 // 调用方（outbox 异步链路 / ContainerManager 的同步创建 / 终端会话容器）都已把
-// ContainerInstance 落库为 create_pending，并把它传进来；这里只负责：
-//   - 状态迁移 create_pending → creating；
+// ContainerInstance 落库为 creating，并把它传进来；这里只负责：
+//   - 并发额度校验收与创建事件（状态已是 creating，同态迁移只补事件）；
 //   - 按容器运行形态（inst.Kind）调整启动命令 / workload / 运行用户；
 //   - 组装运行时 spec（模板 / 项目 env、挂载、变量解析、storage 挂载）；
 //   - runtime.Create + runtime.Start。
@@ -490,8 +490,10 @@ func (w *ContainerCreateWorker) executeCreateInstanceWithWorkDir(ctx context.Con
 	return nil
 }
 
-// transitionToCreating 把实例迁移到 creating。
+// transitionToCreating 确保实例处于 creating 并补写创建事件。
 //
+// 实例入队时状态已经是 creating（没有 pending 中转态），因此这里通常是同态迁移，
+// 主要作用是校验创建并发额度并落一条 ContainerCreating 领域事件。
 // 容器运行形态只在 OneShot 时计入创建并发额度：terminal / web 容器长期占用 running，
 // 若计入额度，几次终端会话就会把创建队列占满。
 func (w *ContainerCreateWorker) transitionToCreating(ctx context.Context, inst *types.ContainerInstance) error {
@@ -599,23 +601,19 @@ func (w *ContainerCreateWorker) executeRecreate(ctx context.Context, instanceID 
 		return err
 	}
 
-	// 只有 recreate_pending 是 recreate 的入口。
+	// 只有 recreating 是 recreate 的入口（入队时已从 running 等状态迁移到 recreating）。
 	//
 	// 其它状态说明这条命令已经被处理过，或实例已经往前走/被删除：
-	//   - recreating / create_pending / creating / running：运行时资源已经删过、
-	//     重建链路已经接管，再删一次会把刚建出来的新容器删掉；
-	//   - delete_pending / deleting / deleted / stopped / failed 等：目标对象已不再是
-	//     「需要重建的运行中容器」。
-	// FSM 也只有 recreate_pending → recreating 这一条边，直接再迁移会返回
-	// invalid transition，被当成可重试错误后每秒重试。
+	//   - creating / running：旧资源已删、重建链路已经接管，再删一次会把刚建出来的新容器删掉；
+	//   - deleting / deleted / stopped / failed 等：目标对象已不再是「需要重建的运行中容器」。
 	// 因此非入口状态按「目标状态已达成」幂等返回。
-	if inst.Status != types.ContainerReCreatePending {
+	if inst.Status != types.ContainerReCreating {
 		logger.Infof(ctx, "[ContainerCreateWorker] skip recreate request, instance status=%s instance_id=%d",
 			inst.Status, instanceID)
 		return nil
 	}
 
-	// Transition to recreating.
+	// 状态已是 recreating，同态迁移只补一条 ContainerReCreating 领域事件。
 	if err := w.lifecycle.TransitionAndEnqueue(ctx, inst, types.ContainerReCreating, "ContainerReCreating"); err != nil {
 		// 迁移事务内会重新读取实例，可能正好被删除命令删掉了行。
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -703,8 +701,8 @@ func (w *ContainerCreateWorker) executeStart(ctx context.Context, instanceID int
 	if err != nil {
 		return err
 	}
-	if inst.Status != types.ContainerStartPending {
-		return fmt.Errorf("%w: expected=%s actual=%s instance_id=%d", errWorkerInvalidState, types.ContainerStartPending, inst.Status, instanceID)
+	if inst.Status != types.ContainerStarting {
+		return fmt.Errorf("%w: expected=%s actual=%s instance_id=%d", errWorkerInvalidState, types.ContainerStarting, inst.Status, instanceID)
 	}
 	err = w.lifecycle.TransitionAndEnqueue(ctx, inst, types.ContainerStarting, "ContainerStarting")
 	if err != nil {
@@ -750,21 +748,12 @@ func (w *ContainerCreateWorker) executeDelete(ctx context.Context, instanceID in
 		return err
 	}
 
-	// 删除命令的入口状态取决于调用方：outbox 链路已在 DeleteContainer 里迁移到
-	// delete_pending，其它直接调用（测试 / 终端清理）可能仍处于活动状态。
-	// FSM 只有 delete_pending → deleting 这条边，因此非删除态必须先补一次
-	// delete_pending 迁移，而不是直接从 running 跳到 deleting。
+	// 删除命令的入口状态取决于调用方：outbox 链路已在 Delete 里迁移到 deleting，
+	// 其它直接调用（测试 / 终端清理）可能仍处于活动状态，这里统一收敛到 deleting。
 	switch inst.Status {
 	case types.ContainerDeleting, types.ContainerDeleted:
 		// 已在删除中 / 已删除，无需再迁移。
-	case types.ContainerDeletePending:
-		if err := w.lifecycle.TransitionAndEnqueue(ctx, inst, types.ContainerDeleting, "ContainerDeleting"); err != nil {
-			return err
-		}
 	default:
-		if err := w.lifecycle.TransitionAndEnqueue(ctx, inst, types.ContainerDeletePending, "ContainerDeletePending"); err != nil {
-			return err
-		}
 		if err := w.lifecycle.TransitionAndEnqueue(ctx, inst, types.ContainerDeleting, "ContainerDeleting"); err != nil {
 			return err
 		}
@@ -1286,18 +1275,12 @@ func (w *ContainerCreateWorker) dropTerminalInstance(ctx context.Context, inst *
 		rt = nil
 	}
 
-	// FSM 只允许 Deleting → Deleted，因此先 DeletePending 再 Deleting。
+	// 状态不是 deleting / deleted 时统一收敛到 deleting。
 	switch inst.Status {
 	case types.ContainerDeleting, types.ContainerDeleted:
-	case types.ContainerDeletePending:
-		if err := w.lifecycle.Transition(cleanupCtx, inst, types.ContainerDeleting, "ContainerDeleting", false, false); err != nil {
-			logger.Warnf(ctx, "[ContainerCreateWorker] terminal instance to deleting failed, instance_id=%d err=%v", inst.ID, err)
-		}
 	default:
-		if err := w.lifecycle.Transition(cleanupCtx, inst, types.ContainerDeletePending, "ContainerDeletePending", false, false); err != nil {
-			logger.Warnf(ctx, "[ContainerCreateWorker] terminal instance to delete_pending failed, instance_id=%d status=%s err=%v", inst.ID, inst.Status, err)
-		} else if err := w.lifecycle.Transition(cleanupCtx, inst, types.ContainerDeleting, "ContainerDeleting", false, false); err != nil {
-			logger.Warnf(ctx, "[ContainerCreateWorker] terminal instance to deleting failed, instance_id=%d err=%v", inst.ID, err)
+		if err := w.lifecycle.Transition(cleanupCtx, inst, types.ContainerDeleting, "ContainerDeleting", false, false); err != nil {
+			logger.Warnf(ctx, "[ContainerCreateWorker] terminal instance to deleting failed, instance_id=%d status=%s err=%v", inst.ID, inst.Status, err)
 		}
 	}
 

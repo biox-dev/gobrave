@@ -17,6 +17,9 @@ const (
 	// abortReason explains a node that was converged without running because the
 	// run froze after another node failed.
 	abortReason = "aborted after node failure"
+	// upstreamNotSatisfiedReason explains a downstream node reset because an
+	// upstream stopped being satisfied (still in flight or queued for rerun).
+	upstreamNotSatisfiedReason = "upstream node not satisfied"
 )
 
 // ReconcileObserver receives the scheduling decisions of one reconcile pass so
@@ -132,15 +135,25 @@ func (r *Reconciler) Reconcile(ctx context.Context, progress *runProgress) error
 		}
 		current := state.nodes[nodeID]
 
-		// Derived-readiness invariant: a claimable node whose upstream is not
-		// satisfied must not stay claimable. The dispatch pump claims purely by
-		// persisted status, so leaving it ready would let it overtake the
-		// ancestor it consumes.
-		if current != nil &&
-			current.Status.Canonical() == types.AnalysisNodeStatusReady &&
-			!current.CacheHit &&
-			!state.canRun(nodeID) {
-			if err := r.demoteNodeToPending(ctx, state, current); err != nil {
+		// Derived-readiness invariant: while an upstream is in flight or queued
+		// for rerun, every downstream node is stale whatever status it carries
+		// (done, cached, cache-hit, ready, failed, skipped, stopped, pending).
+		// Resetting it to pending prevents the dispatch pump from claiming stale
+		// work and stops the UI from reporting a result produced by the previous
+		// upstream generation.
+		//
+		// Two exceptions:
+		//   - in-flight nodes are owned by the runtime and must not be rewound;
+		//   - blocked nodes (failed upstream) keep their skipped marker so a
+		//     failed branch still converges to a terminal state.
+		if current != nil && !isInFlightNode(current) && !state.canRun(nodeID) {
+			if state.isBlocked(nodeID) {
+				continue
+			}
+			if !needsPendingReset(current) {
+				continue
+			}
+			if err := r.invalidateDownstreamNode(ctx, state, current, upstreamNotSatisfiedReason); err != nil {
 				return err
 			}
 			continue
@@ -458,6 +471,7 @@ func (r *Reconciler) markReadyForRerun(
 
 	applyRerunToNode(existing, probe, reason)
 	if state != nil {
+		// Reset every transitive dependant to pending so the next pass re-evaluates
 		if err := r.invalidateReusableDownstream(ctx, state, existing.NodeID, reason); err != nil {
 			return err
 		}
@@ -469,15 +483,19 @@ func (r *Reconciler) markReadyForRerun(
 	return nil
 }
 
-// invalidateReusableDownstream resets every transitive dependant that still
-// holds a reusable result to pending, clearing its cache-hit flag and produced
-// outputs.
+// invalidateReusableDownstream resets every transitive dependant to pending,
+// whatever status it carries, clearing its cache-hit flag and produced outputs.
 //
 // A rerun of an upstream node can change the contents of its outputs even when
 // their paths stay the same, so a downstream cache lookup based on the paths
-// alone would wrongly reuse a stale result. Resetting the subtree here makes
-// the next reconcile pass re-evaluate each dependant and queue it once its
-// upstream is satisfied again.
+// alone would wrongly reuse a stale result. A failed or skipped dependant is
+// equally stale after an upstream rerun: keeping its terminal status would
+// block its own descendants until the failed ancestor is revived again.
+//
+// In-flight nodes (submitted / running / stopping) are skipped because the
+// runtime owns them; resetting them would allow a second execution to race a
+// live container. Resetting the subtree here makes the next reconcile pass
+// re-evaluate each dependant and queue it once its upstream is satisfied again.
 func (r *Reconciler) invalidateReusableDownstream(
 	ctx context.Context,
 	state *passState,
@@ -508,7 +526,7 @@ func (r *Reconciler) invalidateReusableDownstream(
 			queue = append(queue, downstreamID)
 
 			node := state.nodes[downstreamID]
-			if node == nil || !isSuccessNode(node) {
+			if node == nil || isInFlightNode(node) || !needsPendingReset(node) {
 				continue
 			}
 			if err := r.invalidateDownstreamNode(ctx, state, node, cause); err != nil {
@@ -519,8 +537,9 @@ func (r *Reconciler) invalidateReusableDownstream(
 	return nil
 }
 
-// invalidateDownstreamNode resets one reusable dependant so the cache policy
-// re-evaluates it instead of treating the old result as still valid.
+// invalidateDownstreamNode resets one non-in-flight dependant to pending so the
+// cache policy re-evaluates it instead of treating the old result as still
+// valid.
 func (r *Reconciler) invalidateDownstreamNode(
 	ctx context.Context,
 	state *passState,
@@ -553,33 +572,6 @@ func (r *Reconciler) invalidateDownstreamNode(
 	node.ExitCode = 0
 	node.DurationSeconds = 0
 	node.RerunReason = reason
-	if state != nil {
-		state.invalidate()
-	}
-	if r.observer != nil {
-		r.observer.NodeDemoted(node)
-	}
-	return nil
-}
-
-// demoteNodeToPending rolls a claimable node back to pending so it cannot
-// overtake an ancestor that is waiting in flight or queued for rerun.
-func (r *Reconciler) demoteNodeToPending(ctx context.Context, state *passState, node *types.AnalysisNode) error {
-	if node == nil || !isValidNodeIdentity(node.AnalysisNodeID) {
-		return nil
-	}
-	if err := r.analyses.UpdateAnalysisNodeByAnalysisNodeID(ctx, node.AnalysisNodeID, map[string]any{
-		"status":           types.AnalysisNodeStatusPending,
-		"duration_seconds": 0,
-		"error_message":    "",
-		"exit_code":        0,
-	}); err != nil {
-		return fmt.Errorf("demote analysis node to pending failed: %w", err)
-	}
-	node.Status = types.AnalysisNodeStatusPending
-	node.DurationSeconds = 0
-	node.ErrorMessage = ""
-	node.ExitCode = 0
 	if state != nil {
 		state.invalidate()
 	}

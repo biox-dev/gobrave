@@ -28,6 +28,40 @@ func isSuccessNode(node *types.AnalysisNode) bool {
 	return dagruntime.IsSuccessStatus(status)
 }
 
+// isInFlightNode reports whether the runtime owns the node's execution.
+//
+// Submitted, running and stopping nodes must never be rewound to pending by
+// reconciliation: doing so would allow a second execution to race a live
+// container.
+func isInFlightNode(node *types.AnalysisNode) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Status.Canonical() {
+	case types.AnalysisNodeStatusSubmitted,
+		types.AnalysisNodeStatusRunning,
+		types.AnalysisNodeStatusStopping:
+		return true
+	default:
+		return false
+	}
+}
+
+// needsPendingReset reports whether a non-in-flight node still carries state
+// that must be cleared when it is rolled back to an unsatisfied upstream.
+func needsPendingReset(node *types.AnalysisNode) bool {
+	if node == nil {
+		return false
+	}
+	if node.Status.Canonical() != types.AnalysisNodeStatusPending {
+		return true
+	}
+	if node.CacheHit || node.ErrorMessage != "" || node.ExitCode != 0 || node.DurationSeconds != 0 {
+		return true
+	}
+	return len(node.ResolvedOutputs) > 0 || len(node.OutputFileIDs) > 0 || len(node.OutputValidationErrors) > 0
+}
+
 // isTerminalNode reports whether the node can no longer change on its own.
 func isTerminalNode(node *types.AnalysisNode) bool {
 	if node == nil {

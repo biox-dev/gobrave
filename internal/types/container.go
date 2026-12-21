@@ -520,25 +520,24 @@ const (
 	ContainerInstanceKindDagNode ContainerInstanceKind = "dag_node"
 )
 
+// ContainerStatus 只有「目标进行态」与终态，不再有 *_pending 中转态：
+// 入队时直接把实例置为目标进行态（creating / recreating / starting / stopping /
+// deleting），worker 消费请求时状态已经是同一个值（迁移是幂等的同态事件补偿），
+// 避免每次操作都要先写一次 pending 再写一次进行态。
 type ContainerStatus string
 
 const (
-	ContainerCreatePending   ContainerStatus = "create_pending"
-	ContainerReCreatePending ContainerStatus = "recreate_pending"
-	ContainerReCreating      ContainerStatus = "recreating"
-	ContainerCreating        ContainerStatus = "creating"
-	ContainerRunning         ContainerStatus = "running"
-	ContainerPaused          ContainerStatus = "paused"
-	ContainerStopPending     ContainerStatus = "stop_pending"
-	ContainerStopping        ContainerStatus = "stopping"
-	ContainerStartPending    ContainerStatus = "start_pending"
-	ContainerStarting        ContainerStatus = "starting"
-	ContainerStopped         ContainerStatus = "stopped"
-	ContainerDeleted         ContainerStatus = "deleted"
-	ContainerFailed          ContainerStatus = "failed"
-	ContainerExited          ContainerStatus = "exited"
-	ContainerDeletePending   ContainerStatus = "delete_pending"
-	ContainerDeleting        ContainerStatus = "deleting"
+	ContainerReCreating ContainerStatus = "recreating"
+	ContainerCreating   ContainerStatus = "creating"
+	ContainerRunning    ContainerStatus = "running"
+	ContainerPaused     ContainerStatus = "paused"
+	ContainerStopping   ContainerStatus = "stopping"
+	ContainerStarting   ContainerStatus = "starting"
+	ContainerStopped    ContainerStatus = "stopped"
+	ContainerDeleted    ContainerStatus = "deleted"
+	ContainerFailed     ContainerStatus = "failed"
+	ContainerExited     ContainerStatus = "exited"
+	ContainerDeleting   ContainerStatus = "deleting"
 )
 
 type ContainerInstance struct {

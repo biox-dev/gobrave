@@ -167,7 +167,7 @@ func TestContainerCreateWorker_ExecuteRecreate_InstanceGone(t *testing.T) {
 }
 
 // 重复投递的重建命令不能再次删除运行时资源：此时新的容器可能已经建好，
-// 再删一次会把刚重建出来的容器杀掉。非 recreate_pending 状态按无操作处理。
+// 再删一次会把刚重建出来的容器杀掉。非 recreating 状态按无操作处理。
 func TestContainerCreateWorker_ExecuteRecreate_SkipsWhenAlreadyAdvanced(t *testing.T) {
 	ctx := context.Background()
 	repo := newMockContainerRepo()
@@ -195,18 +195,18 @@ func TestContainerCreateWorker_ExecuteRecreate_SkipsWhenAlreadyAdvanced(t *testi
 	}
 }
 
-// 正常入口 recreate_pending：迁移到 recreating 并写 ContainerReCreating 事件。
-func TestContainerCreateWorker_ExecuteRecreate_TransitionsFromRecreatePending(t *testing.T) {
+// 正常入口 recreating：状态保持 recreating 并补写 ContainerReCreating 事件。
+func TestContainerCreateWorker_ExecuteRecreate_TransitionsFromRecreating(t *testing.T) {
 	ctx := context.Background()
 	repo := newMockContainerRepo()
 	rt := &dockerMockRuntime{}
 	_, worker := newTestManagerWithWorker(repo, rt)
 
-	inst := &types.ContainerInstance{RuntimeID: "docker-old-1", Status: types.ContainerReCreatePending, Name: "demo"}
+	inst := &types.ContainerInstance{RuntimeID: "docker-old-1", Status: types.ContainerReCreating, Name: "demo"}
 	if err := repo.CreateContainerInstance(ctx, inst); err != nil {
 		t.Fatalf("seed instance failed: %v", err)
 	}
-	inst.Status = types.ContainerReCreatePending
+	inst.Status = types.ContainerReCreating
 
 	if err := worker.executeRecreate(ctx, inst.ID); err != nil {
 		t.Fatalf("executeRecreate failed: %v", err)

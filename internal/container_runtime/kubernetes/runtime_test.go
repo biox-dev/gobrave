@@ -386,3 +386,47 @@ func TestCreateJob_PropagatesPullPolicy(t *testing.T) {
 		t.Fatalf("imagePullPolicy = %q, want %q", got, corev1.PullNever)
 	}
 }
+
+func TestCreateJob_AlreadyExistsIsIdempotent(t *testing.T) {
+	k := &KubernetesRuntime{
+		name:      "k8s",
+		namespace: "default",
+		clientset: fake.NewSimpleClientset(&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "existing-job", Namespace: "default"},
+		}),
+	}
+
+	runtimeID, err := k.Create(context.Background(), &types.ContainerSpec{
+		RuntimeName:  "existing-job",
+		WorkloadKind: workloadKindJob,
+		Image:        "busybox:latest",
+	})
+	if err != nil {
+		t.Fatalf("expected already-exists job create to be idempotent, got %v", err)
+	}
+	if runtimeID == "" {
+		t.Fatalf("expected non-empty runtime id")
+	}
+}
+
+func TestCreateDeployment_AlreadyExistsIsIdempotent(t *testing.T) {
+	k := &KubernetesRuntime{
+		name:      "k8s",
+		namespace: "default",
+		clientset: fake.NewSimpleClientset(&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "existing-deploy", Namespace: "default"},
+		}),
+	}
+
+	runtimeID, err := k.Create(context.Background(), &types.ContainerSpec{
+		RuntimeName:  "existing-deploy",
+		WorkloadKind: workloadKindDeployment,
+		Image:        "busybox:latest",
+	})
+	if err != nil {
+		t.Fatalf("expected already-exists deployment create to be idempotent, got %v", err)
+	}
+	if runtimeID == "" {
+		t.Fatalf("expected non-empty runtime id")
+	}
+}

@@ -297,7 +297,7 @@ func (s *containerService) RecreateAppSessionContainer(ctx context.Context, user
 	if err != nil {
 		return err
 	}
-	if err := s.containerMgr.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerReCreatePending, manager.OutboxEventTypeRecreateRequest); err != nil {
+	if err := s.containerMgr.TransitionContainerAndEnqueueOutbox(ctx, inst, types.ContainerReCreating, manager.OutboxEventTypeRecreateRequest); err != nil {
 		return err
 	}
 

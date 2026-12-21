@@ -690,9 +690,9 @@ func TestContainerManager_CreateByTemplate_StaysCreatingUntilStartedEvent(t *tes
 		t.Fatalf("CreateByTemplateWithOptions failed: %v", err)
 	}
 
-	// After enqueue, status should still be pending (not yet processed by worker)
-	if inst.Status != types.ContainerCreatePending {
-		t.Fatalf("expected pending after enqueue, got %s", inst.Status)
+	// After enqueue, status should already be creating (no pending relay state)
+	if inst.Status != types.ContainerCreating {
+		t.Fatalf("expected creating after enqueue, got %s", inst.Status)
 	}
 
 	// Now simulate worker processing: execute create synchronously
@@ -804,7 +804,7 @@ func TestContainerManager_CreateByTemplate_ResolvesEnvAndVolumes(t *testing.T) {
 	_, worker := newTestManagerWithWorker(repo, rt)
 
 	// Seed instance and execute create synchronously
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -856,7 +856,7 @@ func TestContainerManager_CreateByTemplate_UsesAppSessionContextVariables(t *tes
 	_, worker := newTestManagerWithWorker(repo, rt)
 
 	// Seed instance and execute create synchronously
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -902,7 +902,7 @@ func TestContainerCreateWorker_ExecuteCreate_DefaultsWorkDirToProjectDir(t *test
 		&config.Config{Storage: &config.StorageConfig{BaseDir: baseDir}})
 	mgr.SetCreateWorker(worker)
 
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -938,7 +938,7 @@ func TestContainerManager_CreateByTemplate_AppSessionMergesProjectVolumes(t *tes
 	_, worker := newTestManagerWithWorker(repo, rt)
 
 	// Seed instance and execute create synchronously
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -973,7 +973,7 @@ func TestContainerManager_CreateByTemplate_DagNodeUsesTaskCommand(t *testing.T) 
 	_, worker := newTestManagerWithWorker(repo, rt)
 
 	// Seed instance and execute create synchronously
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerDagNode, OwnerID: 2001, Name: "dag-node-1", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerDagNode, OwnerID: 2001, Name: "dag-node-1", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -1013,7 +1013,7 @@ func TestContainerManager_CreateByTemplate_DagNodeSetsRuntimeUserHomeAndTmpfs(t 
 	rt := &dockerMockRuntime{runtimeID: "docker-abc-user"}
 	_, worker := newTestManagerWithWorker(repo, rt)
 
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerDagNode, OwnerID: 2001, Name: "dag-node-1", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerDagNode, OwnerID: 2001, Name: "dag-node-1", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -1085,7 +1085,7 @@ func TestContainerManager_CreateByTemplate_ParsesSchedulingConstraint(t *testing
 	_, worker := newTestManagerWithWorker(repo, rt)
 
 	// Seed instance and execute create synchronously
-	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreatePending}
+	inst := &types.ContainerInstance{TemplateID: 10, OwnerType: types.ContainerOwnerAppSession, OwnerID: 1001, Name: "demo", Status: types.ContainerCreating}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
 		t.Fatalf("worker.executeCreateInstance failed: %v", err)
@@ -1197,7 +1197,7 @@ func TestContainerCreateWorker_TerminalKindUsesKeepAliveAndHostUser(t *testing.T
 		OwnerID:    1001,
 		Name:       "terminal-2-1001",
 		Kind:       types.ContainerInstanceKindTerminal,
-		Status:     types.ContainerCreatePending,
+		Status:     types.ContainerCreating,
 	}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {
@@ -1253,7 +1253,7 @@ func TestContainerCreateWorker_WebKindRunsTemplateCommandAndExposesPort(t *testi
 		OwnerID:    1001,
 		Name:       "demo",
 		Kind:       types.ContainerInstanceKindWeb,
-		Status:     types.ContainerCreatePending,
+		Status:     types.ContainerCreating,
 	}
 	_ = repo.CreateContainerInstance(ctx, inst)
 	if err := worker.executeCreateInstance(ctx, inst); err != nil {

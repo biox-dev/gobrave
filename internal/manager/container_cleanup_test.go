@@ -9,8 +9,7 @@ import (
 )
 
 // TestContainerManager_DeleteAllInstances_CleansRunningAndStopped 覆盖「清理全部容器」：
-//   - 运行中 / 已停止 / 卡在 create_pending 的实例都要被删除（最后一种走强制删除兜底，
-//     因为 FSM 里 create_pending 没有 delete_pending 的出边）；
+//   - 运行中 / 已停止 / 卡在 creating 的实例都要被删除；
 //   - 每个实例都调用一次运行时 Delete（docker / k8s 容器确实被回收）；
 //   - 实例行全部从库里消失。
 func TestContainerManager_DeleteAllInstances_CleansRunningAndStopped(t *testing.T) {
@@ -22,7 +21,7 @@ func TestContainerManager_DeleteAllInstances_CleansRunningAndStopped(t *testing.
 	seeds := []*types.ContainerInstance{
 		{OwnerType: types.ContainerOwnerAppSession, OwnerID: 1, RuntimeName: "rt-running", RuntimeID: "docker-running", Status: types.ContainerRunning, Name: "running"},
 		{OwnerType: types.ContainerOwnerAppSession, OwnerID: 2, RuntimeName: "rt-stopped", RuntimeID: "docker-stopped", Status: types.ContainerStopped, Name: "stopped"},
-		{OwnerType: types.ContainerOwnerAppSession, OwnerID: 3, RuntimeName: "rt-stuck", RuntimeID: "docker-stuck", Status: types.ContainerCreatePending, Name: "stuck"},
+		{OwnerType: types.ContainerOwnerAppSession, OwnerID: 3, RuntimeName: "rt-stuck", RuntimeID: "docker-stuck", Status: types.ContainerCreating, Name: "stuck"},
 	}
 	for _, inst := range seeds {
 		if err := repo.CreateContainerInstance(ctx, inst); err != nil {
