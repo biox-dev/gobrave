@@ -17,9 +17,9 @@ const ListProjectAnalysisNodesToolName = "list_project_analysis_node"
 // 激活项目），后者取自 tool.SessionIDFrom（当前 Agent 会话）。其余字段都是可选过滤条件。
 type ListProjectAnalysisNodesInput struct {
 	Keyword    string `json:"keyword,omitempty"`     // 模糊匹配节点名称 / 节点 ID / 脚本名称
-	AnalysisID string `json:"analysis_id,omitempty"` // 只列该分析运行（nextflow.id）下的节点
-	WorkflowID string `json:"workflow_id,omitempty"` // 只列该工作流（pipeline_components_relation.id）下各次运行的节点
-	ScriptID   string `json:"script_id,omitempty"`   // 只列该脚本（pipeline_components.id）的节点，跨分析运行
+	AnalysisID string `json:"analysis_id,omitempty"` // 只列该次分析运行下的节点
+	WorkflowID string `json:"workflow_id,omitempty"` // 只列该工作流下各次分析运行的节点
+	ScriptID   string `json:"script_id,omitempty"`   // 只列该脚本关联的节点，跨分析运行
 	Status     string `json:"status,omitempty"`      // 按节点状态过滤，如 success / failed / running
 	// CurrentSession 控制是否只列当前 Agent 会话创建的节点。
 	//
@@ -49,7 +49,7 @@ type ListProjectAnalysisNodesOutput struct {
 func listProjectAnalysisNodesDescription() string {
 	return `## 用途
 
-列出当前激活项目下的分析节点（analysis_nodes），默认列出**整个项目**的节点（不按会话过滤），按创建 id 倒序、最多返回 50 条。每个节点都带「属于哪次分析运行」与运行状态。
+列出当前激活项目下的分析节点，默认列出**整个项目**的节点（不按会话过滤），按创建顺序倒序、最多返回 50 条。每个节点都带「属于哪次分析运行」与运行状态。
 
 ## 适用场景
 
@@ -96,13 +96,13 @@ func ListProjectAnalysisNodes(browser runtimecontext.AnalysisNodeBrowser) tool.T
 		ListProjectAnalysisNodesToolName,
 		listProjectAnalysisNodesDescription(),
 		tool.Schema("列出当前项目分析节点的入参（全部可选）", map[string]any{
-			"keyword":         tool.StringProperty("模糊匹配节点名称 / 节点 ID / 脚本名称；留空不过滤。"),
-			"analysis_id":     tool.StringProperty("只列该分析运行（nextflow.id）下的节点，字符串以保精度；留空不过滤。"),
-			"workflow_id":     tool.StringProperty("只列该工作流（pipeline_components_relation.id）各次运行的节点，字符串以保精度；留空不过滤。"),
-			"script_id":       tool.StringProperty("只列该脚本（pipeline_components.id）的节点（跨分析运行），字符串以保精度；留空不过滤。"),
-			"status":          tool.StringProperty("按节点状态过滤，如 success / failed / running；留空不过滤。"),
-			"current_session": tool.BooleanProperty("是否只列当前 Agent 会话创建的节点，可选，默认 false；传 true 时只列当前会话创建的节点。"),
-			"limit":           tool.IntegerProperty("返回条数上限，留空默认 50，最大 200。"),
+			"keyword":         tool.StringProperty("可选过滤：按关键字模糊匹配节点名称、节点 ID 或脚本名称；留空不过滤。"),
+			"analysis_id":     tool.StringProperty("可选过滤：只返回指定分析运行下的节点。传分析运行 ID（字符串以保精度，支持 @analysis:<id> 引用形式）；留空不过滤。"),
+			"workflow_id":     tool.StringProperty("可选过滤：只返回指定工作流下各次分析运行的节点。传工作流 ID（字符串以保精度，支持 @workflow:<id> 引用形式）；留空不过滤。"),
+			"script_id":       tool.StringProperty("可选过滤：只返回指定脚本关联的节点（跨分析运行统计）。传脚本 ID（字符串以保精度，支持 @script:<id> 引用形式）；留空不过滤。"),
+			"status":          tool.StringProperty("可选过滤：按节点运行状态筛选，如 success / failed / running；留空不过滤。"),
+			"current_session": tool.BooleanProperty("可选过滤：是否只返回当前 Agent 会话创建的节点，默认 false；传 true 时只返回当前会话创建的节点。"),
+			"limit":           tool.IntegerProperty("可选：返回条数上限，留空默认 50，最大 200。"),
 		}),
 		func(ctx context.Context, in ListProjectAnalysisNodesInput) (ListProjectAnalysisNodesOutput, error) {
 			projectID, err := requireProjectID(ctx, ListProjectAnalysisNodesToolName)

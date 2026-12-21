@@ -585,6 +585,13 @@ type ScriptBrowser interface {
 	// 结果按 id 倒序，不分页（项目内脚本数量有限）；projectID 必须为正数。
 	ListScriptsByProject(ctx context.Context, projectID int64) ([]ScriptBrief, error)
 
+	// ListScriptsByWorkflow 返回指定工作流 DAG（dag_definition.json）中引用的全部脚本。
+	//
+	// 工作流必须属于当前激活项目；按 nodes[].script_id 去重并保留其在 DAG 中的出现顺序，
+	// 找不到对应脚本记录的引用会被跳过。projectID 必须为正数，workflowID 是
+	// pipeline_components_relation 主键。
+	ListScriptsByWorkflow(ctx context.Context, projectID int64, workflowID int64) ([]ScriptBrief, error)
+
 	// GetScriptByID 按主键读取脚本（必须属于当前激活项目，否则返回错误）。
 	//
 	// projectID 取自执行事实，scriptID 是 pipeline_components 主键。

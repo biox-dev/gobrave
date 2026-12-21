@@ -105,6 +105,87 @@ func (b *projectResourceBrowser) ListScriptsByProject(ctx context.Context, proje
 	return out, nil
 }
 
+// ListScriptsByWorkflow 返回指定工作流 DAG（dag_definition.json）中引用的全部脚本。
+//
+// 数据源是工作流目录下的 dag_definition.json：解析 nodes[].script_id（脚本目录名），
+// 按出现顺序去重后回查脚本记录并转换成 ScriptBrief。工作流必须属于当前激活项目；
+// DAG 文件缺失或未引用任何脚本时返回空切片，不视为错误。
+func (b *projectResourceBrowser) ListScriptsByWorkflow(ctx context.Context, projectID int64, workflowID int64) ([]runtimecontext.ScriptBrief, error) {
+	if projectID <= 0 {
+		return nil, fmt.Errorf("list_project_scripts: project_id is required")
+	}
+	if workflowID <= 0 {
+		return nil, fmt.Errorf("list_project_scripts: workflow_id is required")
+	}
+	if b.workflowSvc == nil {
+		return nil, fmt.Errorf("list_project_scripts: required services are not configured")
+	}
+
+	detail, err := b.workflowSvc.GetWorkflowDetail(ctx, workflowID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("list_project_scripts: workflow %d not found", workflowID)
+		}
+		return nil, fmt.Errorf("list_project_scripts: failed to load workflow: %w", err)
+	}
+	if detail == nil || detail.Workflow == nil || detail.Workflow.ID == 0 {
+		return nil, fmt.Errorf("list_project_scripts: workflow %d not found", workflowID)
+	}
+	if detail.Workflow.ProjectID != projectID {
+		return nil, fmt.Errorf("list_project_scripts: workflow %d does not belong to the active project %d", detail.Workflow.ID, projectID)
+	}
+
+	raw := strings.TrimSpace(detail.DagDefinition)
+	if raw == "" {
+		return []runtimecontext.ScriptBrief{}, nil
+	}
+	var dagDefinition map[string]any
+	if err := json.Unmarshal([]byte(raw), &dagDefinition); err != nil {
+		return nil, fmt.Errorf("list_project_scripts: invalid dag_definition for workflow %d: %w", workflowID, err)
+	}
+
+	scriptKeys := dagScriptKeys(dagDefinition)
+	out := make([]runtimecontext.ScriptBrief, 0, len(scriptKeys))
+	for _, scriptKey := range scriptKeys {
+		script, err := b.workflowSvc.GetScriptByScriptID(ctx, projectID, scriptKey)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			return nil, fmt.Errorf("list_project_scripts: failed to load script %q: %w", scriptKey, err)
+		}
+		if script == nil || script.ID == 0 {
+			continue
+		}
+		out = append(out, b.toScriptBrief(script))
+	}
+	return out, nil
+}
+
+// dagScriptKeys 按出现顺序提取 DAG 节点引用的脚本目录名（nodes[].script_id，去重）。
+func dagScriptKeys(dagDefinition map[string]any) []string {
+	nodes, _ := dagDefinition["nodes"].([]any)
+	keys := make([]string, 0, len(nodes))
+	seen := make(map[string]struct{}, len(nodes))
+	for _, nodeAny := range nodes {
+		node, ok := nodeAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		scriptKey, _ := node["script_id"].(string)
+		scriptKey = strings.TrimSpace(scriptKey)
+		if scriptKey == "" {
+			continue
+		}
+		if _, exists := seen[scriptKey]; exists {
+			continue
+		}
+		seen[scriptKey] = struct{}{}
+		keys = append(keys, scriptKey)
+	}
+	return keys
+}
+
 // GetScriptByID 按主键读取脚本，并校验其属于当前激活项目。
 //
 // 除摘要（含 README.md 路径）外，一并读回 README.md 正文：模型查看单个脚本时
@@ -556,22 +637,9 @@ func (b *projectResourceBrowser) workflowGraphSummary(ctx context.Context, proje
 	nodes, _ := dagDefinition["nodes"].([]any)
 	edges, _ := dagDefinition["edges"].([]any)
 
-	scripts := make([]runtimecontext.WorkflowScriptBrief, 0, len(nodes))
-	seen := make(map[string]struct{}, len(nodes))
-	for _, nodeAny := range nodes {
-		node, ok := nodeAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		scriptKey, _ := node["script_id"].(string)
-		scriptKey = strings.TrimSpace(scriptKey)
-		if scriptKey == "" {
-			continue
-		}
-		if _, exists := seen[scriptKey]; exists {
-			continue
-		}
-		seen[scriptKey] = struct{}{}
+	scriptKeys := dagScriptKeys(dagDefinition)
+	scripts := make([]runtimecontext.WorkflowScriptBrief, 0, len(scriptKeys))
+	for _, scriptKey := range scriptKeys {
 		if b.workflowSvc == nil {
 			continue
 		}
