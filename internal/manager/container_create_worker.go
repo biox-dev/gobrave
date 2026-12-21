@@ -259,6 +259,14 @@ func (w *ContainerCreateWorker) handleStopRequest(ctx context.Context, req Outbo
 	execCtx := ctx
 
 	if err := w.executeStop(execCtx, payload.ContainerInstanceID); err != nil {
+		if errors.Is(err, errWorkerInstanceGone) {
+			// 实例行已经不存在（例如创建失败后行已被删除、或被删除命令先收敛掉）：
+			// stop 的目标对象已不存在，重试永远不会成功，直接标记 sent 停止每秒重试 record not found。
+			logger.Warnf(ctx, "[ContainerCreateWorker] skip stop request, instance already gone, outbox_id=%d instance_id=%d err=%v",
+				req.OutboxID, payload.ContainerInstanceID, err)
+			_ = w.repo.MarkOutboxEventSent(ctx, req.OutboxID)
+			return
+		}
 		logger.Errorf(ctx, "[ContainerCreateWorker] execute stop failed, instance_id=%d err=%v", payload.ContainerInstanceID, err)
 		_ = w.repo.MarkOutboxEventPending(ctx, req.OutboxID)
 		return
@@ -651,6 +659,10 @@ func (w *ContainerCreateWorker) executeRecreate(ctx context.Context, instanceID 
 func (w *ContainerCreateWorker) executeStop(ctx context.Context, instanceID int64) error {
 	inst, err := w.repo.GetContainerInstanceByID(ctx, instanceID)
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// 实例不存在：与删除命令一致，返回 errWorkerInstanceGone，由调用方把 outbox 标记 sent。
+			return fmt.Errorf("%w: instance_id=%d", errWorkerInstanceGone, instanceID)
+		}
 		return err
 	}
 
