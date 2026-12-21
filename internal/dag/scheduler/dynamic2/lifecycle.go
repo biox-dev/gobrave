@@ -28,9 +28,10 @@ func (o *Orchestrator) WaitForAnalysis(ctx context.Context, analysisID int64) (s
 	return o.completions.Wait(ctx, analysisID)
 }
 
-// StopAsync implements interfaces.DagOrchestrator. It persists the "stopping"
-// signal first (the cross-instance stop flag) and then cancels the live
-// in-process run, if this process owns one.
+// StopAsync implements interfaces.DagOrchestrator. When no live in-process run
+// owns the analysis, the status converges directly to stopped. Otherwise the
+// "stopping" signal is persisted first (the cross-instance stop flag) and then
+// the live run is cancelled.
 func (o *Orchestrator) StopAsync(ctx context.Context, analysisID int64) error {
 	if analysisID <= 0 {
 		return fmt.Errorf("analysis_id is required")
@@ -43,6 +44,14 @@ func (o *Orchestrator) StopAsync(ctx context.Context, analysisID int64) error {
 		return nil
 	}
 
+	if o.registry == nil || !o.registry.IsRunning(analysisID) {
+		// No live run in this process owns the analysis (already finished,
+		// owned by another instance, or crashed): converge directly to stopped
+		// instead of leaving a stale "stopping" status behind.
+		o.finalizeStop(analysisID)
+		return nil
+	}
+
 	if err := o.repo.UpdateAnalysisByID(ctx, analysisID, map[string]any{
 		"job_status": types.AnalysisStatusStopping,
 		"updated_at": time.Now().UTC(),
@@ -50,10 +59,10 @@ func (o *Orchestrator) StopAsync(ctx context.Context, analysisID int64) error {
 		return err
 	}
 
-	if o.registry != nil && o.registry.RequestStop(analysisID) {
-		// A live run in this process was cancelled; its supervisor writes the
-		// terminal status and converges active nodes.
-		return nil
+	if !o.registry.RequestStop(analysisID) {
+		// The live run exited between the check and the stop request, so its
+		// supervisor will no longer write the terminal status.
+		o.finalizeStop(analysisID)
 	}
 	return nil
 }
