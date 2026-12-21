@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）或修改 DAG 时使用。
+description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）或修改 DAG 时使用。
 disable-render: true
 ---
 
@@ -20,7 +20,7 @@ disable-render: true
 > 输入节点的 `input` 配置，以及脚本自身 `io_schema.inputs` 中**未被 `edges` 连接**的
 > 输入（后端自动补进表单）。
 
-先记住四条硬约束：
+先记住五条硬约束：
 
 - `script_id` 是**脚本目录名 UUID**（`list_project_scripts` / `get_script` 返回的
   `script_id`），不是数据库主键；
@@ -28,6 +28,10 @@ disable-render: true
   `targetHandle` 必须来自 target 脚本 `io_schema.inputs`；
 - `node_id` 是任意全局唯一字符串（输入节点与脚本节点同一命名空间），建议脚本用
   `<script_id>_1`、输入节点用 `input-<name>`；`edges` 不需要写 `id`；
+- **节点参数互相隔离**：脚本节点的表单项按 `owner_id = <node_id>` 作用域隔离，提交与
+  解析都落在 `request_param.nodes.<node_id>.<input_name>`；不同脚本节点可以放心使用同名
+  输入（如两个脚本都有 `input` / `threads`），**不需要为了避开重名而改脚本输入名**。
+  只有 `node_type="input"` 的工作流级输入共享顶层 `request_param.<input_name>`；
 - 输入节点必须用 `node_type: "input"` + `input` + `outputs` 声明；FileSelect 的
   `input.port_name` 必须等于 `outputs` 的唯一键；**不存在 `$self` 这种特殊端口**。
 
@@ -160,6 +164,24 @@ disable-render: true
 - **不存在 `$self` 特殊端口**：整条记录也用 `port_name` / `outputs` 键显式命名；
 - 编译器对任何输入都只做 `row[sourceHandle]`，不再区分 list item。
 
+### 1.4 节点参数隔离（不同节点同名输入不冲突）
+
+脚本节点自己的输入（`io_schema.inputs` 中未被边连接的部分）在生成表单时会带上节点
+作用域 `scope: "node"` + `owner_id: <node_id>`，提交值与解析结果都按节点分组：
+
+| 阶段 | 节点级参数路径 | 工作流级参数路径 |
+| --- | --- | --- |
+| `request_param`（表单提交 / `EditParamsV2` 返回） | `request_param.nodes.<node_id>.<input_name>` | `request_param.<input_name>` |
+| 解析后的 `params`（`params.json`） | `params.nodes.<node_id>.<input_name>` | `params.<input_name>` |
+
+- 不同脚本节点（不同 `node_id`）的参数命名空间互相隔离：即使两个脚本都声明了
+  `input`、`r1`、`threads` 等同名输入，也各自读写自己那份值，互不覆盖；
+- 设计 DAG 时**无需为了避免参数重名而改脚本输入名**，只要 `node_id` 全局唯一即可；
+- `edges` 的 `targetHandle` 只在本节点脚本的 `io_schema.inputs` 内匹配，不同节点用
+  相同句柄名（如都用 `r1`）同样互不影响；
+- 只有 `node_type = "input"` 的输入节点声明工作流级参数，不带节点作用域、全流程共享
+  顶层 `request_param.<input_name>`，不要写进 `nodes` 分组。
+
 ---
 
 ## 二、输入节点如何变成 request_param
@@ -204,8 +226,8 @@ FileSelect 多选则按 `input.port_name` 包装成端口键的 map：
 
 其他类型（`BaseInput` / `BaseInputNumber` / `FileSelect` 等）按各自规则进入
 `params`，详细规则见 `analysis-io-schema-spec` 技能。脚本 `io_schema.inputs`
-已声明且未被边连接的输入，后端会直接渲染成表单字段，运行时按同名键传
-`request_param` 即可，不需要额外建输入节点。
+已声明且未被边连接的输入，后端会直接渲染成表单字段（属于节点级参数，路径是
+`request_param.nodes.<node_id>.<input_name>`；不同节点同名互不影响），不需要额外建输入节点。
 
 ---
 
@@ -395,6 +417,8 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 | 边连不上 / 输入校验失败 | `sourceHandle` / `targetHandle` 不在声明中 | 用 `get_script(files=["io_schema"])` 核对句柄名 |
 | 运行时报找不到脚本 | `script_id` 填了数据库主键 | 改用脚本目录名 UUID（`script_id`） |
 | 画布节点 id 冲突 | `node_id` 重复 | 保证全局唯一（输入节点与脚本节点同一命名空间） |
+| 多个脚本节点用了同名输入（如都叫 `input` / `threads`） | 正常情况，不是错误 | 参数按 `node_id` 隔离（`request_param.nodes.<node_id>.<name>`），无需改名 |
+| 节点参数填了却读不到 | 脚本节点的参数不在顶层，而在 `request_param.nodes.<node_id>` 分组里 | 按 `nodes.<node_id>.<input_name>` 提交；只有输入节点的 `input.name` 在顶层 |
 | gather 节点拿不到列表 | `gather.field` 与边上的 `targetHandle` 不一致 | 两处改成同一个输入句柄名 |
 | 用了旧的 `inputs[]` / `scatter.names` / `$self` | 结构已统一 | 改成 `node_type="input"` 输入节点 + `scatter: "each"` + edges 绑定 |
 
