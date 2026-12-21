@@ -76,11 +76,11 @@ Before writing the script, please follow these steps:
  - 最终交付产物（结果表、报告等）直接放在 output/ 第一级，即 output/<文件名>；中间文件 / 临时文件
    放到 output/ 的子目录（如 output/tmp/、output/work/），不要写到运行目录根、/tmp 或家目录。
 
-3. Output Processing（重要产物必须登记到 outputs.json）:
- - 需要用户查看、或可给下游分析节点接着用的表格 / 文本产物，必须写入 output/outputs.json。
- - 只登记重要产物：csv / tsv / xlsx / txt / json / md / html 等表格或文本结果。
- - 不要登记图片（png / jpg / jpeg / pdf / svg 等绘图产物），也不要登记日志。
- - 不要登记中间文件、临时文件，也不要登记 outputs.json 自身。
+3. Output Processing（文本产物必须登记到 outputs.json）:
+ - 文本产物必须登记：需要用户查看、或可给下游分析节点接着用的表格 / 文本结果
+   （csv / tsv / xlsx / txt / json / md / html 等），必须写入 output/outputs.json。
+ - 图片建议同时写入 outputs.json（key 以 *_png / *_pdf 结尾），便于报告引用。
+ - 不要登记日志、中间文件、临时文件，也不要登记 outputs.json 自身。
  - outputs.json 是一个 JSON 对象：key 为语义化、稳定的 snake_case 名称，value 为产物的绝对路径。
  - 在脚本的最后（所有产物都生成之后）写 outputs.json，保证登记的路径真实存在。
 
@@ -88,11 +88,12 @@ Before writing the script, please follow these steps:
  ~~~bash
  OD="$PWD/output"
  mkdir -p "$OD"
- # ... 生成 "$OD/summary.csv" 等产物 ...
+ # ... 生成 "$OD/summary.csv" / "$OD/summary_plot.png" 等产物 ...
  cat > "$OD/outputs.json" <<EOF
  {
    "summary_csv": "$OD/summary.csv",
-   "summary_statistics_txt": "$OD/summary_statistics.txt"
+   "summary_statistics_txt": "$OD/summary_statistics.txt",
+   "summary_plot_png": "$OD/summary_plot.png"
  }
  EOF
  ~~~
@@ -104,7 +105,10 @@ Before writing the script, please follow these steps:
  os.makedirs(output_dir, exist_ok=True)
  # ... 生成产物 ...
  with open(os.path.join(output_dir, "outputs.json"), "w", encoding="utf-8") as f:
-     json.dump({"summary_csv": os.path.join(output_dir, "summary.csv")}, f)
+     json.dump({
+         "summary_csv": os.path.join(output_dir, "summary.csv"),
+         "summary_plot_png": os.path.join(output_dir, "summary_plot.png"),
+     }, f)
  ~~~
 
 4. File registration（文件登记，决定 get_analysis_node 的 output_files）:

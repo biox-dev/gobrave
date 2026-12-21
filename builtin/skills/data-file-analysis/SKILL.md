@@ -206,7 +206,8 @@ create_analysis_node_script(
 
 - **`agent_analysis`** → 按 `create_analysis_node_agent` 的工具描述写 `code`（`language` 默认 shell，
   也可以是 R / python）：以 `mkdir -p output` 开头，成果写到 `output/` 第一级，中间文件放 `output/tmp/`；
-  重要表格 / 文本产物登记到 `output/outputs.json`（不登记图片与日志）；输入路径直接用
+  文本产物必须登记到 `output/outputs.json`，图片建议同时写入（`*_png` / `*_pdf`），便于报告引用
+  （日志不要登记）；输入路径直接用
   `get_file` 返回的 `file_path`。创建后默认立即运行，失败先读 `log_path`，
   再用 `update_analysis_node_agent` 或改 `script_path` 后 `run_analysis_node` 修复，不要反复新建节点。
 - **`script`** → 按 `analysis-script-authoring` 技能的固定流程推进：

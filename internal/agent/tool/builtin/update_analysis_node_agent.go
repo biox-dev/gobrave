@@ -87,6 +87,7 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 
 1. 用 code（或 file/old_string/new_string 编辑脚本）让脚本把产物写到 workspace_dir/output/ 下；
 2. 在脚本最后写 output/outputs.json（key 为语义化名称，value 为产物绝对路径）；
+   文本产物必须登记；图片建议同时写入 outputs.json（key 以 *_png / *_pdf 结尾），便于报告引用；
 3. 保持 run=true（默认）重新运行。运行失败或路径不存在的条目不登记。
 
 未登记进 outputs.json 的文件不会出现在 output_files 里，也无法被下游节点 / 数据集直接引用。`

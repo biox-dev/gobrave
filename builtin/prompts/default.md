@@ -239,6 +239,8 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   （如 `output/tmp/`、`output/work/`）。
 - 不要把产物写到运行目录根、`/tmp`、家目录或其它位置；也不要把最终结果只打印到 stdout，
   需要保留的结果一律落盘到 `output/`。
+- 文本产物必须登记到 `output/outputs.json`；图片建议同时写入 `output/outputs.json`
+  （key 以 `*_png` / `*_pdf` 结尾），便于报告引用；日志不要登记。
 - 产物文件名固定、可预期，便于运行后用 `workspace_dir/output/` 下文件核对结果。
 
 ## 命令型分析节点（create_analysis_node_agent）运行失败
