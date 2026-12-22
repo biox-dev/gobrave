@@ -1,6 +1,6 @@
 ---
 name: data-file-analysis
-description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必填，必须是有意义的中文或英文，建议带输入文件名与分析内容，多组比较时再加组名前缀，如 spleen_gene_count_SP_vs_SA_DEG 或 脾脏基因计数_SP_vs_SA差异分析），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。用户拖入数据文件说「帮我分析这个数据」且未指定脚本时使用。
+description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必填，必须是有意义的中文或英文，建议带输入文件名与分析内容，多组比较时再加组名前缀，如 spleen_gene_count_SP_vs_SA_DEG 或 脾脏基因计数_SP_vs_SA差异分析），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。包含工作流（workflow）运行规范与 request_param 生成规范：用 @workflow:<id> 或要求用某流程跑时，先 get_workflow 读 readme_content 组织参数（顶层键仅 node_type=input 输入节点的 input.name、脚本节点未连接输入写 nodes.<node_id>.<input_name>、FileSelect 传文件 ID 不传路径、analysis_name 走单独入参），再 create_analysis_workflow（默认阻塞运行），失败用 update_analysis_workflow / run_analysis_workflow 迭代，不要拆成多个节点脚本逐个跑。用户拖入数据文件说「帮我分析这个数据」且未指定脚本，或要求运行 / 重跑某个工作流时使用。
 ---
 
 # 数据文件驱动的分析入口
@@ -22,6 +22,10 @@ get_script（readme_content = 脚本使用方法）
         ↓
 create_analysis_node_script(request_param, run=true)  →  出结果
 ~~~
+
+> 用户消息里带 `@workflow:<id>`、说「用这个流程 / 工作流跑」，或需要跑一条已编排好的多节点
+> DAG 时，**不用走上面的脚本链路**，直接看「五、工作流运行规范与参数生成规范」：
+> `get_workflow` 读 `readme_content` → 组织 `request_param` → `create_analysis_workflow`。
 
 ---
 
@@ -220,7 +224,132 @@ create_analysis_node_script(
 
 ---
 
-## 五、禁止事项
+## 五、工作流运行规范与参数生成规范
+
+### 1. 何时走这条链路
+
+- 用户消息里出现 `@workflow:<id>`，或说「用这个流程 / 工作流跑」「跑一下 XX 流程」；
+- 用户的需求是一条已编排好的多步骤流程（如基因组质控 → 注释 → 泛基因组 → 建树 → 可视化），
+  项目里已有对应的 workflow。
+
+工作流 = 一张多节点 DAG。跑它是 `create_analysis_workflow`（按 `workflow_id` 建一次分析运行），
+**不是**把每个节点拆出来用 `create_analysis_node_script` 逐个跑；也不要在已有匹配工作流时另建新 DAG。
+
+### 2. 固定链路（两轮工具调用完成）
+
+~~~text
+get_workflow(workflow_id)  +  get_file（用户给的数据文件）       ← 首轮并行
+        ↓ 直接读 readme_content（工作流使用方法 + 参数示例）
+按 README 组织 request_param
+        ↓ README 为空 / 不可用才兜底：读 dag_definition + scripts 的 io_schema
+create_analysis_workflow(workflow_id, analysis_name, request_param, run=true)  →  出结果
+~~~
+
+- `workflow_id` 取 `@workflow:<id>` 冒号后的数字；用户只给了名称或不确定 ID 时，先
+  `list_project_workflow`（返回全部工作流的 `workflow_id` / `name` / `description` /
+  `node_count`），按 `name` / `description` 选匹配项；多个匹配或无法判断时用 `ask_user`
+  （`single_choice`，`label` 写「工作流名 — 描述」，`value` 用 `workflow_id`）。
+- **README 优先**：`get_workflow` 一次返回 `readme_content` / `dag_definition` / `scripts` /
+  `workflow_dir`。README 里已有参数表与可复制的 `request_param` 示例时，据此直接生成参数，
+  **不要**再逐个 `get_script` 读 io_schema 或读脚本体。
+- **README 不可用时兜底**：按 `dag_definition` 的 `nodes` / `edges` 与各脚本 `io_schema`
+  （`get_script(files=["io_schema"])`）推导参数：
+  - 顶层键 = `node_type="input"` 节点的 `input.name`；
+  - 节点级键 = 每个脚本节点 `io_schema.inputs` 中**未被入边 `targetHandle` 连接**的输入，
+    写到 `request_param.nodes.<node_id>.<input_name>`；
+  - 跑完后建议按 `workflow-authoring` 第五节的规范补写工作流 README
+    （`update_workflow(file="readme")`）。
+
+### 3. 参数生成规范（request_param）
+
+`request_param` 由两层组成，层级不能混：
+
+**（1）顶层键：只有 `node_type="input"` 输入节点的 `input.name`（工作流级输入）**
+
+| 输入类型 | 写法 |
+| --- | --- |
+| `FileSelect`，`multiple: false` | `{"file": "<文件 ID>"}` |
+| `FileSelect`，`multiple: true` | `{"file": ["<文件 ID 1>", "<文件 ID 2>"]}`（也接受 `{"files": [...]}`） |
+| `DatasetSelect`，`columns: ["reads1","reads2"]` | `{"dataset": "<数据集 ID>", "reads1": "*_R1.fq.gz", "reads2": "*_R2.fq.gz"}`（列名以 `input.columns` 为准，通配模式按数据集真实文件名写） |
+| `BaseInput` / `BaseInputNumber` / `BaseSelect` / `BaseSwitch` | 原生类型值：字符串 / 数字 / `value` / 布尔 |
+
+**（2）节点级键：`request_param.nodes.<node_id>.<input_name>`**
+
+- `node_id` 必须照抄 `dag_definition.json` 里脚本节点的 `node_id`（含 UUID 前缀与 `_1` 后缀），
+  **不是** `script_id`、也不是脚本名；
+- 只写该节点脚本 `io_schema.inputs` 中**未被边连接**的输入（`edges[].targetHandle` 已连接的
+  由上游提供，写了也无效；gather 句柄同理）；
+- 节点没有未连接输入时，不需要 `nodes.<node_id>`；同名输入在多个节点各写各的，互不冲突，
+  不要合并成一个；
+- 若 README 的示例把脚本节点参数写成了顶层扁平键（旧写法，顶层键会被所有节点共享），
+  **以 `dag_definition` 为准改写成 `nodes.<node_id>` 再提交**。
+
+**（3）通用约束**
+
+- 文件一律传**文件 ID 字符串**（`@file:<id>` 冒号后的数字），来自 `get_file` / `list_file`；
+  **不要传 `file_path`**。参考库（DATABASE）用 `list_file(dataset_id, roles=["DATABASE"])` 查文件 ID。
+- 类型按控件给：`BaseInputNumber` 用 JSON 数字（`0.2` 不是 `"0.2"`）、`BaseSwitch` 用布尔、
+  `BaseSelect` 填 `value`、`BaseTextAreaNum` 用逗号分隔字符串；必填项不得为 `null` / 空串。
+- `__` 前缀的隐藏扁平键（脚本声明但不在 io_schema 里）留在 `request_param` **顶层**透传，
+  不要放进 `nodes`。
+- `analysis_name` **不是** `request_param` 的键：传给 `create_analysis_workflow` 的
+  `analysis_name`（编译期自动注入各节点 `params.analysis_name`）。
+- 有 `initialValue` 且默认即可用的参数可省略，必填项与用户要改的阈值必须给；不确定取值时先按
+  README 的默认值或 `ask_user` 确认，不要瞎猜。
+
+### 4. 运行规范
+
+首次运行：
+
+```
+create_analysis_workflow(
+  workflow_id: "<工作流 ID>",
+  analysis_name: "<有意义的中文或英文分析名，如 基因组质控_泛基因组_系统发育；多组数据比较带组名/样本名>",
+  request_param: <按上面规范组织好的完整参数>,
+  run: true
+)
+```
+
+- `run` 默认 `true`：创建后立即提交并**阻塞等待终态**，返回 `analysis_id` / `job_status` /
+  `status` / `success` / `log` / `log_path` / `workspace_dir` / `params_path` /
+  `node_status_counts`；`timeout_seconds` 可加大（默认 3600）。不要先 `run=false` 再补运行。
+- `analysis_name` 必须有意义（同节点命名规范：`<输入文件名去扩展名>_<分析命名>`），不要留空。
+
+已有分析运行（不要每次新建，避免重复记录）：
+
+| 场景 | 用什么 |
+| --- | --- |
+| 改参数重跑 | `update_analysis_workflow(analysis_id, request_param=修正后的完整参数, run=true)`（也支持 `file="params"` 直接改 params.json） |
+| 参数不变、重跑 | `run_analysis_workflow(analysis_id, cache_type=1)` |
+| 看这次运行的参数 / 状态 | `get_analysis_workflow(analysis_id)`（含 `params.json`） |
+| 看历史运行 | `list_project_analysis_workflow(workflow_id=...)` |
+| 看单节点详情与产物 | `list_project_analysis_node` → `get_analysis_node`（`output_files`） |
+
+- `cache_type`：`1` 全量重跑、`2` 复用已有节点、`3` 脚本未变则复用、`4` 脚本与参数都未变才复用
+  （默认 4）。改了参数或脚本后要强制全量重跑时传 `1`。
+- `job_status=running / stopping` 时拒绝修改 / 重复提交，需要先停止。
+
+### 5. 失败迭代
+
+- `success=false` 或 `error`：先读返回的 `log_path` 全文定位失败节点与原因；
+- 参数问题（缺键 / 文件 ID 错 / 层级放错 / 类型不对）：用 `update_analysis_workflow`
+  提交**修正后的完整 request_param** 再跑；
+- 节点脚本问题（脚本逻辑 / 依赖缺失）：按 `analysis-script-authoring` 用 `update_script`
+  改脚本，再 `run_analysis_workflow(analysis_id, cache_type=1)`；
+- DAG 结构问题（边 / 句柄 / 输入节点配置）：按 `workflow-authoring` 用 `update_workflow`
+  改 DAG 并同步 README，再更新 / 重新运行；
+- 不要因为一次失败就反复 `create_analysis_workflow` 新建运行记录。
+
+### 6. 汇报
+
+任务完成的标准是运行进入成功终态（`success=true` / `job_status=finished`）且产物符合脚本
+`outputs`。向用户汇报：`analysis_id`、`analysis_name`、`job_status`、工作目录
+`workspace_dir`、关键节点产物路径（`get_analysis_node` 的 `output_files`），
+以及主要结果要点与可继续做的下游分析。
+
+---
+
+## 六、禁止事项
 
 - 未调用 `list_project_scripts` 就建脚本或命令型节点。
 - 存在能做该分析的脚本时，另外新建一个重复脚本。
@@ -237,3 +366,13 @@ create_analysis_node_script(
   如 `spleen_gene_count_SP_vs_SA`、`脾脏基因计数_SP_vs_SA差异分析`）。
 - 多组比较（≥3 组或多组两两比较）时节点名不加组名前缀，导致多个比较的节点名重复、无法区分
   （应为 `<输入文件名>_<组名>_<分析命名>`，如 `spleen_gene_count_SP_vs_SA_DEG`）。
+- 有匹配工作流（含用户给 `@workflow:<id>`）时，把工作流拆成多个 `create_analysis_node_script`
+  逐个跑，而不是用 `create_analysis_workflow` 跑整条 DAG。
+- 不读 `get_workflow` 的 `readme_content` 就猜 `request_param`；或把脚本节点参数写到
+  `request_param` 顶层（必须写 `nodes.<node_id>.<input_name>`），或把 `node_id` 写成
+  `script_id` / 脚本名。
+- 把被边连接的输入（上游自动提供）也写进 `request_param`；把文件路径当成文件 ID 传给
+  `FileSelect` / `DatasetSelect`；把 `analysis_name` 写进 `request_param` 而不是
+  `create_analysis_workflow` 的 `analysis_name`。
+- 工作流运行失败后不去 `update_analysis_workflow` / `run_analysis_workflow` 迭代，
+  而是反复 `create_analysis_workflow` 新建运行记录；或只创建不等到运行终态就收尾。

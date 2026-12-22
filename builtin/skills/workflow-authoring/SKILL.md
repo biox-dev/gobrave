@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）或修改 DAG 时使用。
+description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、README.md 固定模板与 request_param 写法规则（顶层输入节点键 + nodes.<node_id> 节点级参数、可直接复制的完整参数示例、产物登记、运行方式、校验清单）、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）、修改 DAG 或写工作流 README 时使用。
 disable-render: true
 ---
 
@@ -381,7 +381,182 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 
 ---
 
-## 五、创建 / 更新工作流的推荐流程
+## 五、工作流 README.md：request_param 规范
+
+工作流目录下的 `README.md`（`get_workflow` 返回的 `readme_content` / `readme_file`）是
+工作流的「使用方法」文档。后续 agent 走 `data-file-analysis` 技能时**优先只读这份 README**
+就组织 `request_param` 调 `create_analysis_workflow`，因此它必须能让 agent 读完就直接生成
+**完整、可复制运行**的参数。规范与脚本的 README（见 `analysis-script-authoring` 第三节）
+保持同一套模板，只是参数分「工作流级」与「节点级」两层。
+
+### 何时必须写 / 更新 README
+
+- `create_workflow` 创建新工作流时 → 必须写（用 `readme` 参数一次给全）；
+- 修改工作流时 → 只要发生下列任一变化就必须同步更新 README（用
+  `update_workflow(file="readme", content=...)` 或 `old_string` / `new_string`）：
+  - 新增 / 删除 / 重命名输入节点（`input.name`、`outputs`、`port_name`、`columns`）；
+  - 新增 / 删除脚本节点，或改了 `node_id`（`nodes.<node_id>` 的键会跟着变）；
+  - 增删 `edges`（被边的输入从「需填写」变成「上游提供」，参数表要跟着删/加）；
+  - 脚本 `io_schema.inputs` 中未被边连接的输入有增删改（名称、默认值、类型）；
+  - 产物 `outputs` / gather 汇总产物有变化。
+
+> README 与 `dag_definition.json` 是同一份契约的两个视图：`dag_definition` 给机器编译，
+> README 给 agent / 人快速组参数。改完 DAG 不更 README，后续 agent 就会按旧 README 组出
+> 缺键或放错层级的 `request_param`。
+
+### 固定模板（按此结构写，标题与顺序保持一致）
+
+~~~markdown
+# <工作流名称：一句话说清做什么分析>
+
+<2-4 句摘要：输入什么数据、谁按样本 scatter、谁 gather、产出哪些关键产物。>
+
+## 一、节点与数据流
+
+| 顺序 | node_id | 脚本 | 模式 | 消费的输入句柄（来自哪里） | 主要产物 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `quast_1` | QUAST组装质控评估 | `scatter: each` | `genome` ← 输入节点 `genome_list` | `quast_summary` |
+| 2 | `checkm2_1` | 基因组统计与CheckM2完整度评估 | `scatter: each` | `genome` ← 输入节点 `genome_list` | `checkm2_quality` |
+| 3 | `prokka_1` | Prokka基因组注释-bash | `scatter: each` | `genome_file` ← 输入节点 `genome_list` | `prokka_gff` |
+| 4 | `xxx_1` | Panaroo泛基因组分析-bash | `gather: list` | `gff_files` ← 上游 `prokka_1` | `core_gene_alignment_filtered` |
+
+> 说明：上面「消费的输入句柄」这些参数已由边自动传递，**不需要**写进 request_param；
+> 只需要填写下表中「未被边连接」的输入。
+
+## 二、输入数据要求
+
+| 输入 | 格式 | 要求 |
+| --- | --- | --- |
+| `<input.name>`（工作流级 FileSelect，`multiple=true`） | FASTA | 至少 2 个基因组；... |
+| `<input.name>`（工作流级 DatasetSelect，`columns=["reads1","reads2"]`） | fastq.gz | 数据集里按通配模式成对匹配，... |
+
+## 三、参数说明
+
+### 工作流级参数（`request_param` 顶层键）
+
+| 参数（request_param 键） | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `genome_list` | 对象（FileSelect，多选） | 是 | `{"file": ["<文件 ID>", "<文件 ID>"]}`；填文件 ID 不是路径。 |
+| `reads` | 对象（DatasetSelect） | 是 | `{"dataset": "<数据集 ID>", "reads1": "*_R1.fq.gz", "reads2": "*_R2.fq.gz"}`。 |
+
+### 节点级参数（`request_param.nodes.<node_id>.<input_name>`）
+
+| 节点 `node_id` | 参数键 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `quast_1` | `min_contig` | 数字 | 否（默认 500） | QUAST 最小 contig 长度。 |
+| `quast_1` | `threads` | 数字 | 否（默认 8） | ... |
+| `prokka_1` | `kingdom` | 字符串（BaseSelect 填 value） | 否（默认 `Bacteria`） | ... |
+| `prokka_1` | `genus` | 字符串 | 否 | ... |
+
+> 只列各脚本**未被 edges 连接**的输入（`io_schema.inputs` 里未出现在入边 `targetHandle`
+> 的项）；没有未连接输入的节点不用出现在 `nodes` 里。`node_id` 必须与 dag_definition.json
+> 中的键逐字一致（含 UUID 与 `_1` 后缀）。
+
+### 参数示例（可直接复制运行）
+
+```json
+{
+  "genome_list": { "file": ["<样本基因组文件 ID>", "<参考基因组文件 ID>"] },
+  "nodes": {
+    "quast_1": { "min_contig": 500, "threads": 8 },
+    "checkm2_1": { "checkm2_db": { "file": "<CheckM2 库文件 ID>" }, "threads": 8 },
+    "prokka_1": { "kingdom": "Bacteria", "genus": "Ligilactobacillus", "species": "murinus", "gcode": 11, "locustag": "LM", "cpus": 8 },
+    "c86706f0-145c-4e96-a5ce-c29aa1fdd642_1": { "frag_len": 3000, "kmer_size": 16, "min_fraction": 0.2, "threads": 4 }
+  }
+}
+```
+
+> 关键提醒：<最容易漏 / 放错层级的点，1-3 条；如：node_id 必须照抄 DAG；FileSelect 填文件 ID；
+> 哪些参数有默认值可以省略；`analysis_name` 不在 request_param 里，由
+> `create_analysis_workflow` 的 `analysis_name` 传入。>
+
+## 四、输出产物
+
+| 节点 | 产物句柄 | 文件 / 内容 |
+| --- | --- | --- |
+| `quast_1` | `quast_summary` | `quast_summary.tsv` ... |
+| `a616..._1` | `checkm2_summary` | gather 汇总表 + 图 ... |
+
+## 五、运行方式
+
+### 1. 用工作流 ID 直接跑（Agent 调用方式）
+
+```
+create_analysis_workflow(
+  workflow_id: "<本工作流 ID>",
+  analysis_name: "<有意义的中文或英文分析名>",
+  request_param: <上面的参数示例>,
+  run: true
+)
+```
+
+- 首次运行用 `create_analysis_workflow`（默认创建后提交并阻塞等待到终态）；
+- 已有分析运行、要改参数重跑：`update_analysis_workflow(analysis_id, request_param, run: true)`；
+- 参数不变只想重跑：`run_analysis_workflow(analysis_id, cache_type: 1)`（默认 4 会复用未变节点，
+  全量重跑传 1）；
+- 失败先读返回的 `log_path`，再用 `get_analysis_workflow` / `get_analysis_node` 看节点详情与产物。
+
+### 2. 在页面里按表单跑
+
+在项目里打开本工作流，按表单填写工作流级输入与各节点的未连接参数，然后提交运行。
+
+## 六、注意事项
+
+- <数据前提：至少 2 个基因组；CheckM2 只对细菌 / 古菌有意义。>
+- <容器依赖：需要哪些 conda 环境 / 软件，缺了会报什么。>
+- <常见报错与排查：缺 node 参数会怎样、路径写成 ID 会怎样。>
+~~~
+
+### README 中 request_param 的书写规则
+
+参数示例是 README 里最重要的一段，必须能直接复制运行：
+
+1. **顶层只放输入节点参数**：`request_param` 顶层键只能是 `node_type="input"` 节点的
+   `input.name`（以及后端原样透传的 `__` 前缀隐藏键）。不要写脚本节点的输入名，否则会被
+   `NodeParams` 当成所有节点的共享底值，污染同名参数。
+2. **脚本节点参数一律放 `nodes.<node_id>.<input_name>`**：`node_id` 必须与
+   `dag_definition.json` 中的键逐字一致（含 UUID 与 `_1` 后缀），不能简写成脚本名 /
+   `script_id`。同名输入出现在多个节点时，各节点在自己的 `nodes.<node_id>` 下各写一份，
+   互不冲突。
+3. **只写未被边连接的输入**：`io_schema.inputs` 中出现在某条入边 `targetHandle` 的输入
+   （含 gather 句柄）由上游自动提供，**不要**写进参数表或示例；没有未连接输入的节点
+   整体省略 `nodes.<node_id>` 即可。
+4. **示例必须是完整的一份**：所有必填项给真实值（真实文件 ID 形式），不要写 `<待填>`；
+   有 `initialValue` 默认可用的可选输入可在表里写明默认值、示例里省略。可选输入写明
+   「不提供则如何」。
+5. **类型与控件一致**：
+   - `FileSelect`：`{"file": "<文件 ID>"}`；`multiple=true`：`{"file": ["<id1>", "<id2>"]}`
+     （文件 ID 是 `@file:<id>` 冒号后的数字字符串，不是路径）；
+   - `DatasetSelect`：`{"dataset": "<数据集 ID>", "<列1>": "*_R1.fq.gz", "<列2>": "*_R2.fq.gz"}`；
+   - `BaseInputNumber`：JSON 数字（`0.2`，不是 `"0.2"`）；`BaseSwitch`：布尔；
+     `BaseSelect`：填 `value` 不是 `label`；`BaseTextAreaNum`：逗号分隔字符串。
+6. **`__` 前缀隐藏键单独说明**：若某脚本还读取 io_schema 未声明的 `__xxx` 扁平键，它
+   必须留在 `request_param` 顶层（后端原样透传），在参数表里单独列出并注明「顶层键，
+   不要放进 nodes」。
+7. **analysis_name 不写进 request_param**：工作流运行的分析名由
+   `create_analysis_workflow` 的 `analysis_name` 参数传入（编译期注入各节点
+   `params.analysis_name`）；节点自己声明的 `analysis_name` 输入若存在，按普通节点级参数处理。
+8. **参数表按「工作流级 / 节点级」两张表分开列**：节点级表要写清 `node_id` 与完整键路径
+   （`nodes.<node_id>.<input_name>`），方便 agent 直接映射，不靠猜。
+9. **不写死某次数据的样本名 / 文件 ID 作为唯一取值**：示例给真实形式便于复制，但参数表
+   必须说明这些值按当前数据替换；分组 / 样本名要写「必须是输入里的真实列名 / 文件名」。
+10. **产物清单与节点对应**：写清哪个 `node_id` 产出哪些 `outputs` 句柄与文件名（含 gather
+    汇总节点），便于运行后汇报与下游引用。
+
+### 校验：README 与契约一致
+
+写完逐条对一遍，任何一条不一致都要改 README：
+
+- 顶层键集合 ⊆ { 输入节点 `input.name` } ∪ { `__` 前缀隐藏键 }；
+- `nodes` 的每个键都是 `dag_definition.json` 中真实存在的脚本节点 `node_id`；
+- 每个 `nodes.<node_id>.<name>` 都在该节点脚本 `io_schema.inputs` 里，且**不在**该节点的
+  入边 `targetHandle` 里（未被边连接）；
+- 示例里的必填项齐全，能被 `create_analysis_workflow` 接受（无 missing input / 解析错误）；
+- 产物契约名与脚本 `io_schema.outputs`、`outputs.json` 键名一致。
+
+---
+
+## 六、创建 / 更新工作流的推荐流程
 
 1. **列出并确认脚本**：`list_project_scripts` 找到候选脚本；
    对每个候选调用 `get_script`（`files=["io_schema"]`）确认 inputs / outputs 句柄名。
@@ -391,13 +566,16 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
    - 哪个脚本消费整个样本（普通边）；
    - 哪个脚本合并多样本（`gather.list`）；
    - 输入节点 `outputs` 的端口名，以及每条边两端的句柄。
-3. **创建工作流**：`create_workflow`，`dag_definition` 可直接给 JSON 对象；
-   建议同时给 `readme` 说明输入与产物。
-4. **核对结果**：`get_workflow` 重新读取 `dag_definition`，确认 nodes / edges
-   与预期一致（尤其输入节点的 `outputs`、`scatter: "each"`、边的 `targetHandle`）。
+3. **先写 README，再建工作流**：按第五节模板写好 README（节点表、工作流级 / 节点级参数表、
+   完整可复制的 `request_param` 示例、产物、运行方式），
+   `create_workflow` 时通过 `readme` 参数一并提交；`dag_definition` 可直接给 JSON 对象。
+   README 必须先于或同时于 DAG 落地，不能留到最后补。
+4. **核对结果**：`get_workflow` 重新读取 `dag_definition` 与 `readme_content`，确认 nodes / edges
+   与预期一致（尤其输入节点的 `outputs`、`scatter: "each"`、边的 `targetHandle`），并逐条
+   对照第五节的「校验」清单核对 README。
 5. **修改工作流**：先 `get_workflow` 拿现有 DAG，在完整结构上改，再用
-   `update_workflow` 整体提交。节点与边都在同一份 `nodes` 数组里，不存在单独的
-   `inputs` 键需要保留。
+   `update_workflow` 整体提交；DAG 有变化时**同步**用 `update_workflow(file="readme", content=...)`
+   更新 README。节点与边都在同一份 `nodes` 数组里，不存在单独的 `inputs` 键需要保留。
 6. **提交运行**：`create_analysis_workflow`（可带 `request_param`，默认创建后阻塞运行到结束）
    或 `update_analysis_workflow`（可改参数，默认更新后阻塞运行）；已有分析运行且只想重跑时用
    `run_analysis_workflow`（只接受 `analysis_id` + 可选 `cache_type`，参数取记录上已保存的值）。
@@ -405,7 +583,7 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 
 ---
 
-## 六、常见错误
+## 七、常见错误
 
 | 现象 | 原因 | 修正 |
 | --- | --- | --- |
@@ -421,10 +599,12 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 | 节点参数填了却读不到 | 脚本节点的参数不在顶层，而在 `request_param.nodes.<node_id>` 分组里 | 按 `nodes.<node_id>.<input_name>` 提交；只有输入节点的 `input.name` 在顶层 |
 | gather 节点拿不到列表 | `gather.field` 与边上的 `targetHandle` 不一致 | 两处改成同一个输入句柄名 |
 | 用了旧的 `inputs[]` / `scatter.names` / `$self` | 结构已统一 | 改成 `node_type="input"` 输入节点 + `scatter: "each"` + edges 绑定 |
+| 节点参数填在顶层，某节点读不到值 | 脚本节点输入应写在 `request_param.nodes.<node_id>.<name>` | 按 README 参数表把节点级参数移进 `nodes.<node_id>` |
+| README 缺参数 / 参数层级写错 | 修改 DAG 后没同步更新 README | 按第五节模板与校验清单更新 `file="readme"` |
 
 ---
 
-## 七、提交前检查清单
+## 八、提交前检查清单
 
 - [ ] 每个 `script_id` 都能在 `list_project_scripts` / `get_script` 中找到；
 - [ ] 每个 `node_id` 全局唯一（输入节点与脚本节点同一命名空间）；
@@ -438,4 +618,9 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 - [ ] `scatter` 只写 `"each"`，且该节点恰好有一个输入节点来源；
 - [ ] `gather.field` 与边上 `targetHandle` 一致；
 - [ ] 不再出现顶层 `inputs[]`、`scatter.names`、`scatter.field`、`bind`、`$self`；
-- [ ] `edges` 没有多余的 `id` 字段。
+- [ ] `edges` 没有多余的 `id` 字段；
+- [ ] README 按第五节模板写好并已写入工作流：节点表、工作流级 / 节点级参数表、完整可复制的
+      `request_param` 示例（顶层键 = 输入节点 `input.name`，节点级在 `nodes.<node_id>`）、
+      产物清单、运行方式；
+- [ ] README 的 `nodes` 键与 `dag_definition.json` 的 `node_id` 逐字一致，且只包含未被边连接的输入；
+- [ ] DAG 有变化时 README 已同步更新（`update_workflow(file="readme")`）。
