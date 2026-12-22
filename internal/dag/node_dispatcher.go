@@ -47,18 +47,18 @@ func (d *NodeDispatcher) Dispatch(ctx context.Context, analysisNodeID int64) err
 	analysisID := node.AnalysisID
 	artifacts, err := d.preparer.Prepare(ctx, node)
 	if err != nil {
-		// _, _ = d.runtime.CompleteNode(ctx, node.ID, types.AnalysisNodeStatusFailed, nil, 1, fmt.Sprintf("prepare runtime failed: %v", err), nil, nil)
-		// d.runCleanup(ctx, node)
-		// d.publish(RuntimeEvent{
-		// 	Name:           EventNodeFailed,
-		// 	AnalysisID:     analysisID,
-		// 	AnalysisNodeID: node.ID,
-		// 	NodeID:         node.NodeID,
-		// 	OccurredAt:     time.Now().UTC(),
-		// 	Payload: map[string]any{
-		// 		"error": fmt.Sprintf("prepare runtime failed: %v", err),
-		// 	},
-		// })
+		logger.Errorf(ctx, "[NodeDispatcher] prepare runtime failed, analysis_id=%d analysis_node_id=%s node_id=%s err=%v",
+			analysisID, node.AnalysisNodeID, node.NodeID, err)
+		// Prepare 失败（例如刚停止的容器仍占用 output 目录）不能把节点留在 submitted：
+		// 调度器会把 submitted 当作在途节点，再也不会重新派发，节点会永久卡住。
+		// 回退为 ready，等待下一次调度轮询重新执行（也给了旧容器退出的时间）。
+		if updateErr := d.repo.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
+			"status":     types.AnalysisNodeStatusReady,
+			"updated_at": time.Now().UTC(),
+		}); updateErr != nil {
+			logger.Warnf(ctx, "[NodeDispatcher] reset node to ready failed, analysis_id=%d analysis_node_id=%s node_id=%s err=%v",
+				analysisID, node.AnalysisNodeID, node.NodeID, updateErr)
+		}
 		return err
 	}
 
