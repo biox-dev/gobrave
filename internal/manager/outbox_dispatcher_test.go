@@ -229,3 +229,44 @@ func TestContainerCreateWorker_ExecuteRecreate_TransitionsFromRecreating(t *test
 		t.Fatalf("expected ContainerReCreating outbox event, got %d events", len(repo.outbox))
 	}
 }
+
+// 终端容器在 recreate 期间：executeRecreate 删掉旧容器后 PTY 断开，会触发
+// handle.Cleanup -> dropTerminalInstance。此时实例归重建链路所有，清理必须跳过，
+// 否则实例行被删掉后重建链路写入的 ContainerCreateRequest 会因 record not found
+// 失败，AppSession 永远停在 RECREATE_PENDING。
+func TestContainerCreateWorker_DropTerminalInstance_SkipsWhileRecreateInProgress(t *testing.T) {
+	cases := []types.ContainerStatus{types.ContainerReCreating, types.ContainerCreating}
+	for _, status := range cases {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			repo := newMockContainerRepo()
+			rt := &dockerMockRuntime{}
+			_, worker := newTestManagerWithWorker(repo, rt)
+
+			inst := &types.ContainerInstance{
+				RuntimeID: "docker-terminal-old",
+				Status:    status,
+				Name:      "terminal-1-1",
+				OwnerType: types.ContainerOwnerAppSession,
+				OwnerID:   1001,
+				Kind:      types.ContainerInstanceKindTerminal,
+			}
+			if err := repo.CreateContainerInstance(ctx, inst); err != nil {
+				t.Fatalf("seed instance failed: %v", err)
+			}
+
+			worker.dropTerminalInstance(ctx, inst)
+
+			latest, err := repo.GetContainerInstanceByID(ctx, inst.ID)
+			if err != nil {
+				t.Fatalf("instance row must survive recreate cleanup, got err=%v", err)
+			}
+			if latest.Status != status {
+				t.Fatalf("expected status %s untouched, got %s", status, latest.Status)
+			}
+			if len(rt.deleted) != 0 {
+				t.Fatalf("expected runtime resource untouched during recreate, deleted=%v", rt.deleted)
+			}
+		})
+	}
+}

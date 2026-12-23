@@ -349,6 +349,14 @@ type ContainerConfig struct {
 	// 为空时回退 DefaultContainerBaseURL。历史上它位于 proxy.container，
 	// 现在收敛到 container 段，因为它是容器能力的一部分，而非出站 HTTP 代理。
 	BaseURL string `yaml:"base_url" json:"base_url"`
+
+	// ProxyEnabled 控制是否向容器注入出站代理环境变量
+	// （http_proxy / https_proxy / no_proxy，取值来自 proxy 段）。
+	//
+	// 默认 false：proxy 段仍用于服务端自身出站请求（git clone/fetch/push、
+	// agent fetch 等），但容器保持模板 / 项目自身的 env，不注入代理。
+	// 设为 true 时，容器创建阶段才调用 applyProxyEnv 注入非空的 proxy 取值。
+	ProxyEnabled bool `yaml:"proxy_enabled" json:"proxy_enabled"`
 }
 
 // 容器代理上游的默认地址：为空或非法时使用。

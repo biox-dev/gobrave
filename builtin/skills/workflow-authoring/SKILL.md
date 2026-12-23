@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、README.md 固定模板与 request_param 写法规则（顶层输入节点键 + nodes.<node_id> 节点级参数、可直接复制的完整参数示例、产物登记、运行方式、校验清单）、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）、修改 DAG 或写工作流 README 时使用。
+description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。创建前必须先用 list_project_scripts 盘点当前项目脚本，已有满足需求的脚本直接复用其 script_id（不要重复新建），只有项目里确实没有可用脚本时才按 analysis-script-authoring 新建。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、README.md 固定模板与 request_param 写法规则（顶层输入节点键 + nodes.<node_id> 节点级参数、可直接复制的完整参数示例、产物登记、运行方式、校验清单）、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）、修改 DAG 或写工作流 README 时使用。
 disable-render: true
 ---
 
@@ -558,8 +558,12 @@ create_analysis_workflow(
 
 ## 六、创建 / 更新工作流的推荐流程
 
-1. **列出并确认脚本**：`list_project_scripts` 找到候选脚本；
-   对每个候选调用 `get_script`（`files=["io_schema"]`）确认 inputs / outputs 句柄名。
+1. **先盘点当前项目脚本，能复用就直接复用**：`list_project_scripts` 列出当前项目已有脚本；
+   若其中已有满足需求的脚本（功能匹配、输入输出句柄能接上 DAG），**直接复用它的
+   `script_id`**（引用现有脚本目录，不要复制 / 新建同名脚本）；
+   对每个候选调用 `get_script`（`files=["io_schema"]`，需要看说明时读 `readme_content`）
+   确认 inputs / outputs 句柄名。只有项目里确实没有可用脚本时，才按
+   `analysis-script-authoring` 新建脚本，拿到新的 `script_id` 后再继续编排。
 2. **先画数据流，再写 JSON**：明确
    - 哪些数据是工作流级参数 → 建 `node_type="input"` 输入节点；
    - 哪个脚本按样本散列（`scatter: "each"`）；
@@ -606,6 +610,8 @@ create_analysis_workflow(
 
 ## 八、提交前检查清单
 
+- [ ] 已用 `list_project_scripts` 盘点当前项目脚本：有可用脚本时已复用其 `script_id`，
+      仅在没有可用脚本时才新建；
 - [ ] 每个 `script_id` 都能在 `list_project_scripts` / `get_script` 中找到；
 - [ ] 每个 `node_id` 全局唯一（输入节点与脚本节点同一命名空间）；
 - [ ] 输入节点都有 `node_type: "input"`、`input`、`outputs`；

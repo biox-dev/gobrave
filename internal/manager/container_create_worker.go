@@ -579,12 +579,17 @@ func (w *ContainerCreateWorker) buildInstanceSpec(
 
 // applyProxyEnv 把 config.yml 中非空的 proxy 配置写入容器环境变量。
 //
-// proxy 段（config.ProxyConfig）没有默认值：三项均为空时不做任何改动，
-// 容器保持模板 / 项目自身的 env（不注入空值、也不读取宿主机环境变量）。
+// proxy 段（config.ProxyConfig）同时用于服务端出站请求（git 等），默认不注入容器；
+// 只有 container.proxy_enabled=true 时才把非空项写入容器环境变量。
+// 关闭或三项均为空时不做任何改动，容器保持模板 / 项目自身的 env
+// （不注入空值、也不读取宿主机环境变量）。
 // 非空项同时写入小写与大写两种约定（docker 镜像里两种写法都常见）。
 // 显式配置的代理优先于模板 / 项目 env 中的同名变量。
 func applyProxyEnv(envs map[string]string, cfg *config.Config) {
 	if envs == nil || cfg == nil || cfg.Proxy == nil {
+		return
+	}
+	if cfg.Container == nil || !cfg.Container.ProxyEnabled {
 		return
 	}
 	setPair := func(key, value string) {
@@ -1270,6 +1275,12 @@ func (w *ContainerCreateWorker) DropTerminalRuntime(ctx context.Context, runtime
 }
 
 // dropTerminalInstance 删除终端容器：先按 FSM 进入删除中，再删除运行时资源与实例记录。
+//
+// 例外：实例正处于 recreating / creating 时，容器与实例记录归重建链路所有，
+// 这里必须整体跳过。终端容器在 recreate 流程里会先被删掉旧运行时资源，交互式 shell
+// 的 PTY 随之断开并回调到本函数（Handle.Cleanup）；如果此时把实例行删掉，
+// 重建链路随后写入的 ContainerCreateRequest 会因 record not found 失败，
+// AppSession 就会永远停在 RECREATE_PENDING，且 ContainerInstance 被误删。
 func (w *ContainerCreateWorker) dropTerminalInstance(ctx context.Context, inst *types.ContainerInstance) {
 	if inst == nil || inst.ID == 0 {
 		return
@@ -1280,6 +1291,14 @@ func (w *ContainerCreateWorker) dropTerminalInstance(ctx context.Context, inst *
 	// 以数据库里的最新状态为准（OnEvent 可能已经写过 running / stopped 等状态）。
 	if latest, err := w.repo.GetContainerInstanceByID(cleanupCtx, inst.ID); err == nil && latest != nil {
 		inst = latest
+	}
+
+	// 重建 / 创建进行中：实例与运行时资源由重建链路接管，不能按「关闭终端会话」清理。
+	switch inst.Status {
+	case types.ContainerReCreating, types.ContainerCreating:
+		logger.Infof(cleanupCtx, "[ContainerCreateWorker] skip terminal cleanup, recreate in progress, instance_id=%d status=%s",
+			inst.ID, inst.Status)
+		return
 	}
 
 	rt, rtErr := w.getRuntimeByInstance(inst)

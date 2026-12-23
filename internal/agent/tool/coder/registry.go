@@ -20,10 +20,10 @@ import (
 func All(deps Deps) []tool.Tool {
 	return []tool.Tool{
 		NewBash(deps),
-		NewEdit(deps),
+		// NewEdit(deps),
 		NewView(deps),
-		NewWrite(deps),
-		NewPatch(deps),
+		// NewWrite(deps),
+		// NewPatch(deps),
 		NewGlob(),
 		NewGrep(),
 		NewLs(),

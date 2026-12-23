@@ -205,6 +205,10 @@ mcp:
     # 单个服务可用 enabled: false 关闭。
 
 container:
+  # 是否向容器注入出站代理环境变量（http_proxy / https_proxy / no_proxy，
+  # 取值来自 proxy 段）。默认 false：proxy 段仍用于服务端自身出站请求（如 git），
+  # 但不影响容器；设为 true 后容器创建时才会注入。
+  proxy_enabled: false
   # 启动时注册的容器运行时列表（可同时注册多个，例如 [docker, k8s]）。
   # 留空时回退到 default_runtime 指定的单一运行时。
   runtimes: [docker]
