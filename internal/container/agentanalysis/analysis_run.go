@@ -41,7 +41,17 @@ type analysisManager struct {
 	projectRepo interfaces.ProjectRepository
 	dataSvc     interfaces.DataService
 	schedulers  *scheduler.Registry
+	// nodeRunner 用于任务查询 / 等待时分派到分析节点任务。
+	nodeRunner runtimecontext.AnalysisNodeRunner
+	// containerRepo 用于把节点对应的容器实例附到任务状态中（可为 nil）。
+	containerRepo interfaces.ContainerRepository
 }
+
+// 分析运行管理器同时实现统一任务查询端口（get_task / wait_task）。
+var (
+	_ runtimecontext.AnalysisRunner = (*analysisManager)(nil)
+	_ runtimecontext.TaskService    = (*analysisManager)(nil)
+)
 
 // NewManager 构建「创建 / 更新 / 提交分析运行」执行器并注入内置工具体系。
 func NewManager(
@@ -50,13 +60,17 @@ func NewManager(
 	projectRepo interfaces.ProjectRepository,
 	dataSvc interfaces.DataService,
 	schedulers *scheduler.Registry,
+	nodeRunner runtimecontext.AnalysisNodeRunner,
+	containerRepo interfaces.ContainerRepository,
 ) runtimecontext.AnalysisRunner {
 	return &analysisManager{
-		analysisSvc: analysisSvc,
-		workflowSvc: workflowSvc,
-		projectRepo: projectRepo,
-		dataSvc:     dataSvc,
-		schedulers:  schedulers,
+		analysisSvc:   analysisSvc,
+		workflowSvc:   workflowSvc,
+		projectRepo:   projectRepo,
+		dataSvc:       dataSvc,
+		schedulers:    schedulers,
+		nodeRunner:    nodeRunner,
+		containerRepo: containerRepo,
 	}
 }
 
@@ -135,31 +149,53 @@ func (m *analysisManager) UpdateAnalysis(ctx context.Context, in runtimecontext.
 // cache_type 为空时沿用记录上的值。提交后由调度器通过 WaitForAnalysis 通知终态
 // （写入 job_status 之后），返回状态、日志与节点状态分布。
 func (m *analysisManager) RunAnalysis(ctx context.Context, in runtimecontext.AnalysisRunInput) (runtimecontext.AnalysisRunResult, error) {
+	saved, orchestrator, err := m.submitAnalysis(ctx, in, "run_analysis_workflow")
+	if err != nil {
+		return runtimecontext.AnalysisRunResult{}, err
+	}
+	timeout := defaultAnalysisRunTimeout
+	if in.TimeoutSeconds > 0 {
+		timeout = time.Duration(in.TimeoutSeconds) * time.Second
+	}
+	return m.waitForAnalysis(ctx, saved, orchestrator, timeout)
+}
+
+// SubmitAnalysisRun 准备并提交一次分析运行，立即返回（不等待终态）。
+//
+// 返回结果里的 Submitted=true，Status 是提交后读回的当前 job_status（通常为 running）。
+func (m *analysisManager) SubmitAnalysisRun(ctx context.Context, in runtimecontext.AnalysisRunInput) (runtimecontext.AnalysisRunResult, error) {
+	saved, orchestrator, err := m.submitAnalysis(ctx, in, "run_analysis_workflow")
+	if err != nil {
+		return runtimecontext.AnalysisRunResult{}, err
+	}
+	latest := m.loadLatestAnalysis(ctx, saved)
+	result := m.analysisRunResult(ctx, latest, orchestrator)
+	result.Submitted = true
+	return result, nil
+}
+
+// submitAnalysis 校验、保存、编译并提交调度器，不等待终态。
+func (m *analysisManager) submitAnalysis(ctx context.Context, in runtimecontext.AnalysisRunInput, toolName string) (*types.AnalysisWorkflow, interfaces.DagOrchestrator, error) {
 	prepared, err := m.prepare(ctx, analysisUpdateRequest{
 		projectID:  in.ProjectID,
 		analysisID: in.AnalysisID,
 		cacheType:  in.CacheType,
-	}, "run_analysis_workflow")
+	}, toolName)
 	if err != nil {
-		return runtimecontext.AnalysisRunResult{}, err
+		return nil, nil, err
 	}
 
-	saved, parseResult, dagDefinition, err := m.save(ctx, prepared, "run_analysis_workflow")
+	saved, parseResult, dagDefinition, err := m.save(ctx, prepared, toolName)
 	if err != nil {
-		return runtimecontext.AnalysisRunResult{}, err
+		return nil, nil, err
 	}
 
 	// 与 handler.SaveAnalysisController 一致：StartAsync 需要 parse_analysis_result 与
 	// DAG 定义，由调度器按各自策略使用（运行时物化的调度器忽略持久化的图）。
 	if err := prepared.orchestrator.StartAsync(ctx, saved.ID, parseResult, dagDefinition); err != nil {
-		return runtimecontext.AnalysisRunResult{}, fmt.Errorf("run_analysis_workflow: failed to start scheduler %s: %w", prepared.orchestrator.Name(), err)
+		return nil, nil, fmt.Errorf("%s: failed to start scheduler %s: %w", toolName, prepared.orchestrator.Name(), err)
 	}
-
-	timeout := defaultAnalysisRunTimeout
-	if in.TimeoutSeconds > 0 {
-		timeout = time.Duration(in.TimeoutSeconds) * time.Second
-	}
-	return m.waitForAnalysis(ctx, saved, prepared.orchestrator, timeout)
+	return saved, prepared.orchestrator, nil
 }
 
 // defaultAnalysisRunTimeout 是未显式指定超时时的默认等待时长（1 小时）。
@@ -212,6 +248,170 @@ func (m *analysisManager) waitForAnalysis(ctx context.Context, analysis *types.A
 	default:
 		return result, fmt.Errorf("analysis %d completed without a terminal status", analysis.ID)
 	}
+}
+
+// GetAnalysisRunTask 读取分析运行任务当前状态快照（不等待；校验属于 projectID）。
+func (m *analysisManager) GetAnalysisRunTask(ctx context.Context, projectID, analysisID int64) (runtimecontext.AnalysisTaskStatus, error) {
+	analysis, orchestrator, err := m.loadAnalysisTask(ctx, projectID, analysisID)
+	if err != nil {
+		return runtimecontext.AnalysisTaskStatus{}, err
+	}
+	return m.analysisTaskStatus(ctx, analysis, orchestrator, ""), nil
+}
+
+// WaitAnalysisRunTask 等待分析运行任务进入终态或超时。
+func (m *analysisManager) WaitAnalysisRunTask(ctx context.Context, projectID, analysisID int64, timeoutSeconds int) (runtimecontext.AnalysisTaskStatus, error) {
+	analysis, orchestrator, err := m.loadAnalysisTask(ctx, projectID, analysisID)
+	if err != nil {
+		return runtimecontext.AnalysisTaskStatus{}, err
+	}
+	if dagruntime.IsAnalysisTerminalStatus(analysis.JobStatus) {
+		log, logPath := readAnalysisRunLog(analysis, maxAnalysisRunLogBytes)
+		status := m.analysisTaskStatus(ctx, analysis, orchestrator, log)
+		if logPath != "" {
+			status.LogPath = logPath
+		}
+		return status, nil
+	}
+	if orchestrator == nil {
+		return runtimecontext.AnalysisTaskStatus{}, fmt.Errorf("unknown scheduler %q on analysis %d", analysis.SchedulerMode, analysis.ID)
+	}
+
+	timeout := defaultAnalysisRunTimeout
+	if timeoutSeconds > 0 {
+		timeout = time.Duration(timeoutSeconds) * time.Second
+	}
+	result, waitErr := m.waitForAnalysis(ctx, analysis, orchestrator, timeout)
+	latest := m.loadLatestAnalysis(ctx, analysis)
+	status := m.analysisTaskStatus(ctx, latest, orchestrator, result.Log)
+	if result.Status != "" {
+		status.Status = result.Status
+		status.Terminal = dagruntime.IsAnalysisTerminalStatus(result.Status)
+		status.Success = strings.EqualFold(result.Status, types.AnalysisStatusFinished)
+	}
+	if result.LogPath != "" {
+		status.LogPath = result.LogPath
+	}
+	if waitErr != nil {
+		if strings.TrimSpace(status.ErrorMessage) == "" {
+			status.ErrorMessage = waitErr.Error()
+		}
+		return status, waitErr
+	}
+	return status, nil
+}
+
+// GetTask 实现 runtimecontext.TaskService：按 task_type 分派到节点 / 分析运行任务。
+func (m *analysisManager) GetTask(ctx context.Context, projectID int64, taskType string, taskID int64) (runtimecontext.AnalysisTaskStatus, error) {
+	switch runtimecontext.NormalizeTaskType(taskType) {
+	case runtimecontext.TaskTypeAnalysisNode:
+		if m.nodeRunner == nil {
+			return runtimecontext.AnalysisTaskStatus{}, fmt.Errorf("get_task: analysis node runner is not configured")
+		}
+		return m.nodeRunner.GetAnalysisNodeTask(ctx, projectID, taskID)
+	case runtimecontext.TaskTypeAnalysisWorkflow:
+		return m.GetAnalysisRunTask(ctx, projectID, taskID)
+	default:
+		return runtimecontext.AnalysisTaskStatus{}, fmt.Errorf("get_task: unsupported task_type %q (supported: %s, %s)", taskType, runtimecontext.TaskTypeAnalysisNode, runtimecontext.TaskTypeAnalysisWorkflow)
+	}
+}
+
+// WaitTask 实现 runtimecontext.TaskService：按 task_type 分派到节点 / 分析运行任务。
+func (m *analysisManager) WaitTask(ctx context.Context, projectID int64, taskType string, taskID int64, timeoutSeconds int) (runtimecontext.AnalysisTaskStatus, error) {
+	switch runtimecontext.NormalizeTaskType(taskType) {
+	case runtimecontext.TaskTypeAnalysisNode:
+		if m.nodeRunner == nil {
+			return runtimecontext.AnalysisTaskStatus{}, fmt.Errorf("wait_task: analysis node runner is not configured")
+		}
+		return m.nodeRunner.WaitAnalysisNodeTask(ctx, projectID, taskID, timeoutSeconds)
+	case runtimecontext.TaskTypeAnalysisWorkflow:
+		return m.WaitAnalysisRunTask(ctx, projectID, taskID, timeoutSeconds)
+	default:
+		return runtimecontext.AnalysisTaskStatus{}, fmt.Errorf("wait_task: unsupported task_type %q (supported: %s, %s)", taskType, runtimecontext.TaskTypeAnalysisNode, runtimecontext.TaskTypeAnalysisWorkflow)
+	}
+}
+
+// loadAnalysisTask 读取分析运行并校验其属于 projectID，同时解析其调度器。
+func (m *analysisManager) loadAnalysisTask(ctx context.Context, projectID, analysisID int64) (*types.AnalysisWorkflow, interfaces.DagOrchestrator, error) {
+	if projectID <= 0 {
+		return nil, nil, fmt.Errorf("get_task: project_id is required")
+	}
+	if analysisID <= 0 {
+		return nil, nil, fmt.Errorf("get_task: analysis_id is required")
+	}
+	if m.analysisSvc == nil {
+		return nil, nil, fmt.Errorf("get_task: analysis service is not configured")
+	}
+	analysis, err := m.analysisSvc.GetAnalysisByID(ctx, analysisID)
+	if err != nil || analysis == nil || analysis.ID == 0 {
+		return nil, nil, fmt.Errorf("get_task: analysis %d not found in the active project", analysisID)
+	}
+	if analysis.ProjectID != projectID {
+		return nil, nil, fmt.Errorf("get_task: analysis %d does not belong to the active project %d", analysis.ID, projectID)
+	}
+	var orchestrator interfaces.DagOrchestrator
+	if m.schedulers != nil {
+		orchestrator = m.schedulers.Resolve(analysis.SchedulerMode)
+	}
+	return analysis, orchestrator, nil
+}
+
+// analysisTaskStatus 组装分析运行任务状态快照（含节点分布与各节点容器实例）。
+func (m *analysisManager) analysisTaskStatus(ctx context.Context, analysis *types.AnalysisWorkflow, orchestrator interfaces.DagOrchestrator, log string) runtimecontext.AnalysisTaskStatus {
+	if analysis == nil {
+		return runtimecontext.AnalysisTaskStatus{}
+	}
+	jobStatus := strings.TrimSpace(analysis.JobStatus)
+	terminal := dagruntime.IsAnalysisTerminalStatus(jobStatus)
+	scheduler := types.NormalizeSchedulerMode(analysis.SchedulerMode)
+	if orchestrator != nil {
+		scheduler = orchestrator.Name()
+	}
+	status := runtimecontext.AnalysisTaskStatus{
+		TaskType:     runtimecontext.TaskTypeAnalysisWorkflow,
+		TaskID:       analysis.ID,
+		Name:         analysis.Name,
+		Status:       jobStatus,
+		Terminal:     terminal,
+		Success:      terminal && strings.EqualFold(jobStatus, types.AnalysisStatusFinished),
+		AnalysisKey:  analysis.AnalysisID,
+		Scheduler:    scheduler,
+		WorkspaceDir: analysis.Dir(),
+		ParamsPath:   analysis.ParamsFile(),
+		LogPath:      analysis.WorkflowLogFile(),
+		Log:          log,
+	}
+	if m.analysisSvc != nil {
+		if nodes, err := m.analysisSvc.ListAnalysisNodesByAnalysisID(ctx, analysis.ID); err == nil {
+			counts := make(map[string]int, 8)
+			for _, node := range nodes {
+				if node == nil {
+					continue
+				}
+				label := strings.TrimSpace(node.Status.String())
+				if label == "" {
+					label = "unknown"
+				}
+				counts[label]++
+			}
+			status.NodeCount = len(nodes)
+			if len(counts) > 0 {
+				status.NodeStatusCounts = counts
+			}
+			instances := listNodeContainers(ctx, m.containerRepo, nodes)
+			containers := make([]runtimecontext.AnalysisTaskContainer, 0, len(nodes))
+			for _, node := range nodes {
+				if node == nil {
+					continue
+				}
+				containers = append(containers, taskContainer(node, instances[node.ID]))
+			}
+			if len(containers) > 0 {
+				status.Containers = containers
+			}
+		}
+	}
+	return status
 }
 
 // loadLatestAnalysis 读取最新的分析记录；读取失败时回退到传入的快照，保证超时 / 取消

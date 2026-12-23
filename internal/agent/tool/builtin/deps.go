@@ -146,3 +146,14 @@ func (d Deps) analysisCreator() runtimecontext.AnalysisCreator {
 	}
 	return nil
 }
+
+// taskService 返回统一的异步任务查询 / 等待能力（get_task / wait_task）。
+//
+// 容器侧的分析运行实现同时实现 TaskService（按 task_type 分派到分析节点 / 分析运行
+// 任务），因此 Deps 不单独增加字段，按需断言。
+func (d Deps) taskService() runtimecontext.TaskService {
+	if svc, ok := d.AnalysisRunner.(runtimecontext.TaskService); ok {
+		return svc
+	}
+	return nil
+}

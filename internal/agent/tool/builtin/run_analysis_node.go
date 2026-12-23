@@ -22,6 +22,9 @@ const RunAnalysisNodeToolName = "run_analysis_node"
 type RunAnalysisNodeInput struct {
 	AnalysisNodeID string `json:"analysis_node_id"` // 分析节点 ID（必填，字符串以保精度）
 	TimeoutSeconds int    `json:"timeout_seconds"`  // 等待完成的超时（秒），可选，默认 600
+	// Async 为 true 时只提交异步运行并立即返回（status=submitted），不等待终态；
+	// 之后用 wait_task / get_task（task_type=analysis_node）查询或等待。
+	Async bool `json:"async,omitempty"`
 }
 
 // RunAnalysisNodeOutput 是 run_analysis_node 工具返回给模型的结果。
@@ -34,6 +37,10 @@ type RunAnalysisNodeInput struct {
 //   - RequestParam / ParamsJSON：本次实际生效的请求参数与 params.json 正文。
 type RunAnalysisNodeOutput struct {
 	AnalysisNodeID int64 `json:"analysis_node_id,string"`
+	// TaskType 是统一任务类型（get_task / wait_task 的 task_type），节点任务恒为 analysis_node。
+	TaskType string `json:"task_type,omitempty"`
+	// Submitted 为 true 表示本次只做了异步提交（async=true），尚未等待终态。
+	Submitted bool `json:"submitted,omitempty"`
 	// ScriptID 是该节点绑定的脚本 ID，便于模型接着用 get_script 查看脚本或定位脚本文件。
 	ScriptID int64 `json:"script_id,string"`
 
@@ -79,10 +86,12 @@ func runAnalysisNodeDescription() string {
 - **agent 命令节点**（无脚本）：直接运行节点自身的 run.sh。
 - **script / scheduler 脚本节点**：使用节点上已保存的 request_param（本工具不接受 request_param；要改参数请先用 build_analysis_node_params，或直接用 update_analysis_node_script 改参数并立即运行）。运行前按脚本最新 io_schema.json 解析参数并重新生成 params.json，同时刷新节点的 inputs_patterns / output_patterns / resolved_inputs / request_param，并清空上一轮 input_validation_errors / output_validation_errors。
 - 运行前会清空节点输出目录（output），因此返回结果只包含本次运行的产物。
+- 传 **async=true** 时只完成参数解析 / 落盘并提交异步运行，立即返回 status=submitted（不等待终态）；随后用 **wait_task**（或 get_task）配合 task_type=analysis_node、task_id=<analysis_node_id> 查询或等待，不要用 sleep 轮询。
 
 ## 返回字段
 
-- **status / success**：节点终态（如 success / failed / timeout）及是否成功。
+- **status / success**：节点终态（如 success / failed / timeout）及是否成功；async=true 时为 submitted。
+- **task_type / submitted**：统一任务类型（analysis_node）与是否为异步提交。
 - **script_id**：节点绑定的脚本 ID（便于接着用 get_script 查看脚本）。
 - **log / log_path**：command.log 内容；日志被截断时用 log_path 读取完整日志。
 - **workspace_dir / command_path / params_path**：节点根目录、本次实际执行的 run.sh、本次运行的 params.json。
@@ -126,6 +135,7 @@ func RunAnalysisNode(runner runtimecontext.AnalysisNodeRunner) tool.Tool {
 		tool.Schema("运行分析节点的入参", map[string]any{
 			"analysis_node_id": tool.StringProperty("要运行的分析节点 ID（必填，字符串以保精度）。"),
 			"timeout_seconds":  tool.IntegerProperty("等待节点完成的超时（秒），可选，默认 600。"),
+			"async":            tool.BooleanProperty("是否异步提交，可选，默认 false。true 时立即返回 status=submitted，之后用 wait_task / get_task（task_type=analysis_node，task_id=analysis_node_id）等待或查询。"),
 		}, "analysis_node_id"),
 		func(ctx context.Context, in RunAnalysisNodeInput) (RunAnalysisNodeOutput, error) {
 			nodeID, err := parseAnalysisNodeID(in.AnalysisNodeID)
@@ -139,10 +149,18 @@ func RunAnalysisNode(runner runtimecontext.AnalysisNodeRunner) tool.Tool {
 
 			// 参数解析 / 落库 / 写出 params.json 全部由 runner 完成；
 			// 传 nil 表示使用节点上已保存的 request_param（命令型节点直接运行自身 run.sh）。
-			result, runErr := runner.RunAnalysisNode(ctx, nodeID, nil, in.TimeoutSeconds)
+			var result runtimecontext.AnalysisNodeRunResult
+			var runErr error
+			if in.Async {
+				result, runErr = runner.SubmitAnalysisNode(ctx, nodeID, nil)
+			} else {
+				result, runErr = runner.RunAnalysisNode(ctx, nodeID, nil, in.TimeoutSeconds)
+			}
 
 			out := RunAnalysisNodeOutput{
 				AnalysisNodeID:         nodeID,
+				TaskType:               runtimecontext.TaskTypeAnalysisNode,
+				Submitted:              result.Submitted,
 				ScriptID:               result.ScriptID,
 				Status:                 result.Status,
 				Success:                result.Success,

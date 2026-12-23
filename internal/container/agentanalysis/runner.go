@@ -43,6 +43,8 @@ type analysisNodeRunner struct {
 	router *dagruntime.EventRouter
 	// cfg 用于推导节点工作目录（与保存独立节点同口径）。
 	cfg *config.Config
+	// containerRepo 用于读取节点对应的容器实例（任务状态的附属运行句柄，可为 nil）。
+	containerRepo interfaces.ContainerRepository
 
 	// pollInterval 是状态兜底轮询的间隔；正常路径由事件唤醒，轮询仅用于兜底。
 	pollInterval time.Duration
@@ -56,6 +58,9 @@ type analysisNodeRunner struct {
 // 这个间隔只用于事件丢失 / 订阅注册与运行存在竞态时的兜底，因此可以放得很长。
 const reconcileInterval = 5 * time.Minute
 
+// analysisNodeRunner 实现 runtimecontext.AnalysisNodeRunner（含异步提交 / 任务查询）。
+var _ runtimecontext.AnalysisNodeRunner = (*analysisNodeRunner)(nil)
+
 // NewNodeRunner 构建分析节点运行器并注入内置工具体系。
 func NewNodeRunner(
 	analysisSvc interfaces.AnalysisService,
@@ -66,6 +71,7 @@ func NewNodeRunner(
 	preparer prepare.NodeRuntimePreparer,
 	router *dagruntime.EventRouter,
 	cfg *config.Config,
+	containerRepo interfaces.ContainerRepository,
 ) runtimecontext.AnalysisNodeRunner {
 	return &analysisNodeRunner{
 		analysisSvc:      analysisSvc,
@@ -76,6 +82,7 @@ func NewNodeRunner(
 		preparer:         preparer,
 		router:           router,
 		cfg:              cfg,
+		containerRepo:    containerRepo,
 		pollInterval:     reconcileInterval,
 		defaultTimeout:   60 * time.Minute,
 		maxLogBytes:      12000,
@@ -89,17 +96,27 @@ func NewNodeRunner(
 // request_param / resolved_inputs / inputs_patterns / output_patterns 一次性回写节点、
 // 清空上一轮的 input_validation_errors / output_validation_errors，再重新生成
 // params.json 并清空节点输出目录。解析失败则不提交运行（避免用过期 / 空参数跑出误导性结果）。
-func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any, timeoutSeconds int) (result runtimecontext.AnalysisNodeRunResult, runErr error) {
+func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any, timeoutSeconds int) (runtimecontext.AnalysisNodeRunResult, error) {
+	timeout := r.defaultTimeout
+	if timeoutSeconds > 0 {
+		timeout = time.Duration(timeoutSeconds) * time.Second
+	}
+	return r.runAnalysisNode(ctx, nodeID, requestParam, false, timeout)
+}
+
+// SubmitAnalysisNode 执行与 RunAnalysisNode 相同的运行前准备，但只提交异步运行并立即返回。
+func (r *analysisNodeRunner) SubmitAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any) (runtimecontext.AnalysisNodeRunResult, error) {
+	return r.runAnalysisNode(ctx, nodeID, requestParam, true, 0)
+}
+
+// runAnalysisNode 是 RunAnalysisNode / SubmitAnalysisNode 的共用实现。
+// submitOnly 为 true 时只提交不等待终态；为 false 时等待 timeout 后返回终态。
+func (r *analysisNodeRunner) runAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any, submitOnly bool, timeout time.Duration) (result runtimecontext.AnalysisNodeRunResult, runErr error) {
 	if nodeID <= 0 {
 		return runtimecontext.AnalysisNodeRunResult{NodeID: nodeID}, fmt.Errorf("invalid analysis node id")
 	}
 	if r.nodeOrchestrator == nil {
 		return runtimecontext.AnalysisNodeRunResult{NodeID: nodeID}, fmt.Errorf("node orchestrator is not configured")
-	}
-
-	timeout := r.defaultTimeout
-	if timeoutSeconds > 0 {
-		timeout = time.Duration(timeoutSeconds) * time.Second
 	}
 
 	node, err := r.analysisSvc.GetAnalysisNodeByID(ctx, nodeID)
@@ -150,6 +167,9 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 				CommandPath:  node.CommandFile(),
 				ParamsPath:   node.ParamsFile(),
 			}, fmt.Errorf("failed to prepare command node: %w", err)
+		}
+		if submitOnly {
+			return r.resetAndSubmit(ctx, node)
 		}
 		return r.resetAndRun(ctx, node, timeout)
 	}
@@ -243,7 +263,11 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	}
 
 	// 5) 重置节点状态（与 RunAnalysisNodeWithID 一致），再提交异步执行。
-	result, runErr = r.resetAndRun(ctx, node, timeout)
+	if submitOnly {
+		result, runErr = r.resetAndSubmit(ctx, node)
+	} else {
+		result, runErr = r.resetAndRun(ctx, node, timeout)
+	}
 	// 参数与提示信息以本次解析结果为准（无论成功 / 失败 / 超时都回传本次生效的参数）。
 	if result.RequestParam == nil {
 		result.RequestParam = effectiveRequestParam
@@ -261,10 +285,8 @@ func (r *analysisNodeRunner) RunAnalysisNode(ctx context.Context, nodeID int64, 
 	return result, runErr
 }
 
-// resetAndRun 把节点重置为 ready 并提交异步执行，然后等待终态。
-//
-// 校验错误由调用方在参数解析阶段清空，这里只负责运行态字段与状态。
-func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.AnalysisNode, timeout time.Duration) (runtimecontext.AnalysisNodeRunResult, error) {
+// resetNodeForRun 把节点重置为 ready（校验错误由调用方在参数解析阶段清空）。
+func (r *analysisNodeRunner) resetNodeForRun(ctx context.Context, node *types.AnalysisNode) error {
 	if err := r.analysisSvc.UpdateAnalysisNodeByID(ctx, node.ID, map[string]any{
 		"status":        types.AnalysisNodeStatusReady,
 		"cache_hit":     false,
@@ -273,13 +295,42 @@ func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.Analys
 		"exit_code":     0,
 		"updated_at":    time.Now().UTC(),
 	}); err != nil {
-		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, fmt.Errorf("failed to reset analysis node status: %w", err)
+		return fmt.Errorf("failed to reset analysis node status: %w", err)
 	}
+	return nil
+}
 
+// resetAndSubmit 把节点重置为 ready 并提交异步执行，立即返回（不等待终态）。
+func (r *analysisNodeRunner) resetAndSubmit(ctx context.Context, node *types.AnalysisNode) (runtimecontext.AnalysisNodeRunResult, error) {
+	if err := r.resetNodeForRun(ctx, node); err != nil {
+		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, err
+	}
 	if err := r.nodeOrchestrator.StartAsync(ctx, node.ID); err != nil {
 		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, fmt.Errorf("failed to submit analysis node: %w", err)
 	}
+	return runtimecontext.AnalysisNodeRunResult{
+		NodeID:       node.ID,
+		ScriptID:     node.ScriptID,
+		Status:       types.AnalysisNodeStatusSubmitted.String(),
+		Submitted:    true,
+		WorkspaceDir: node.Dir(),
+		CommandPath:  node.CommandFile(),
+		ParamsPath:   node.ParamsFile(),
+		LogPath:      node.LogFile(),
+		ParamsJSON:   readParamsJSON(node.ParamsFile()),
+	}, nil
+}
 
+// resetAndRun 把节点重置为 ready 并提交异步执行，然后等待终态。
+//
+// 校验错误由调用方在参数解析阶段清空，这里只负责运行态字段与状态。
+func (r *analysisNodeRunner) resetAndRun(ctx context.Context, node *types.AnalysisNode, timeout time.Duration) (runtimecontext.AnalysisNodeRunResult, error) {
+	if err := r.resetNodeForRun(ctx, node); err != nil {
+		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, err
+	}
+	if err := r.nodeOrchestrator.StartAsync(ctx, node.ID); err != nil {
+		return runtimecontext.AnalysisNodeRunResult{NodeID: node.ID}, fmt.Errorf("failed to submit analysis node: %w", err)
+	}
 	return r.waitForCompletion(ctx, node, timeout)
 }
 
@@ -460,6 +511,87 @@ func (r *analysisNodeRunner) waitForCompletion(ctx context.Context, node *types.
 			}, fmt.Errorf("timeout after %s waiting for analysis node to complete", timeout)
 		}
 	}
+}
+
+// GetAnalysisNodeTask 读取分析节点任务当前状态快照（不等待；校验节点属于 projectID）。
+func (r *analysisNodeRunner) GetAnalysisNodeTask(ctx context.Context, projectID, nodeID int64) (runtimecontext.AnalysisTaskStatus, error) {
+	node, err := r.loadAnalysisNodeTask(ctx, projectID, nodeID)
+	if err != nil {
+		return runtimecontext.AnalysisTaskStatus{}, err
+	}
+	return r.buildAnalysisNodeTaskStatus(ctx, node, ""), nil
+}
+
+// WaitAnalysisNodeTask 等待分析节点任务进入终态或超时（校验节点属于 projectID）。
+//
+// 已处于终态的节点直接返回当前快照；否则复用 waitForCompletion 的事件驱动等待，
+// 超时 / 取消时以 timeout / canceled 状态返回，不伪造终态。
+func (r *analysisNodeRunner) WaitAnalysisNodeTask(ctx context.Context, projectID, nodeID int64, timeoutSeconds int) (runtimecontext.AnalysisTaskStatus, error) {
+	node, err := r.loadAnalysisNodeTask(ctx, projectID, nodeID)
+	if err != nil {
+		return runtimecontext.AnalysisTaskStatus{}, err
+	}
+	if isAnalysisNodeTerminal(node.Status.Normalized()) {
+		return r.buildAnalysisNodeTaskStatus(ctx, node, readAnalysisNodeLog(node.LogFile(), r.maxLogBytes)), nil
+	}
+
+	timeout := r.defaultTimeout
+	if timeoutSeconds > 0 {
+		timeout = time.Duration(timeoutSeconds) * time.Second
+	}
+	result, waitErr := r.waitForCompletion(ctx, node, timeout)
+
+	// 等待结束后重新读一次节点，拿最新的 exit_code / error_message；读取失败沿用快照。
+	latest := node
+	if loaded, loadErr := r.analysisSvc.GetAnalysisNodeByID(ctx, nodeID); loadErr == nil && loaded != nil {
+		latest = loaded
+	}
+	status := r.buildAnalysisNodeTaskStatus(ctx, latest, result.Log)
+	switch strings.TrimSpace(result.Status) {
+	case "timeout", "canceled":
+		status.Status = result.Status
+		status.Terminal = false
+		status.Success = false
+	}
+	if waitErr != nil {
+		if strings.TrimSpace(status.ErrorMessage) == "" {
+			status.ErrorMessage = waitErr.Error()
+		}
+		return status, waitErr
+	}
+	return status, nil
+}
+
+// loadAnalysisNodeTask 读取节点并校验其属于 projectID。
+func (r *analysisNodeRunner) loadAnalysisNodeTask(ctx context.Context, projectID, nodeID int64) (*types.AnalysisNode, error) {
+	if projectID <= 0 {
+		return nil, fmt.Errorf("get_task: project_id is required")
+	}
+	if nodeID <= 0 {
+		return nil, fmt.Errorf("get_task: analysis_node_id is required")
+	}
+	if r.analysisSvc == nil {
+		return nil, fmt.Errorf("get_task: analysis service is not configured")
+	}
+	node, err := r.analysisSvc.GetAnalysisNodeByID(ctx, nodeID)
+	if err != nil || node == nil || node.ID == 0 {
+		return nil, fmt.Errorf("get_task: analysis node %d not found in the active project", nodeID)
+	}
+	if node.ProjectID != projectID {
+		return nil, fmt.Errorf("get_task: analysis node %d does not belong to the active project %d", node.ID, projectID)
+	}
+	return node, nil
+}
+
+// buildAnalysisNodeTaskStatus 组装节点任务状态快照（含附属容器实例信息）。
+func (r *analysisNodeRunner) buildAnalysisNodeTaskStatus(ctx context.Context, node *types.AnalysisNode, log string) runtimecontext.AnalysisTaskStatus {
+	var inst *types.ContainerInstance
+	if r.containerRepo != nil && node != nil && node.ID > 0 {
+		if got, err := r.containerRepo.GetContainerInstanceByOwner(ctx, types.ContainerOwnerDagNode, node.ID); err == nil {
+			inst = got
+		}
+	}
+	return buildNodeTaskStatus(node, inst, log)
 }
 
 // storageBaseDir 返回存储根目录（容忍 cfg/Storage 为空）。

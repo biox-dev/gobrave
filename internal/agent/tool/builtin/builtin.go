@@ -84,6 +84,10 @@ func All(d Deps) []tool.Tool {
 		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisRunner, d.AnalysisBrowser),
 		RunAnalysisWorkflow(d.AnalysisRunner),
 
+		// 异步任务：按 task_type + task_id 查询 / 等待（run_* 的 async=true 提交后使用）。
+		GetTask(d.taskService()),
+		WaitTask(d.taskService()),
+
 		// 会话资源：资源类型在 Agent 创建成功时写入 Session.Resources，供前端面板使用。
 
 		// 计划（plan）：agent 的步骤树（报告只是其中一种消费方式）。

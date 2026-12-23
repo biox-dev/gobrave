@@ -56,11 +56,23 @@ type AnalysisNodeRunner interface {
 	// timeoutSeconds <= 0 时由实现选取默认超时。节点运行失败（非成功终态 /
 	// 超时）时返回错误，同时返回已读取到的日志片段（可能为空）。
 	RunAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any, timeoutSeconds int) (AnalysisNodeRunResult, error)
+
+	// SubmitAnalysisNode 与 RunAnalysisNode 使用同一套运行前解析 / 落盘 / 重置逻辑，
+	// 但只提交异步运行后立即返回（Submitted=true、Status=submitted），不等待终态。
+	SubmitAnalysisNode(ctx context.Context, nodeID int64, requestParam map[string]any) (AnalysisNodeRunResult, error)
+
+	// GetAnalysisNodeTask 读取节点任务当前状态快照（不等待）；节点必须属于 projectID。
+	GetAnalysisNodeTask(ctx context.Context, projectID, nodeID int64) (AnalysisTaskStatus, error)
+
+	// WaitAnalysisNodeTask 等待节点任务进入终态或超时；节点必须属于 projectID。
+	WaitAnalysisNodeTask(ctx context.Context, projectID, nodeID int64, timeoutSeconds int) (AnalysisTaskStatus, error)
 }
 
 // AnalysisNodeRunResult 是一次分析节点执行的结果。
 type AnalysisNodeRunResult struct {
 	NodeID int64 `json:"analysis_node_id"`
+	// Submitted 为 true 表示本次只是异步提交（未等待终态）；此时 Status 为 submitted。
+	Submitted bool `json:"submitted,omitempty"`
 	// ScriptID 是该节点绑定的脚本 ID：运行后用它配合 get_script / 脚本路径定位
 	// 本次实际执行的脚本，无需再额外查节点。
 	ScriptID int64  `json:"script_id,omitempty"`
@@ -95,6 +107,80 @@ type AnalysisNodeRunResult struct {
 	// ParamsWarnings 是参数解析阶段发现的非致命问题（如缺少必填输入、
 	// 存在 io_schema 未声明的键）。
 	ParamsWarnings []string `json:"params_warnings,omitempty"`
+}
+
+// 分析任务类型（get_task / wait_task 的 task_type 取值）。
+const (
+	// TaskTypeAnalysisNode 是单个分析节点的一次运行任务。
+	TaskTypeAnalysisNode = "analysis_node"
+	// TaskTypeAnalysisWorkflow 是一次分析运行（整条工作流）任务。
+	TaskTypeAnalysisWorkflow = "analysis_workflow"
+)
+
+// NormalizeTaskType 把 task_type 别名归一到规范取值；空值或未知取值返回 ""。
+func NormalizeTaskType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case TaskTypeAnalysisNode, "node", "analysis-node":
+		return TaskTypeAnalysisNode
+	case TaskTypeAnalysisWorkflow, "analysis", "analysis_run", "analysis-run", "workflow":
+		return TaskTypeAnalysisWorkflow
+	default:
+		return ""
+	}
+}
+
+// AnalysisTaskContainer 描述任务对应的一个节点容器实例（可能尚未创建）。
+type AnalysisTaskContainer struct {
+	AnalysisNodeID      int64  `json:"analysis_node_id,string"`
+	NodeName            string `json:"node_name,omitempty"`
+	ContainerInstanceID int64  `json:"container_instance_id,string,omitempty"`
+	ContainerStatus     string `json:"container_status,omitempty"`
+	RuntimeID           string `json:"runtime_id,omitempty"`
+}
+
+// AnalysisTaskStatus 是分析节点 / 分析运行任务的统一状态快照。
+//
+// 任务主键是领域主键（analysis_node_id / analysis_id），ContainerInstance 只是附属的
+// 运行句柄，可能为空（容器尚未创建，或缓存命中 / 跳过的节点没有容器）。
+type AnalysisTaskStatus struct {
+	TaskType string `json:"task_type"`
+	TaskID   int64  `json:"task_id,string"`
+	Name     string `json:"name,omitempty"`
+
+	Status       string `json:"status"`
+	Terminal     bool   `json:"terminal"`
+	Success      bool   `json:"success"`
+	ExitCode     int    `json:"exit_code,omitempty"`
+	ErrorMessage string `json:"error_message,omitempty"`
+
+	// 分析节点专属字段。
+	ScriptID      int64 `json:"script_id,string,omitempty"`
+	AnalysisRunID int64 `json:"analysis_run_id,string,omitempty"`
+
+	// 分析运行专属字段。
+	AnalysisKey      string         `json:"analysis_key,omitempty"`
+	Scheduler        string         `json:"scheduler,omitempty"`
+	NodeCount        int            `json:"node_count,omitempty"`
+	NodeStatusCounts map[string]int `json:"node_status_counts,omitempty"`
+
+	// 运行句柄：单节点任务的容器实例（若有）；Containers 是任务涉及的节点容器列表。
+	ContainerInstanceID int64                   `json:"container_instance_id,string,omitempty"`
+	ContainerStatus     string                  `json:"container_status,omitempty"`
+	Containers          []AnalysisTaskContainer `json:"containers,omitempty"`
+
+	WorkspaceDir string `json:"workspace_dir,omitempty"`
+	OutputDir    string `json:"output_dir,omitempty"`
+	ParamsPath   string `json:"params_path,omitempty"`
+	LogPath      string `json:"log_path,omitempty"`
+	Log          string `json:"log,omitempty"`
+}
+
+// TaskService 统一按 task_type 查询 / 等待异步任务（get_task / wait_task 工具）。
+type TaskService interface {
+	// GetTask 读取任务当前状态快照（不等待）；任务必须属于 projectID。
+	GetTask(ctx context.Context, projectID int64, taskType string, taskID int64) (AnalysisTaskStatus, error)
+	// WaitTask 等待任务进入终态或超时；任务必须属于 projectID。
+	WaitTask(ctx context.Context, projectID int64, taskType string, taskID int64, timeoutSeconds int) (AnalysisTaskStatus, error)
 }
 
 // SystemPromptVar 从 RuntimeContext.SystemPromptVars 中取一个字符串值。
@@ -805,6 +891,16 @@ type AnalysisRunner interface {
 	// （finished / failed / stopped），返回状态、日志与节点状态分布。timeoutSeconds <= 0
 	// 时由实现选取默认超时；超时返回 timeout 状态与错误。运行中的分析不允许重复提交。
 	RunAnalysis(ctx context.Context, input AnalysisRunInput) (AnalysisRunResult, error)
+
+	// SubmitAnalysisRun 与 RunAnalysis 使用同一套准备 / 保存 / 编译 / 提交逻辑，
+	// 但只提交给调度器后立即返回（Submitted=true，Status 为提交后的当前 job_status）。
+	SubmitAnalysisRun(ctx context.Context, input AnalysisRunInput) (AnalysisRunResult, error)
+
+	// GetAnalysisRunTask 读取分析运行任务当前状态快照（不等待）；必须属于 projectID。
+	GetAnalysisRunTask(ctx context.Context, projectID, analysisID int64) (AnalysisTaskStatus, error)
+
+	// WaitAnalysisRunTask 等待分析运行任务进入终态或超时；必须属于 projectID。
+	WaitAnalysisRunTask(ctx context.Context, projectID, analysisID int64, timeoutSeconds int) (AnalysisTaskStatus, error)
 }
 
 // WorkflowBrief 是工作流的只读摘要（get_workflow / create_workflow / update_workflow 共用）。
@@ -986,6 +1082,8 @@ type AnalysisRunResult struct {
 	Scheduler   string `json:"scheduler"`
 	// Started 为 true 表示已成功提交给调度器推进。
 	Started bool `json:"started"`
+	// Submitted 为 true 表示本次只是异步提交（未等待终态）；此时 Status 是提交后的当前 job_status。
+	Submitted bool `json:"submitted,omitempty"`
 
 	// Status 是本次运行结束后的 job_status（如 finished / failed / stopped / timeout / canceled）。
 	Status  string `json:"status,omitempty"`

@@ -123,6 +123,7 @@ func TestCreateWorkflowToolNormalizesInput(t *testing.T) {
 // fakeAnalysisRunner 同时实现 AnalysisRunner 与 AnalysisUpdater，记录入参。
 type fakeAnalysisRunner struct {
 	runInput    runtimecontext.AnalysisRunInput
+	submitInput runtimecontext.AnalysisRunInput
 	updateInput runtimecontext.AnalysisUpdateInput
 }
 
@@ -136,6 +137,25 @@ func (f *fakeAnalysisRunner) RunAnalysis(_ context.Context, in runtimecontext.An
 		Success:    true,
 		Log:        "run ok",
 	}, nil
+}
+
+func (f *fakeAnalysisRunner) SubmitAnalysisRun(_ context.Context, in runtimecontext.AnalysisRunInput) (runtimecontext.AnalysisRunResult, error) {
+	f.submitInput = in
+	return runtimecontext.AnalysisRunResult{
+		AnalysisID: in.AnalysisID,
+		Scheduler:  "dag",
+		Started:    true,
+		Submitted:  true,
+		Status:     "running",
+	}, nil
+}
+
+func (f *fakeAnalysisRunner) GetAnalysisRunTask(_ context.Context, _ int64, analysisID int64) (runtimecontext.AnalysisTaskStatus, error) {
+	return runtimecontext.AnalysisTaskStatus{TaskType: runtimecontext.TaskTypeAnalysisWorkflow, TaskID: analysisID}, nil
+}
+
+func (f *fakeAnalysisRunner) WaitAnalysisRunTask(_ context.Context, _ int64, analysisID int64, _ int) (runtimecontext.AnalysisTaskStatus, error) {
+	return runtimecontext.AnalysisTaskStatus{TaskType: runtimecontext.TaskTypeAnalysisWorkflow, TaskID: analysisID, Status: "finished", Terminal: true, Success: true}, nil
 }
 
 func (f *fakeAnalysisRunner) UpdateAnalysis(_ context.Context, in runtimecontext.AnalysisUpdateInput) (runtimecontext.AnalysisUpdateResult, error) {
