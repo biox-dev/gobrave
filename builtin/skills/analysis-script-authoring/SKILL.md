@@ -11,7 +11,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 2. **契约**：io_schema.json 怎么写、request_param 怎么填；
 3. **代码**：脚本主体怎么写、产物怎么按 outputs 输出；
 4. **README**：README.md 怎么写，才能让后续 agent 只读 README 就直接调
-   `create_analysis_node_script` 跑通（详见第三节）；
+   `create_analysis_node_script` 建节点 + `run_analysis_node` 跑通（详见第三节）；
 5. **运行**：怎么跑、失败了怎么迭代；
 6. **依赖**：脚本里直接使用 R 包 / Python 包 / conda 生信软件，只有运行报错提示依赖不存在时才检查安装、
    什么情况必须停下来找用户（详见第六节）；
@@ -97,14 +97,14 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
    - README 必须反映**当前**的 io_schema 与脚本实际读取的 `params$` 键，包括未声明的扁平键；
      这是后续 agent 走 `data-file-analysis` 技能时唯一依赖的「使用方法」。
 
-7) **建节点 = 一次 `create_analysis_node_script`（run=true）**，这是默认路径，一步到底：
+7) **建节点 = `create_analysis_node_script`（只创建，不运行）**，然后 `run_analysis_node` 运行：
    - 传入 `script_id` + `name`（必填，必须有意义、能说明本次分析，中文或英文，如 `脾脏基因计数_SP_vs_SA差异分析`）+ **完整的 request_param**（= 第 3 步摸到的全部键，含未声明的扁平键）；
-   - 默认 run=true：建好即跑完，返回 status / success / log，以及 `workspace_dir` / `params_path` /
-     `log_path` / `script_file_path` / `io_schema_path`，直接拿来用，不必再去磁盘找路径；
-   - **不要为了「先看 params 再决定」而传 run=false，再补 `build_analysis_node_params` + `run_analysis_node`**：
-     带 request_param 时写入的参数与 `build_analysis_node_params` 完全一致，想核对直接读返回的
+   - `create_analysis_node_script` 只创建节点、写入参数与 params.json，不触发运行；返回 `analysis_node_id`、
+     `workspace_dir` / `params_path` / `script_file_path` / `io_schema_path`，直接拿来用，不必再去磁盘找路径；
+   - 随后调用 `run_analysis_node(analysis_node_id=<analysis_node_id>)` 运行并拿到 status / success / log / log_path；
+     需要后台执行时传 `async=true`，再用 `wait_task`（task_type=analysis_node）等待或 `get_task` 查询；
+   - **带 request_param 建节点时参数已经写入，不需要先 `build_analysis_node_params`**；想核对直接读返回的
      `params_path`，确实要改才用 `build_analysis_node_params` 覆盖；
-   - 只有用户明确要求「先别跑」时才传 run=false。
 
 8) `build_analysis_node_params`：**仅用于「节点已存在、要改参数」**——按 io_schema inputs 的 name
    组织 request_param，覆盖节点已有参数并重写 params.json。返回 warnings 时先确认是不是第 3 步摸到的
@@ -149,7 +149,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 - 修改脚本内容用 `update_script`（`file=script_file`），同样**无需重建 script 或节点**，直接调用 `run_analysis_node`
   即可运行最新代码；只有参数也要变化时才再调用 `build_analysis_node_params`。
 - **改 request_param 用 `build_analysis_node_params`，改 name 用 `update_analysis_node_script`
-  （analysis_node_id + name，默认更新后立即运行，只想改名时传 run=false），都不需要重建节点。**
+  （analysis_node_id + name；只更新不运行，改完后再用 `run_analysis_node` 运行），都不需要重建节点。**
 - 需要在同一脚本上做多次独立分析时，用 `create_analysis_node_script`（script_id + name + 可选
   request_param，其中 name 必填且是有意义的中文或英文）再建一个节点，各自持有自己的参数与工作目录，互不覆盖。
 - `run_analysis_node` 不接受 request_param：脚本型节点直接使用节点上已保存的 request_param
@@ -157,8 +157,8 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   并刷新 inputs_patterns / output_patterns / resolved_inputs / request_param、清空上一轮校验错误；
   命令型节点（`create_analysis_node_agent` 创建）直接运行自身 run.sh。
 - `run_analysis_node` 与 `build_analysis_node_params` 职责不同：前者只负责运行，后者负责**修改既有节点的参数**。
-  用 `create_analysis_node_script`（带 request_param、run=true）建节点时参数已经写入，**这是默认路径，不需要先 build**；
-  只有节点已存在、要换参数时才用 `build_analysis_node_params`。
+  用 `create_analysis_node_script`（带 request_param）建节点时参数已经写入，建完直接 `run_analysis_node` 即可，
+  不需要先 build；只有节点已存在、要换参数时才用 `build_analysis_node_params`。
 - 每次运行只改必要的地方：先用日志定位失败原因，避免整段重写脚本。
 - 需要完整日志时读取 `run_analysis_node` 返回的 `log_path`。
 - 若失败原因在可用信息范围内无法确定（需求歧义、缺少必要数据 / 参数 / 环境、多种方案取舍、
@@ -476,9 +476,9 @@ gene_id   SP1    SP2   ...  gene_name  ...
 create_analysis_node_script(
   script_id: "<脚本 ID>",
   name: "<有意义的中文或英文节点名，如 脾脏基因计数_SP_vs_SA差异分析>",
-  request_param: <上面的参数示例>,
-  run: true
+  request_param: <上面的参数示例>
 )
+run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 ```
 
 同一套数据做多组比较时，对每个比较各建一个节点、各给一个 `analysis_name`，产物文件名互不覆盖。

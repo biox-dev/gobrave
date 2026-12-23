@@ -608,8 +608,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// 注入 EventRouter 后，等待节点完成改为订阅 NodeCompletionCoordinator 发布的
 	// dag.node.completed / dag.node.failed 事件，仅保留低频状态轮询兜底。
 	must(container.Provide(agentanalysis.NewNodeRunner))
-	// 命令型分析节点执行器：把「创建命令节点 + 等待结束 + 读取日志」能力暴露给
-	// 内置工具 create_analysis_node_agent，由 Provider 在执行工具前注入工具 ctx。
+	// 命令型分析节点创建器：把「创建命令节点并写入脚本、准备目录」能力暴露给
+	// 内置工具 create_analysis_node_agent（只创建；运行由 run_analysis_node 负责）。
 	must(container.Provide(agentanalysis.NewAgentAnalysisRunner))
 	// 终端会话注册表：把「模板 → 持久 PTY」的会话收敛到进程内，供 UI / Agent 共用。
 	// 容器创建统一由 ContainerCreateWorker 负责（实例 + runtime.Create + runtime.Start）。

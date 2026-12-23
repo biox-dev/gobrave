@@ -16,9 +16,9 @@ import (
 // 字段按工具消费者拆成窄接口（见 runtimecontext 包），容器用一个实现即可同时满足；
 // 测试 fake 只需实现被用到的那一个。
 type Deps struct {
-	// Runner 运行分析节点（run_analysis_node / create_analysis_node_script / update_*）。
+	// Runner 运行分析节点（run_analysis_node）。
 	Runner runtimecontext.AnalysisNodeRunner
-	// AgentRunner 创建并（可选）运行命令型分析节点（create_analysis_node_agent）。
+	// AgentRunner 创建命令型分析节点（create_analysis_node_agent；只创建，不运行）。
 	AgentRunner runtimecontext.AgentAnalysisRunner
 	// Terminal 向用户的持久终端会话写入命令（terminal_exec）。
 	Terminal runtimecontext.ContainerTerminalRunner
@@ -40,7 +40,8 @@ type Deps struct {
 	// WorkflowCreator 创建工作流（create_workflow）；同时实现 WorkflowUpdater 时也用于 update_workflow。
 	WorkflowCreator runtimecontext.WorkflowCreator
 	// AnalysisRunner 提交分析运行（run_analysis_workflow）；同时实现 AnalysisUpdater 时也用于
-	// update_analysis_workflow，实现 AnalysisCreator 时也用于 create_analysis_workflow。
+	// update_analysis_workflow（只更新，不运行），实现 AnalysisCreator 时也用于
+	// create_analysis_workflow（只创建，不运行）。
 	AnalysisRunner runtimecontext.AnalysisRunner
 	// MemorySaver 保存用户长期记忆（save_memory）。
 	MemorySaver runtimecontext.MemorySaver

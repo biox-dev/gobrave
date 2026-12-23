@@ -54,7 +54,7 @@ func getWorkflowDescription() string {
 ## 后续工具
 
 - 改名称 / 描述 / DAG（含工作流级 inputs）用 update_workflow。
-- 用该工作流跑一次分析：先看 scripts 确认节点绑定的脚本，再用 create_analysis_workflow 建一次分析运行（默认创建后提交；已有分析运行时用 run_analysis_workflow）。
+- 用该工作流跑一次分析：先看 scripts 确认节点绑定的脚本，再用 create_analysis_workflow 建一次分析运行（只创建，不运行），随后用 run_analysis_workflow 提交运行（已有分析运行时直接用 run_analysis_workflow）。
 - 查看单个脚本的输入输出契约用 get_script。`
 }
 

@@ -11,7 +11,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-// CreateAnalysisNodeAgentToolName 是「创建命令型分析节点（可选运行）」的工具名。
+// CreateAnalysisNodeAgentToolName 是「创建命令型分析节点」的工具名。
 const CreateAnalysisNodeAgentToolName = "create_analysis_node_agent"
 
 // CreateAnalysisNodeAgentInput 是 create_analysis_node_agent 工具的入参。
@@ -26,26 +26,16 @@ type CreateAnalysisNodeAgentInput struct {
 	Language string `json:"language"`
 	// Code 是脚本正文，写入节点工作目录的 main.sh / main.R / main.py。
 	Code string `json:"code"`
-	// Run 可选：是否在创建后立即运行。nil / true 表示运行（默认），false 表示只创建节点。
-	Run            *bool `json:"run"`
-	TimeoutSeconds int   `json:"timeout_seconds"` // 等待完成的超时（秒），可选
 }
 
 // CreateAnalysisNodeAgentOutput 是 create_analysis_node_agent 工具返回给模型的结果。
 type CreateAnalysisNodeAgentOutput struct {
-	AgentAnalysisID     int64  `json:"agent_analysis_id,string"`
-	ContainerInstanceID int64  `json:"container_instance_id,string,omitempty"`
-	Language            string `json:"language,omitempty"`
-	Status              string `json:"status"`
-	Ran                 bool   `json:"ran"` // 本次是否提交了运行（run=false 时为 false）
-	Success             bool   `json:"success"`
-	ExitCode            int    `json:"exit_code"`
-	// Log 是命令日志（超出上限时截断保留末尾，可用 LogPath 读取完整内容）。
-	Log string `json:"log,omitempty"`
+	AgentAnalysisID int64  `json:"agent_analysis_id,string"`
+	Language        string `json:"language,omitempty"`
+	Status          string `json:"status"`
 	// ScriptPath 是节点脚本文件（main.sh / main.R / main.py），CommandPath 是由它派生的 run.sh。
 	ScriptPath   string `json:"script_path,omitempty"`
 	CommandPath  string `json:"command_path,omitempty"`
-	LogPath      string `json:"log_path,omitempty"`
 	WorkspaceDir string `json:"workspace_dir,omitempty"`
 	Error        string `json:"error,omitempty"`
 }
@@ -56,7 +46,7 @@ type CreateAnalysisNodeAgentOutput struct {
 // outputs.json 的登记规则以及「登记与 output_files 的关系」直接写进描述，模型只看
 // 工具描述就能写出「脚本 + output/ 产物 + outputs.json 索引」的正确用法。
 func createAnalysisNodeAgentDescription() string {
-	return `创建一个命令型分析节点：给定节点名称、容器模板 ID、脚本语言（shell / R / python，默认 shell）与脚本正文，系统把正文写入节点工作目录的 main.sh / main.R / main.py，并据此生成 run.sh（container_template_id 必填，由你显式传入，不会回退到系统默认容器模板）。run 可选，默认 true：为 true 时立即提交容器执行并等待结束，返回状态、退出码与命令日志；为 false 时只创建节点不运行，之后可用 run_analysis_node 再运行。所属项目取自当前会话上下文，无需传入。
+	return `创建一个命令型分析节点：给定节点名称、容器模板 ID、脚本语言（shell / R / python，默认 shell）与脚本正文，系统把正文写入节点工作目录的 main.sh / main.R / main.py，并据此生成 run.sh（container_template_id 必填，由你显式传入，不会回退到系统默认容器模板）。该工具只创建节点并写入脚本，不触发运行；创建完成后调用 run_analysis_node(analysis_node_id=<agent_analysis_id>) 运行（需要后台执行时传 async=true，随后用 wait_task / get_task 查询或等待）。所属项目取自当前会话上下文，无需传入。
 
 Reference chips（界面插入的引用）：用户消息里可能出现 @container:<id>（选中的容器模板）、@dataset:<id>（选中的数据集）、@file:<id>（文件）、@report:<id>（项目报告）、@analysis_node:<id>（选中的分析节点）。遇到 @container:<id> 时，直接把冒号后的 ID 作为 container_template_id 传入，不要丢弃或改写；需要确认模板用途时先调用 get_container_template（返回 name 与 description）。遇到 @dataset:<id> 时可用 get_dataset 获取其工作目录绝对路径，并在 code 中直接使用该路径。遇到 @file:<id> 时可用 get_file 读取文件内容并拿到真实路径 file_path，code 中直接使用该路径（传冒号后的裸 ID，不要传 @file: 前缀）。遇到 @report:<id> 时可用 get_report 读取报告标题与正文。遇到 @analysis_node:<id> 时可用 get_analysis_node 查看节点名称 / 类型 / 工作目录 / 脚本路径 / 参数。
 
@@ -119,17 +109,19 @@ Before writing the script, please follow these steps:
  - 之后要调整产物范围：用 update_analysis_node_agent 修改 code（或直接编辑 script_path）后重新运行，
    不要重复新建节点。
 
-5. Return Result（运行与返回）:
- - run=true（默认）时立即执行脚本，返回 status、success、exit_code 与命令日志 log。
- - log 超出长度上限时会截断（保留末尾），完整日志用 log_path 读取；日志只用于排错，不要写进
-   outputs.json。
- - 同时返回 workspace_dir / script_path / command_path / log_path，便于复核脚本、run.sh 与产物。
- - run=false 时只创建节点并写入脚本，不运行；之后用 run_analysis_node 运行。
+5. Return Result（创建与运行）:
+ - 本工具只创建节点并写入脚本、准备目录，返回 agent_analysis_id、status 与 workspace_dir /
+   script_path / command_path，不执行计算。
+ - 需要运行时，调用 run_analysis_node(analysis_node_id=<agent_analysis_id>)；需要后台执行时传
+   async=true，再用 wait_task（task_type=analysis_node）等待，或 get_task 查询状态。
+ - 不要用 sleep 轮询；运行结果（success / exit_code / log）以 run_analysis_node / wait_task 的
+   返回为准。
 
 6. Failure Handling（失败处理）:
- - 返回 success=false 或带 error 时，先读 log_path 定位原因，再修复后重新运行，不要反复新建节点。
+ - run_analysis_node 返回 success=false 或带 error 时，先读其 log_path 定位原因，再修复后重新运行，
+   不要反复新建节点。
  - 修复方式：调用 update_analysis_node_agent 更新 code（或直接编辑 script_path 指向的脚本文件）
-   后重新运行；run.sh 是派生产物，不要直接编辑。
+   后用 run_analysis_node 重新运行；run.sh 是派生产物，不要直接编辑。
 
 7. Usage notes:
  - name 必填，必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA、
@@ -139,23 +131,21 @@ Before writing the script, please follow these steps:
    有 @container:<id> 时直接用该 ID，没有时先用 list_container_templates 查看，再用 ask_user 让
    用户选择，不要猜测、不要省略。
  - language 可选，默认 shell；取值 shell / R / python。
- - timeout_seconds 可选：等待节点完成的超时（秒）；留空时使用服务端默认超时。
  - code 是脚本正文（不是 shell 命令片段拼字符串）；路径、样本名、分组等不要硬编码。
- - 该工具会创建分析节点（写库并写出脚本文件），默认还会触发一次运行，因此声明 write 授权，
+ - 该工具会创建分析节点（写库并写出脚本文件），不会触发运行，因此声明 write 授权，
    与其它业务写入类工具共用许可策略。`
 }
 
-// CreateAnalysisNodeAgent 返回一个「创建命令型分析节点（可选运行）」工具。
+// CreateAnalysisNodeAgent 返回一个「创建命令型分析节点」工具。
 //
 // 行为：
 //   - 从 RuntimeContext 取当前项目 ID；
 //   - 创建一个命令型 AnalysisNode（Language + ContainerTemplateID），脚本正文写入
 //     main.sh / main.R / main.py，run.sh 由语言派生；ContainerTemplateID 必填；
-//   - run 为 true（默认）时复用通用节点链路提交运行并等待终态；
-//     run 为 false 时只创建节点并写入脚本，不提交运行；
-//   - 返回节点状态、是否运行、退出码、命令日志与脚本 / run.sh 路径。
+//   - 只创建节点并写入脚本，不提交运行；运行统一由 run_analysis_node 负责（支持 async）；
+//   - 返回节点 ID / 状态与脚本 / run.sh 路径。
 //
-// 该工具会创建分析节点（写库并写出脚本文件），默认还会触发一次运行，因此声明 write 授权，
+// 该工具会创建分析节点（写库并写出脚本文件），不会触发运行，因此声明 write 授权，
 // 与其它业务写入类工具共用许可策略。
 func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorders ...sessionResourceTypeRecorder) tool.Tool {
 	recorder := firstRecorder(recorders)
@@ -167,8 +157,6 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorder
 			"container_template_id": tool.StringProperty("容器模板 ID（整数，字符串以保精度），必填，必须是已存在的容器模板；可直接使用用户消息里的 @container:<id>（冒号后的 ID）。未指定时先 list_container_templates 再用 ask_user 让用户选择，不要留空（不会回退到系统默认模板）。"),
 			"language":              tool.StringProperty("脚本语言，可选，默认 shell；取值 shell / R / python。决定脚本文件名（main.sh / main.R / main.py）与解释器，需与容器模板里的工具链一致。"),
 			"code":                  tool.StringProperty("脚本正文（不是 shell 命令片段拼字符串）。shell 直接执行；R / python 的位置参数依次为 params.json 路径与 output 目录。"),
-			"run":                   tool.BooleanProperty("是否在创建后立即运行，可选，默认 true。传 false 时只创建节点并写入脚本，不提交运行。"),
-			"timeout_seconds":       tool.IntegerProperty("等待节点完成的超时（秒），可选，默认 1800；run=false 时忽略。"),
 		}, "name", "container_template_id", "code"),
 		func(ctx context.Context, in CreateAnalysisNodeAgentInput) (CreateAnalysisNodeAgentOutput, error) {
 			projectID := tool.ProjectIDFrom(ctx)
@@ -212,38 +200,24 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorder
 			}
 			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeAnalysisNode)
 
-			// run 可选且默认为 true：nil 视为未传，按默认运行处理。
-			run := true
-			if in.Run != nil {
-				run = *in.Run
-			}
-
-			result, runErr := runner.CreateAgentAnalysis(ctx, runtimecontext.AgentAnalysisInput{
+			result, createErr := runner.CreateAgentAnalysis(ctx, runtimecontext.AgentAnalysisInput{
 				ProjectID:           projectID,
 				Name:                name,
 				ContainerTemplateID: containerTemplateID,
 				Language:            string(language),
 				Code:                code,
-				Run:                 &run,
-				TimeoutSeconds:      in.TimeoutSeconds,
 			})
 
 			out := CreateAnalysisNodeAgentOutput{
-				AgentAnalysisID:     result.AgentAnalysisID,
-				ContainerInstanceID: result.ContainerInstanceID,
-				Language:            string(language),
-				Status:              result.Status,
-				Ran:                 result.Ran,
-				Success:             result.Success,
-				ExitCode:            result.ExitCode,
-				Log:                 result.Log,
-				LogPath:             result.LogPath,
-				WorkspaceDir:        result.WorkspaceDir,
-				ScriptPath:          result.ScriptPath,
-				CommandPath:         result.CommandPath,
+				AgentAnalysisID: result.AgentAnalysisID,
+				Language:        string(language),
+				Status:          result.Status,
+				WorkspaceDir:    result.WorkspaceDir,
+				ScriptPath:      result.ScriptPath,
+				CommandPath:     result.CommandPath,
 			}
-			if runErr != nil {
-				out.Error = runErr.Error()
+			if createErr != nil {
+				out.Error = createErr.Error()
 			}
 			return out, nil
 		},

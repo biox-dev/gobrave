@@ -27,10 +27,6 @@ type UpdateAnalysisNodeScriptInput struct {
 	Content        *string        `json:"content"`          // 整体覆盖 params.json 正文
 	OldString      string         `json:"old_string"`       // 文本替换原文
 	NewString      string         `json:"new_string"`       // 文本替换后的内容
-	// Run 可选：更新后是否立即运行该节点。nil / true 表示运行（默认），false 表示只更新不运行。
-	Run *bool `json:"run"`
-	// TimeoutSeconds 是等待节点完成的超时（秒），可选；run=false 时忽略。
-	TimeoutSeconds int `json:"timeout_seconds"`
 }
 
 // UpdateAnalysisNodeScriptOutput 是 update_analysis_node_script 工具返回给模型的结果。
@@ -44,14 +40,7 @@ type UpdateAnalysisNodeScriptOutput struct {
 	RequestParam   map[string]any `json:"request_param,omitempty"`
 	Warnings       []string       `json:"warnings,omitempty"`
 	Changed        []string       `json:"changed,omitempty"`
-	// Ran 表示本次是否提交了运行（run=false 时为 false，Status/Log 等运行期字段为空）。
-	Ran    bool   `json:"ran"`
-	Status string `json:"status,omitempty"` // 节点终态（success / failed / timeout ...）
-	// Success 为 true 表示节点以成功终态结束。
-	Success bool   `json:"success"`
-	Log     string `json:"log,omitempty"`
-	LogPath string `json:"log_path,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Error          string         `json:"error,omitempty"`
 }
 
 // updateAnalysisNodeScriptDescription 返回 update_analysis_node_script 的工具描述（Markdown 格式）。
@@ -62,7 +51,7 @@ type UpdateAnalysisNodeScriptOutput struct {
 func updateAnalysisNodeScriptDescription() string {
 	return `## 用途
 
-更新脚本节点（creation_source=script 或 scheduler，绑定脚本，参数按脚本 io_schema 解析），默认更新后运行。仅适用于 get_analysis_node 返回 node_type=script / scheduler 的节点；agent 类型（无脚本的命令节点）请改用 update_analysis_node_agent。
+更新脚本节点（creation_source=script 或 scheduler，绑定脚本，参数按脚本 io_schema 解析）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true）。仅适用于 get_analysis_node 返回 node_type=script / scheduler 的节点；agent 类型（无脚本的命令节点）请改用 update_analysis_node_agent。
 
 ## 入参
 
@@ -71,8 +60,7 @@ func updateAnalysisNodeScriptDescription() string {
   - **name**：新的节点名称；
   - **request_param**：新的请求参数，键为脚本 io_schema.json inputs 中各条目的 name。给出时按 io_schema 重新解析、刷新 inputs_patterns / output_patterns，重新生成 params.json 并清空节点输出目录（output）；显式传空对象（{}）表示清空参数；
   - **file / content / old_string / new_string**：直接编辑 params.json（必须是合法 JSON 对象），编辑结果等同于 request_param，不能与 request_param 同时使用。
-- **run**（可选，默认 true）：为 true 时更新成功后立即运行并等待结束，返回状态、执行日志与日志路径；为 false 时只更新不运行（之后可用 run_analysis_node）。
-- **timeout_seconds**（可选，默认 600；run=false 时忽略）。
+本工具只更新节点参数 / 名称，不触发运行；更新后调用 **run_analysis_node**（analysis_node_id 为本节点 ID）运行；需要后台执行时传 async=true，随后用 wait_task / get_task 查询或等待。
 
 ## 产物登记（output_files）：让文件出现在 get_analysis_node 的结果里
 
@@ -82,7 +70,7 @@ script / scheduler 节点的产物按节点的 output_patterns 登记，而 outp
 
 1. 先用 update_script 修改脚本 io_schema.json 的 outputs，把产物句柄声明为 {"type": "file"}（需要固定角色时给出 role）；
 2. 确保脚本运行结束时把产物写到 output/ 下，并在 output/outputs.json 中按句柄给出真实产物路径；
-3. 调用本工具（默认 run=true；请求参数非空时按最新 io_schema 刷新 output_patterns，运行前也会按最新 io_schema 重建）或 run_analysis_node 重新运行。
+3. 调用 run_analysis_node 重新运行（如需修改节点参数 / 名称，可先调本工具；请求参数非空时按最新 io_schema 刷新 output_patterns，运行前也会按最新 io_schema 重建）。
 
 运行失败或 outputs.json 缺少句柄时节点判失败且不会登记文件；不要通过重复新建节点来调整产物登记。`
 }
@@ -99,15 +87,14 @@ script / scheduler 节点的产物按节点的 output_patterns 登记，而 outp
 //   - 只更新给出的字段，未给出的保持原值；
 //   - request_param 非 nil 时按脚本最新 io_schema.json 重新解析并刷新节点参数，
 //     重新生成 params.json 并清空节点输出目录（output）；空对象表示清空参数；
-//   - run 可选且默认为 true：更新成功后立即运行该节点并等待结束，返回状态与执行日志；
-//     run=false 时只更新节点，不提交运行。
+//   - 只更新不运行；运行由 run_analysis_node 负责（支持 async）。
 //
 // 节点的产物由系统在运行成功后按 output_patterns 中 type=file 的条目自动登记到
 // go_file（用 get_analysis_node 的 output_files 查看）；本工具不直接改 output_patterns，
 // 相关规则写在工具描述里。
 //
-// 该工具会写库并重写 params.json，并在默认情况下触发一次节点运行，因此声明 write 授权。
-func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner runtimecontext.AnalysisNodeRunner, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
+// 该工具会写库并重写 params.json，不会触发运行，因此声明 write 授权。
+func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
 	return tool.NewFunc(
 		UpdateAnalysisNodeScriptToolName,
 		updateAnalysisNodeScriptDescription(),
@@ -118,12 +105,10 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				"type":        "object",
 				"description": "新的请求参数对象，键为脚本 io_schema.json inputs 中各条目的 name。缺省表示不修改；显式传空对象（{}）表示清空参数。",
 			},
-			"file":            tool.StringProperty("要直接编辑的文件：params（params.json）。留空表示不改文件。"),
-			"content":         tool.StringProperty("整体覆盖 params.json 正文（必须是合法 JSON 对象）；与 old_string/new_string 二选一。"),
-			"old_string":      tool.StringProperty("文本替换模式：要替换的原文，必须在 params.json 中唯一出现。"),
-			"new_string":      tool.StringProperty("文本替换模式：替换后的文本。"),
-			"run":             tool.BooleanProperty("是否在更新后立即运行，可选，默认 true。传 false 时只更新节点，不提交运行。"),
-			"timeout_seconds": tool.IntegerProperty("等待节点完成的超时（秒），可选，默认 600；run=false 时忽略。"),
+			"file":       tool.StringProperty("要直接编辑的文件：params（params.json）。留空表示不改文件。"),
+			"content":    tool.StringProperty("整体覆盖 params.json 正文（必须是合法 JSON 对象）；与 old_string/new_string 二选一。"),
+			"old_string": tool.StringProperty("文本替换模式：要替换的原文，必须在 params.json 中唯一出现。"),
+			"new_string": tool.StringProperty("文本替换模式：替换后的文本。"),
 		}, "analysis_node_id"),
 		func(ctx context.Context, in UpdateAnalysisNodeScriptInput) (UpdateAnalysisNodeScriptOutput, error) {
 			projectID, err := requireProjectID(ctx, UpdateAnalysisNodeScriptToolName)
@@ -185,13 +170,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				}, nil
 			}
 
-			// run 可选且默认为 true：nil 视为未传，按默认运行处理。
-			run := true
-			if in.Run != nil {
-				run = *in.Run
-			}
-
-			out := UpdateAnalysisNodeScriptOutput{
+			return UpdateAnalysisNodeScriptOutput{
 				AnalysisNodeID: result.AnalysisNodeID,
 				Name:           result.Name,
 				ScriptID:       result.ScriptID,
@@ -201,37 +180,7 @@ func UpdateAnalysisNodeScript(updater runtimecontext.AnalysisNodeUpdater, runner
 				RequestParam:   result.RequestParam,
 				Warnings:       result.Warnings,
 				Changed:        result.Changed,
-				Ran:            run,
-			}
-			if !run {
-				return out, nil
-			}
-
-			if runner == nil {
-				out.Ran = false
-				out.Error = "update_analysis_node_script: analysis node runner is not available in this runtime; the node was updated but not run"
-				return out, nil
-			}
-
-			// 更新后的 request_param 已写入节点，传 nil 让 runner 使用节点上保存的参数。
-			runResult, runErr := runner.RunAnalysisNode(ctx, result.AnalysisNodeID, nil, in.TimeoutSeconds)
-			out.Status = runResult.Status
-			out.Success = runResult.Success
-			out.Log = runResult.Log
-			out.LogPath = runResult.LogPath
-			if runResult.CommandPath != "" {
-				out.CommandPath = runResult.CommandPath
-			}
-			if runResult.ParamsPath != "" {
-				out.ParamsPath = runResult.ParamsPath
-			}
-			if runResult.RequestParam != nil {
-				out.RequestParam = runResult.RequestParam
-			}
-			if runErr != nil {
-				out.Error = runErr.Error()
-			}
-			return out, nil
+			}, nil
 		},
 	)
 }

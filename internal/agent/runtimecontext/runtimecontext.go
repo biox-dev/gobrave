@@ -246,13 +246,14 @@ func toString(v any) string {
 	}
 }
 
-// AgentAnalysisRunner 抽象「创建命令型分析节点（可选运行）并等待其结束」的业务能力。
+// AgentAnalysisRunner 抽象「创建命令型分析节点」的业务能力。
 //
 // 与 AnalysisNodeRunner 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
+// 创建与运行是两步：本接口只负责创建节点（写库、写脚本、准备目录）；运行统一走
+// run_analysis_node（支持 async / get_task / wait_task）。
 type AgentAnalysisRunner interface {
-	// CreateAgentAnalysis 创建一条命令型 AnalysisNode（工作目录、节点脚本、run.sh、容器模板）；
-	// Run 为 nil / true 时复用通用节点链路运行到终态并返回状态、退出码与命令日志，
-	// Run 为 false 时只创建节点。超时 / 取消时返回错误。
+	// CreateAgentAnalysis 创建一条命令型 AnalysisNode（工作目录、节点脚本、run.sh、容器模板），
+	// 不触发运行。
 	CreateAgentAnalysis(ctx context.Context, in AgentAnalysisInput) (AgentAnalysisResult, error)
 }
 
@@ -268,26 +269,15 @@ type AgentAnalysisInput struct {
 	Language string
 	// Code 是脚本正文，由实现写入节点工作目录的 main.sh / main.R / main.py。
 	Code string
-	// Run 控制创建后是否立即运行：nil / true 表示运行（默认），false 表示只创建节点。
-	Run *bool
-	// TimeoutSeconds <= 0 时使用实现默认超时。
-	TimeoutSeconds int
 }
 
-// AgentAnalysisResult 是一次 AgentAnalysis 的执行结果。
+// AgentAnalysisResult 是一次 AgentAnalysis 的创建结果。
 //
 // AgentAnalysisID 是命令型 AnalysisNode 的主键（历史字段名保持不变，便于工具输出兼容）。
 type AgentAnalysisResult struct {
-	AgentAnalysisID     int64  `json:"agent_analysis_id"`
-	ContainerInstanceID int64  `json:"container_instance_id,omitempty"`
-	Status              string `json:"status"`
-	// Ran 表示是否实际提交了运行（Run=false 时为 false）。
-	Ran          bool   `json:"ran"`
-	Success      bool   `json:"success"`
-	ExitCode     int    `json:"exit_code"`
-	Log          string `json:"log,omitempty"`
-	LogPath      string `json:"log_path,omitempty"`
-	WorkspaceDir string `json:"workspace_dir,omitempty"`
+	AgentAnalysisID int64  `json:"agent_analysis_id"`
+	Status          string `json:"status"`
+	WorkspaceDir    string `json:"workspace_dir,omitempty"`
 	// ScriptPath 是节点脚本文件（main.sh / main.R / main.py）的绝对路径。
 	ScriptPath string `json:"script_path,omitempty"`
 	// CommandPath 是 Prepare 由节点脚本生成的 run.sh 绝对路径。

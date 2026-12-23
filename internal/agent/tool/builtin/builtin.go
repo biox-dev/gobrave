@@ -64,10 +64,10 @@ func All(d Deps) []tool.Tool {
 		// 分析节点：列出 / 查看（含系统登记产物）/ 创建 / 更新 / 参数 / 运行。
 		ListProjectAnalysisNodes(d.NodeBrowser),
 		GetAnalysisNode(d.NodeBrowser),
-		CreateAnalysisNodeScript(d.NodeCreator, d.Runner, d.SessionResources),
+		CreateAnalysisNodeScript(d.NodeCreator, d.SessionResources),
 		CreateAnalysisNodeAgent(d.AgentRunner, d.SessionResources),
-		UpdateAnalysisNodeScript(d.NodeUpdater, d.Runner, d.NodeBrowser),
-		UpdateAnalysisNodeAgent(d.NodeUpdater, d.Runner, d.NodeBrowser),
+		UpdateAnalysisNodeScript(d.NodeUpdater, d.NodeBrowser),
+		UpdateAnalysisNodeAgent(d.NodeUpdater, d.NodeBrowser),
 		BuildAnalysisNodeParams(d.ParamsBuilder),
 		RunAnalysisNode(d.Runner),
 
@@ -79,9 +79,9 @@ func All(d Deps) []tool.Tool {
 
 		// 分析运行：列出 / 创建 / 查看 / 更新 / 提交。
 		ListProjectAnalysesWorkflow(d.AnalysisBrowser),
-		CreateAnalysisWorkflow(d.analysisCreator(), d.AnalysisRunner, d.SessionResources),
+		CreateAnalysisWorkflow(d.analysisCreator(), d.SessionResources),
 		GetAnalysisWorkflow(d.AnalysisBrowser),
-		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisRunner, d.AnalysisBrowser),
+		UpdateAnalysisWorkflow(d.analysisUpdater(), d.AnalysisBrowser),
 		RunAnalysisWorkflow(d.AnalysisRunner),
 
 		// 异步任务：按 task_type + task_id 查询 / 等待（run_* 的 async=true 提交后使用）。

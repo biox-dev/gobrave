@@ -13,8 +13,9 @@ import (
 
 // createCommandNodeRequest 是「手动创建命令型分析节点」的入参。
 //
-// 与内置工具 create_analysis_node_agent 的入参保持一致：节点不绑定脚本，容器模板由节点承载，
-// 脚本正文写到 main.sh / main.R / main.py（由 language 决定）。run=true 时创建后立即提交执行。
+// 与内置工具 create_analysis_node_agent 的建节点部分对应：节点不绑定脚本，容器模板由节点承载，
+// 脚本正文写到 main.sh / main.R / main.py（由 language 决定）。与工具不同，本接口额外支持
+// run=true 时创建后立即提交执行。
 type createCommandNodeRequest struct {
 	Name                string `json:"name" binding:"required"`
 	ContainerTemplateID string `json:"container_template_id" binding:"required"`

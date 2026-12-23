@@ -84,7 +84,7 @@ func runAnalysisNodeDescription() string {
 ## 运行前行为
 
 - **agent 命令节点**（无脚本）：直接运行节点自身的 run.sh。
-- **script / scheduler 脚本节点**：使用节点上已保存的 request_param（本工具不接受 request_param；要改参数请先用 build_analysis_node_params，或直接用 update_analysis_node_script 改参数并立即运行）。运行前按脚本最新 io_schema.json 解析参数并重新生成 params.json，同时刷新节点的 inputs_patterns / output_patterns / resolved_inputs / request_param，并清空上一轮 input_validation_errors / output_validation_errors。
+- **script / scheduler 脚本节点**：使用节点上已保存的 request_param（本工具不接受 request_param；要改参数请先用 build_analysis_node_params 或 update_analysis_node_script，改完后再运行本工具）。运行前按脚本最新 io_schema.json 解析参数并重新生成 params.json，同时刷新节点的 inputs_patterns / output_patterns / resolved_inputs / request_param，并清空上一轮 input_validation_errors / output_validation_errors。
 - 运行前会清空节点输出目录（output），因此返回结果只包含本次运行的产物。
 - 传 **async=true** 时只完成参数解析 / 落盘并提交异步运行，立即返回 status=submitted（不等待终态）；随后用 **wait_task**（或 get_task）配合 task_type=analysis_node、task_id=<analysis_node_id> 查询或等待，不要用 sleep 轮询。
 

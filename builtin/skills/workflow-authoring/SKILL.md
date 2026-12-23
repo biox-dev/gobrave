@@ -485,13 +485,15 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 create_analysis_workflow(
   workflow_id: "<本工作流 ID>",
   analysis_name: "<有意义的中文或英文分析名>",
-  request_param: <上面的参数示例>,
-  run: true
-)
+  request_param: <上面的参数示例>
+)  →  得到 analysis_id
+run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
 ```
 
-- 首次运行用 `create_analysis_workflow`（默认创建后提交并阻塞等待到终态）；
-- 已有分析运行、要改参数重跑：`update_analysis_workflow(analysis_id, request_param, run: true)`；
+- 首次运行：`create_analysis_workflow` 只创建分析运行（不运行），再用 `run_analysis_workflow` 提交运行
+  （默认阻塞等待终态；可传 `async=true` 后用 `wait_task` / `get_task`）；
+- 已有分析运行、要改参数重跑：先 `update_analysis_workflow(analysis_id, request_param=修正后的完整参数)`
+  （只更新，不运行），再 `run_analysis_workflow(analysis_id)`；
 - 参数不变只想重跑：`run_analysis_workflow(analysis_id, cache_type: 1)`（默认 4 会复用未变节点，
   全量重跑传 1）；
 - 失败先读返回的 `log_path`，再用 `get_analysis_workflow` / `get_analysis_node` 看节点详情与产物。
@@ -580,9 +582,9 @@ create_analysis_workflow(
 5. **修改工作流**：先 `get_workflow` 拿现有 DAG，在完整结构上改，再用
    `update_workflow` 整体提交；DAG 有变化时**同步**用 `update_workflow(file="readme", content=...)`
    更新 README。节点与边都在同一份 `nodes` 数组里，不存在单独的 `inputs` 键需要保留。
-6. **提交运行**：`create_analysis_workflow`（可带 `request_param`，默认创建后阻塞运行到结束）
-   或 `update_analysis_workflow`（可改参数，默认更新后阻塞运行）；已有分析运行且只想重跑时用
-   `run_analysis_workflow`（只接受 `analysis_id` + 可选 `cache_type`，参数取记录上已保存的值）。
+6. **提交运行**：`create_analysis_workflow`（可带 `request_param`，只创建不运行）或
+   `update_analysis_workflow`（可改参数，只更新不运行）之后，统一用 `run_analysis_workflow`
+   （`analysis_id` + 可选 `cache_type`，参数取记录上已保存的值；默认阻塞，可传 `async=true` 后用 `wait_task`）提交运行。
    失败时结合返回的 `log` / `log_path` 与节点日志检查散列展开数量和句柄取值。
 
 ---

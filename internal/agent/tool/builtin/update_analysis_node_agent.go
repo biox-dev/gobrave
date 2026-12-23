@@ -25,10 +25,6 @@ type UpdateAnalysisNodeAgentInput struct {
 	Content             *string `json:"content"`               // 整体覆盖脚本正文
 	OldString           string  `json:"old_string"`            // 文本替换原文
 	NewString           string  `json:"new_string"`            // 文本替换后的内容
-	// Run 可选：更新后是否立即运行该节点。nil / true 表示运行（默认），false 表示只更新不运行。
-	Run *bool `json:"run"`
-	// TimeoutSeconds 是等待节点完成的超时（秒），可选；run=false 时忽略。
-	TimeoutSeconds int `json:"timeout_seconds"`
 }
 
 // UpdateAnalysisNodeAgentOutput 是 update_analysis_node_agent 工具返回给模型的结果。
@@ -42,14 +38,7 @@ type UpdateAnalysisNodeAgentOutput struct {
 	CommandPath         string   `json:"command_path,omitempty"`
 	ParamsPath          string   `json:"params_path,omitempty"`
 	Changed             []string `json:"changed,omitempty"`
-	// Ran 表示本次是否提交了运行（run=false 时为 false，Status/Log 等运行期字段为空）。
-	Ran    bool   `json:"ran"`
-	Status string `json:"status,omitempty"` // 节点终态（success / failed / timeout ...）
-	// Success 为 true 表示节点以成功终态结束。
-	Success bool   `json:"success"`
-	Log     string `json:"log,omitempty"`
-	LogPath string `json:"log_path,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Error               string   `json:"error,omitempty"`
 }
 
 // updateAnalysisNodeAgentDescription 返回 update_analysis_node_agent 的工具描述（Markdown 格式）。
@@ -60,7 +49,7 @@ type UpdateAnalysisNodeAgentOutput struct {
 func updateAnalysisNodeAgentDescription() string {
 	return `## 用途
 
-更新 Agent 命令节点（creation_source=agent，无绑定脚本；脚本正文在节点工作目录的 main.sh / main.R / main.py，run.sh 由脚本派生），默认更新后运行。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
+更新 Agent 命令节点（creation_source=agent，无绑定脚本；脚本正文在节点工作目录的 main.sh / main.R / main.py，run.sh 由脚本派生）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true）。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 
 ## 入参
 
@@ -70,8 +59,7 @@ func updateAnalysisNodeAgentDescription() string {
   - **code**：新的脚本正文（整体覆盖 main.sh / main.R / main.py）；
   - **container_template_id**：新的容器模板 ID（必须是已存在的容器模板）；
   - **file / content / old_string / new_string**：直接编辑脚本文件（file 固定 script_file；content 整体覆盖，或 old_string → new_string 唯一替换）。
-- **run**（可选，默认 true）：为 true 时更新成功后立即运行并等待结束，返回状态、执行日志与日志路径；为 false 时只更新不运行（之后可用 run_analysis_node）。
-- **timeout_seconds**（可选，默认 600；run=false 时忽略）。
+本工具只更新节点与运行期文件，不触发运行；更新后调用 **run_analysis_node**（analysis_node_id 为本节点 ID）运行；需要后台执行时传 async=true，随后用 wait_task / get_task 查询或等待。
 
 ## 不要编辑 run.sh
 
@@ -88,7 +76,7 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 1. 用 code（或 file/old_string/new_string 编辑脚本）让脚本把产物写到 workspace_dir/output/ 下；
 2. 在脚本最后写 output/outputs.json（key 为语义化名称，value 为产物绝对路径）；
    文本产物必须登记；图片建议同时写入 outputs.json（key 以 *_png / *_pdf 结尾），便于报告引用；
-3. 保持 run=true（默认）重新运行。运行失败或路径不存在的条目不登记。
+3. 用 run_analysis_node 重新运行（可按需传 async=true）。运行失败或路径不存在的条目不登记。
 
 未登记进 outputs.json 的文件不会出现在 output_files 里，也无法被下游节点 / 数据集直接引用。`
 }
@@ -105,11 +93,10 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 //   - 只更新给出的字段，未给出的保持原值；
 //   - code 写入节点脚本文件（脚本正文不落库），并重建 env.sh / params.json / run.sh、
 //     清空节点输出目录（output）；
-//   - run 可选且默认为 true：更新成功后立即运行该节点并等待结束，返回状态与执行日志；
-//     run=false 时只更新节点，不提交运行。
+//   - 只更新不运行；运行由 run_analysis_node 负责（支持 async）。
 //
-// 该工具会修改业务数据并重写运行期文件，并在默认情况下触发一次节点运行，因此声明 write 授权。
-func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner runtimecontext.AnalysisNodeRunner, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
+// 该工具会修改业务数据并重写运行期文件，不会触发运行，因此声明 write 授权。
+func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
 	return tool.NewFunc(
 		UpdateAnalysisNodeAgentToolName,
 		updateAnalysisNodeAgentDescription(),
@@ -119,12 +106,10 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 			"code":             tool.StringProperty("新的脚本正文（整体覆盖 main.sh / main.R / main.py），留空表示不修改。更新后立即生效。"),
 			"container_template_id": tool.StringProperty(
 				"新的容器模板 ID（整数，字符串以保精度），留空表示不修改；给出时必须是已存在的容器模板。"),
-			"file":            tool.StringProperty("要直接编辑的文件：script_file（节点脚本 main.sh / main.R / main.py）。留空表示不改文件。"),
-			"content":         tool.StringProperty("整体覆盖脚本正文；与 old_string/new_string 二选一。"),
-			"old_string":      tool.StringProperty("文本替换模式：要替换的原文，必须在脚本中唯一出现。"),
-			"new_string":      tool.StringProperty("文本替换模式：替换后的文本。"),
-			"run":             tool.BooleanProperty("是否在更新后立即运行，可选，默认 true。传 false 时只更新节点，不提交运行。"),
-			"timeout_seconds": tool.IntegerProperty("等待节点完成的超时（秒），可选，默认 600；run=false 时忽略。"),
+			"file":       tool.StringProperty("要直接编辑的文件：script_file（节点脚本 main.sh / main.R / main.py）。留空表示不改文件。"),
+			"content":    tool.StringProperty("整体覆盖脚本正文；与 old_string/new_string 二选一。"),
+			"old_string": tool.StringProperty("文本替换模式：要替换的原文，必须在脚本中唯一出现。"),
+			"new_string": tool.StringProperty("文本替换模式：替换后的文本。"),
 		}, "analysis_node_id"),
 		func(ctx context.Context, in UpdateAnalysisNodeAgentInput) (UpdateAnalysisNodeAgentOutput, error) {
 			projectID, err := requireProjectID(ctx, UpdateAnalysisNodeAgentToolName)
@@ -201,13 +186,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				}, nil
 			}
 
-			// run 可选且默认为 true：nil 视为未传，按默认运行处理。
-			run := true
-			if in.Run != nil {
-				run = *in.Run
-			}
-
-			out := UpdateAnalysisNodeAgentOutput{
+			return UpdateAnalysisNodeAgentOutput{
 				AnalysisNodeID:      result.AnalysisNodeID,
 				Name:                result.Name,
 				Code:                result.Code,
@@ -217,34 +196,7 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, runner 
 				CommandPath:         result.CommandPath,
 				ParamsPath:          result.ParamsPath,
 				Changed:             result.Changed,
-				Ran:                 run,
-			}
-			if !run {
-				return out, nil
-			}
-
-			if runner == nil {
-				out.Ran = false
-				out.Error = "update_analysis_node_agent: analysis node runner is not available in this runtime; the node was updated but not run"
-				return out, nil
-			}
-
-			// 命令型节点直接运行节点自身的 run.sh，无请求参数。
-			runResult, runErr := runner.RunAnalysisNode(ctx, result.AnalysisNodeID, nil, in.TimeoutSeconds)
-			out.Status = runResult.Status
-			out.Success = runResult.Success
-			out.Log = runResult.Log
-			out.LogPath = runResult.LogPath
-			if runResult.CommandPath != "" {
-				out.CommandPath = runResult.CommandPath
-			}
-			if runResult.ParamsPath != "" {
-				out.ParamsPath = runResult.ParamsPath
-			}
-			if runErr != nil {
-				out.Error = runErr.Error()
-			}
-			return out, nil
+			}, nil
 		},
 	)
 }

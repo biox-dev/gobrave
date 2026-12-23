@@ -66,7 +66,7 @@ func runAnalysisWorkflowDescription() string {
 ## 后续工具
 
 - 还没有分析运行记录时，先用 create_analysis_workflow 按 workflow_id 新建一次运行；
-- 改名称 / 参数 / 缓存策略用 update_analysis_workflow（默认更新后运行）；
+- 改名称 / 参数 / 缓存策略用 update_analysis_workflow（只更新，不运行；改完后再用 run_analysis_workflow 运行）；
 - 查看单个节点详情与系统登记的产物文件（output_files）用 get_analysis_node。`
 }
 

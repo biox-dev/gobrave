@@ -1,6 +1,6 @@
 ---
 name: data-file-analysis
-description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必填，必须是有意义的中文或英文，建议带输入文件名与分析内容，多组比较时再加组名前缀，如 spleen_gene_count_SP_vs_SA_DEG 或 脾脏基因计数_SP_vs_SA差异分析），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。包含工作流（workflow）运行规范与 request_param 生成规范：用 @workflow:<id> 或要求用某流程跑时，先 get_workflow 读 readme_content 组织参数（顶层键仅 node_type=input 输入节点的 input.name、脚本节点未连接输入写 nodes.<node_id>.<input_name>、FileSelect 传文件 ID 不传路径、analysis_name 走单独入参），再 create_analysis_workflow（默认阻塞运行），失败用 update_analysis_workflow / run_analysis_workflow 迭代，不要拆成多个节点脚本逐个跑。用户拖入数据文件说「帮我分析这个数据」且未指定脚本，或要求运行 / 重跑某个工作流时使用。
+description: 用户只给出数据文件（@file:<id>）并要求完成某个分析时的入口技能：先 list_project_scripts 盘点项目脚本 + get_file 看文件内容；有可用脚本则用 get_script 读其 README（脚本使用方法、参数说明、示例 request_param）直接组织参数建节点运行（节点名必填，必须是有意义的中文或英文，建议带输入文件名与分析内容，多组比较时再加组名前缀，如 spleen_gene_count_SP_vs_SA_DEG 或 脾脏基因计数_SP_vs_SA差异分析），README 为空或不可用时才用 get_script 的 files 参数读 script_file 与 io_schema 正文；再 decide 用 create_analysis_node_script 渲染跑结果。没有可用脚本则 ask_user 让用户在 create_analysis_node_agent 与 create_script 之间选。包含工作流（workflow）运行规范与 request_param 生成规范：用 @workflow:<id> 或要求用某流程跑时，先 get_workflow 读 readme_content 组织参数（顶层键仅 node_type=input 输入节点的 input.name、脚本节点未连接输入写 nodes.<node_id>.<input_name>、FileSelect 传文件 ID 不传路径、analysis_name 走单独入参），再 create_analysis_workflow 建运行，然后 run_analysis_workflow 提交运行（默认阻塞；可传 async=true 后用 wait_task），失败用 update_analysis_workflow / run_analysis_workflow 迭代，不要拆成多个节点脚本逐个跑。用户拖入数据文件说「帮我分析这个数据」且未指定脚本，或要求运行 / 重跑某个工作流时使用。
 ---
 
 # 数据文件驱动的分析入口
@@ -20,7 +20,7 @@ get_script（readme_content = 脚本使用方法）
         ↓ README 为空 / 不可用
 用 get_script files=[script_file,io_schema] 读正文（兜底才读）
         ↓
-create_analysis_node_script(request_param, run=true)  →  出结果
+create_analysis_node_script(request_param)  →  run_analysis_node  →  出结果
 ~~~
 
 > 用户消息里带 `@workflow:<id>`、说「用这个流程 / 工作流跑」，或需要跑一条已编排好的多节点
@@ -158,9 +158,9 @@ README 里通常会写明：输入数据要求、参数表（键 / 类型 / 说�
 create_analysis_node_script(
   script_id: "<匹配到的脚本 ID>",
   name: "<有意义的中文或英文节点名，如 脾脏基因计数_SP_vs_SA差异分析；多组比较时带组名前缀>",
-  request_param: <按上面组织好的参数>,
-  run: true
-)
+  request_param: <按上面组织好的参数>
+)  →  得到 analysis_node_id
+run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 ```
 
 **`name` 必填且必须有意义**：用能说明本次分析的中文或英文名称（如 `脾脏基因计数_SP_vs_SA差异分析`、
@@ -173,8 +173,8 @@ create_analysis_node_script(
 每组比较的节点名都带自己的组名，如 `spleen_gene_count_SP_vs_SA_DEG`、`spleen_gene_count_SP_vs_BL_DEG`。
 不要留空、不要只用分析名（如 `SP_vs_SA`）或脚本名当节点名，也不要用 `node1` 这类无意义名称。
 
-- `run` 默认 `true`：一次建好就跑完并返回 status / success / log。**不要先 run=false 再补
-  `build_analysis_node_params` + `run_analysis_node`**；大文件可加大 `timeout_seconds`。
+- `create_analysis_node_script` 只创建节点，不运行；建完调用 `run_analysis_node` 运行并返回 status / success / log。
+  大文件可加大 `run_analysis_node` 的 `timeout_seconds`；需要后台执行时传 `async=true` 后用 `wait_task` / `get_task`。
 - 同一脚本多次比较：每次建独立节点、各给不同的 `name`（**必须带组名前缀**，如
   `spleen_gene_count_SP_vs_SA_DEG` / `spleen_gene_count_SP_vs_BL_DEG`）与命名类参数（如 `analysis_name`），
   产物文件名互不覆盖；这些互不依赖的节点可以在同一轮并行发出。
@@ -212,8 +212,8 @@ create_analysis_node_script(
   也可以是 R / python）：以 `mkdir -p output` 开头，成果写到 `output/` 第一级，中间文件放 `output/tmp/`；
   文本产物必须登记到 `output/outputs.json`，图片建议同时写入（`*_png` / `*_pdf`），便于报告引用
   （日志不要登记）；输入路径直接用
-  `get_file` 返回的 `file_path`。创建后默认立即运行，失败先读 `log_path`，
-  再用 `update_analysis_node_agent` 或改 `script_path` 后 `run_analysis_node` 修复，不要反复新建节点。
+  `get_file` 返回的 `file_path`。创建后用 `run_analysis_node` 运行，失败先读其 `log_path`，
+  再用 `update_analysis_node_agent`（只更新不运行）或改 `script_path` 后 `run_analysis_node` 修复，不要反复新建节点。
 - **`script`** → 按 `analysis-script-authoring` 技能的固定流程推进：
   `create_script`（一次给出真实 inputs / outputs，或直接传 `script_content` / `io_schema` / `readme`）→ 确认 io_schema 契约 →
   用 `update_script`（`file=script_file`）写脚本主体 → **`file=readme` 写 README.md**：
@@ -242,7 +242,7 @@ get_workflow(workflow_id)  +  get_file（用户给的数据文件）       ← �
         ↓ 直接读 readme_content（工作流使用方法 + 参数示例）
 按 README 组织 request_param
         ↓ README 为空 / 不可用才兜底：读 dag_definition + scripts 的 io_schema
-create_analysis_workflow(workflow_id, analysis_name, request_param, run=true)  →  出结果
+create_analysis_workflow(workflow_id, analysis_name, request_param)  →  run_analysis_workflow(analysis_id)  →  出结果
 ~~~
 
 - `workflow_id` 取 `@workflow:<id>` 冒号后的数字；用户只给了名称或不确定 ID 时，先
@@ -305,21 +305,22 @@ create_analysis_workflow(workflow_id, analysis_name, request_param, run=true)  �
 create_analysis_workflow(
   workflow_id: "<工作流 ID>",
   analysis_name: "<有意义的中文或英文分析名，如 基因组质控_泛基因组_系统发育；多组数据比较带组名/样本名>",
-  request_param: <按上面规范组织好的完整参数>,
-  run: true
-)
+  request_param: <按上面规范组织好的完整参数>
+)  →  得到 analysis_id
+run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
 ```
 
-- `run` 默认 `true`：创建后立即提交并**阻塞等待终态**，返回 `analysis_id` / `job_status` /
-  `status` / `success` / `log` / `log_path` / `workspace_dir` / `params_path` /
-  `node_status_counts`；`timeout_seconds` 可加大（默认 3600）。不要先 `run=false` 再补运行。
+- `create_analysis_workflow` 只创建分析运行（job_status=created），不运行；随后调用 `run_analysis_workflow`
+  提交并默认**阻塞等待终态**，返回 `analysis_id` / `job_status` / `status` / `success` / `log` / `log_path` /
+  `workspace_dir` / `params_path` / `node_status_counts`；`timeout_seconds` 可加大（默认 3600）。
+  需要后台执行时 `run_analysis_workflow` 传 `async=true`，再用 `wait_task`（task_type=analysis_workflow）等待或 `get_task` 查询。
 - `analysis_name` 必须有意义（同节点命名规范：`<输入文件名去扩展名>_<分析命名>`），不要留空。
 
 已有分析运行（不要每次新建，避免重复记录）：
 
 | 场景 | 用什么 |
 | --- | --- |
-| 改参数重跑 | `update_analysis_workflow(analysis_id, request_param=修正后的完整参数, run=true)`（也支持 `file="params"` 直接改 params.json） |
+| 改参数重跑 | 先 `update_analysis_workflow(analysis_id, request_param=修正后的完整参数)`（只更新，也支持 `file="params"` 直接改 params.json），再 `run_analysis_workflow(analysis_id)` |
 | 参数不变、重跑 | `run_analysis_workflow(analysis_id, cache_type=1)` |
 | 看这次运行的参数 / 状态 | `get_analysis_workflow(analysis_id)`（含 `params.json`） |
 | 看历史运行 | `list_project_analysis_workflow(workflow_id=...)` |

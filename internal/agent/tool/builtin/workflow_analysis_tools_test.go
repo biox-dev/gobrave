@@ -181,12 +181,11 @@ func (f *fakeAnalysisCreator) CreateAnalysis(_ context.Context, in runtimecontex
 	}, nil
 }
 
-func TestCreateAnalysisWorkflowToolCreatesAndRuns(t *testing.T) {
+func TestCreateAnalysisWorkflowToolCreatesWithoutRunning(t *testing.T) {
 	creator := &fakeAnalysisCreator{}
-	runner := &fakeAnalysisRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 4})
 
-	raw, err := CreateAnalysisWorkflow(creator, runner).Execute(ctx, json.RawMessage(`{
+	raw, err := CreateAnalysisWorkflow(creator).Execute(ctx, json.RawMessage(`{
 		"workflow_id": "@workflow:7",
 		"analysis_name": "first run",
 		"request_param": {"fastq1": "a.fq"},
@@ -214,28 +213,16 @@ func TestCreateAnalysisWorkflowToolCreatesAndRuns(t *testing.T) {
 	if got := creator.input.RequestParam["fastq1"]; got != "a.fq" {
 		t.Fatalf("request_param = %#v", creator.input.RequestParam)
 	}
-	// 默认 run=true：创建后立即提交运行，且复用创建时保存的参数（run 输入不带参数）。
-	if !out.Ran || !out.Started || out.Scheduler != "dag" {
-		t.Fatalf("ran/started/scheduler = %v/%v/%q", out.Ran, out.Started, out.Scheduler)
-	}
-	if runner.runInput.AnalysisID != 31 || runner.runInput.ProjectID != 4 {
-		t.Fatalf("run input ids = (%d, %d), want (31, 4)", runner.runInput.AnalysisID, runner.runInput.ProjectID)
-	}
-	// 阻塞运行时回传的终态 / 日志要透传到工具输出，并刷新 job_status。
-	if out.Status != "finished" || !out.Success || out.Log != "run ok" {
-		t.Fatalf("status/success/log = (%q, %v, %q)", out.Status, out.Success, out.Log)
-	}
-	if out.JobStatus != "finished" {
-		t.Fatalf("job_status = %q, want finished", out.JobStatus)
+	if out.JobStatus != "created" {
+		t.Fatalf("job_status = %q, want created", out.JobStatus)
 	}
 }
 
-func TestCreateAnalysisWorkflowToolSkipsRun(t *testing.T) {
+func TestCreateAnalysisWorkflowToolDefaultCacheType(t *testing.T) {
 	creator := &fakeAnalysisCreator{}
-	runner := &fakeAnalysisRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 6})
 
-	raw, err := CreateAnalysisWorkflow(creator, runner).Execute(ctx, json.RawMessage(`{"workflow_id":"9","run":false}`))
+	raw, err := CreateAnalysisWorkflow(creator).Execute(ctx, json.RawMessage(`{"workflow_id":"9"}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -243,15 +230,9 @@ func TestCreateAnalysisWorkflowToolSkipsRun(t *testing.T) {
 	if out.Error != "" {
 		t.Fatalf("unexpected error: %s", out.Error)
 	}
-	if out.Ran || out.Started {
-		t.Fatalf("run=false must not submit: ran=%v started=%v", out.Ran, out.Started)
-	}
 	// cache_type 未传时默认 4（脚本与参数都未变才复用）。
 	if creator.input.CacheType == nil || *creator.input.CacheType != coretypes.CacheTypeReuseWhenScriptAndParamsUnchanged {
 		t.Fatalf("cache_type = %v, want %d", creator.input.CacheType, coretypes.CacheTypeReuseWhenScriptAndParamsUnchanged)
-	}
-	if runner.runInput.AnalysisID != 0 {
-		t.Fatalf("runner must not be called, got analysis id %d", runner.runInput.AnalysisID)
 	}
 }
 
@@ -259,7 +240,7 @@ func TestUpdateAnalysisWorkflowToolKeepsEmptyParamObject(t *testing.T) {
 	fake := &fakeAnalysisRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 3})
 
-	raw, err := UpdateAnalysisWorkflow(fake, fake, nil).Execute(ctx, json.RawMessage(`{"analysis_id":"11","request_param":{}}`))
+	raw, err := UpdateAnalysisWorkflow(fake, nil).Execute(ctx, json.RawMessage(`{"analysis_id":"11","request_param":{}}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -279,12 +260,8 @@ func TestUpdateAnalysisWorkflowToolKeepsEmptyParamObject(t *testing.T) {
 	if fake.updateInput.AnalysisID != 11 || fake.updateInput.ProjectID != 3 {
 		t.Fatalf("ids = (%d, %d), want (11, 3)", fake.updateInput.AnalysisID, fake.updateInput.ProjectID)
 	}
-	// 默认 run=true：更新后阻塞运行，终态与日志透传到输出。
-	if !out.Ran || out.Status != "finished" || !out.Success || out.Log != "run ok" {
-		t.Fatalf("ran/status/success/log = (%v, %q, %v, %q)", out.Ran, out.Status, out.Success, out.Log)
-	}
-	if fake.runInput.AnalysisID != 11 {
-		t.Fatalf("runner analysis id = %d, want 11", fake.runInput.AnalysisID)
+	if fake.runInput.AnalysisID != 0 {
+		t.Fatalf("UpdateAnalysisWorkflow must not trigger RunAnalysis, got analysis id %d", fake.runInput.AnalysisID)
 	}
 }
 

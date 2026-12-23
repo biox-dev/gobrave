@@ -103,7 +103,7 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 
 - 用户只给了数据文件（`@file:<id>`）+ 一句分析需求、没有指定脚本时：按 `data-file-analysis`
   技能执行——先 `list_project_scripts` 盘点当前项目脚本，有匹配的直接 `create_analysis_node_script`
-  建节点并运行出结果；没有匹配的必须用 `ask_user` 让用户在 `create_analysis_node_agent` 与
+  建节点，再 `run_analysis_node` 运行出结果；没有匹配的必须用 `ask_user` 让用户在 `create_analysis_node_agent` 与
   `create_script` 之间选择，不要替用户决定，也不要跳过脚本盘点直接新建。
 - 创建分析脚本 / 分析节点、修改脚本、运行节点：严格按 `analysis-script-authoring` 技能的固定流程
   推进，一次任务内走完整条链路，直到 `run_analysis_node` 返回 success。
@@ -177,15 +177,15 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
 - 新建工作流用 `create_workflow`（只建空壳 + 目录 + 文件路径），再用 `update_workflow` 提交完整的
   `dag_definition` / `io_schema`。改 DAG 前必须先 `get_workflow` 拿现有定义，在其基础上改完整体提交
   （整体替换语义，不是增量 patch），避免丢节点。
-- 要真正跑一遍工作流，先用 `create_analysis_workflow`（`workflow_id` + 可选 `request_param`，默认创建后
-  立即运行并阻塞等待结束）建一条分析运行；已有分析运行（拿到了 analysis_id）时直接 `run_analysis_workflow`
-  重新提交（只接受 `analysis_id` 与可选 `cache_type`，不接受 `request_param`）。
+- 要真正跑一遍工作流：先用 `create_analysis_workflow`（`workflow_id` + 可选 `request_param`）创建一条分析运行
+  （只创建，job_status=created，不运行），再用 `run_analysis_workflow`（`analysis_id` + 可选 `cache_type`）提交运行。
+- 创建 / 更新工具**只创建 / 只更新，不触发运行**：运行统一只走 `run_analysis_workflow` / `run_analysis_node`。
 - `request_param` 只在 `create_analysis_workflow` / `update_analysis_workflow` 传递；运行参数固定使用分析记录上
-  已保存的值。要改参数先 `update_analysis_workflow`（默认更新后运行），或直接 `run_analysis_workflow` 跑已保存的参数。
-- 三个工具都像 `run_analysis_node` 一样会阻塞到分析进入终态（可传 `timeout_seconds`，默认 3600），返回
-  `status` / `success` / `log` / `log_path`；`create` / `update` 传 `run=false` 可只创建 / 只更新不运行。
+  已保存的值。要改参数先 `update_analysis_workflow`，再 `run_analysis_workflow` 跑已保存的参数。
+- `run_analysis_workflow` / `run_analysis_node` 默认阻塞到终态（可传 `timeout_seconds`），返回 `status` / `success` / `log` / `log_path`；
+  传 `async=true` 只提交并返回 `task_type` / `task_id`，随后用 `wait_task` 等待或 `get_task` 查询（不要用 sleep 轮询）。
   需要复查整体状态时仍可用 `get_analysis_workflow`（job_status / node_status_counts）。
-- 只跑单个节点仍然用 `create_analysis_node_script` / `create_analysis_node_agent` + `run_analysis_node`，
+- 只跑单个节点仍然用 `create_analysis_node_script` / `create_analysis_node_agent` 建节点 + `run_analysis_node` 运行，
   不要用 `run_analysis_workflow` / `create_analysis_workflow` 代替节点运行。
 
 ## 计划执行（create_plan / get_plan / update_plan / report_plan_progress）
@@ -243,17 +243,16 @@ You MUST answer concisely with fewer than 4 lines of text (not including tool us
   （key 以 `*_png` / `*_pdf` 结尾），便于报告引用；日志不要登记。
 - 产物文件名固定、可预期，便于运行后用 `workspace_dir/output/` 下文件核对结果。
 
-## 命令型分析节点（create_analysis_node_agent）运行失败
+## 命令型分析节点（create_analysis_node_agent）创建与运行
 
-`create_analysis_node_agent` 返回 `success=false` 或带 `error` 时，先读 `log_path` 定位原因，然后在
-原有节点上修复，不要反复新建节点。修复方式二选一：
+`create_analysis_node_agent` 只创建节点并写入脚本（不运行）；之后调用 `run_analysis_node`
+（`analysis_node_id` 用返回的 `agent_analysis_id`）运行。`run_analysis_node` 返回 `success=false` 或带
+`error` 时，先读其 `log_path` 定位原因，然后在原有节点上修复，不要反复新建节点。修复方式二选一：
 
 - 直接修改返回的 `script_path`（节点工作目录下的 main.sh / main.R / main.py）文件内容，再调用
-  `run_analysis_node`（`analysis_node_id` 用返回的 `agent_analysis_id`）重新运行；系统每次运行前都会
-  按语言从脚本重新生成 run.sh。
-- 或调用 `update_analysis_node_agent`（`analysis_node_id` + 新的 `code`）更新脚本（会重建 run.sh）；
-  它默认更新后立即运行并返回 status / success / log，无需再调用 `run_analysis_node`
-  （只想更新、稍后再运行时传 `run=false`）。
+  `run_analysis_node` 重新运行；系统每次运行前都会按语言从脚本重新生成 run.sh。
+- 或调用 `update_analysis_node_agent`（`analysis_node_id` + 新的 `code`）更新脚本（会重建 run.sh，
+  只更新不运行），然后再调用 `run_analysis_node` 运行。
 
 两种方式都不需要重建节点；只有需要改节点名称或容器模板时才用 `update_analysis_node_agent` 的
 `name` / `container_template_id`。
