@@ -69,6 +69,8 @@ type Deps struct {
 	Plan planService
 	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
 	SessionResources sessionResourceTypeRecorder
+	// SessionContainerTemplate 读取当前会话默认的容器模板（terminal_exec 未指定模板时回退）。
+	SessionContainerTemplate sessionContainerTemplateProvider
 	// DatasetWriter 向数据集登记文件 / 批量导入目录
 	// （add_file_to_dataset / import_dataset_dir_files）。
 	DatasetWriter runtimecontext.DatasetWriter

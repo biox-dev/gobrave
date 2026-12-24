@@ -11,6 +11,7 @@ import (
 
 	agentservice "github.com/biox-dev/gobrave/internal/agent/application/service"
 	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
+	"github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/gorm"
@@ -29,6 +30,30 @@ func newGormTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db
+}
+
+// TestGormSessionStoreDefaultsContainerTemplateFromConfig 验证会话创建时写入配置中的
+// container.bash_container_template_id，作为 terminal_exec 的默认容器模板。
+func TestGormSessionStoreDefaultsContainerTemplateFromConfig(t *testing.T) {
+	ctx := context.Background()
+	store := NewGormSessionStore(newGormTestDB(t), &config.Config{
+		Container: &config.ContainerConfig{BashContainerTemplateID: 9001},
+	})
+
+	sess := &agenttypes.Session{UserID: 1, ProjectID: 2, Title: "t"}
+	if err := store.Create(ctx, sess); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if sess.ContainerTemplateID != 9001 {
+		t.Fatalf("created session ContainerTemplateID = %d, want 9001", sess.ContainerTemplateID)
+	}
+	got, err := store.Get(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.ContainerTemplateID != 9001 {
+		t.Fatalf("reloaded session ContainerTemplateID = %d, want 9001", got.ContainerTemplateID)
+	}
 }
 
 // TestGormTaskRepositoryKeepsMessagesWithoutSession 验证无会话的一次性任务仍然

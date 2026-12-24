@@ -54,6 +54,9 @@ func (a *copilotAgent) Invoke(ctx context.Context, req agenttypes.Request, rt ag
 	if rt == nil {
 		return nil, fmt.Errorf("copilot: runtime is required")
 	}
+	if a.opts.CleanupSession != nil {
+		defer a.opts.CleanupSession(agentruntime.FactsOf(rt).SessionID)
+	}
 
 	ctx, cancel := a.withTimeout(ctx, req.Timeout)
 	defer cancel()
@@ -117,6 +120,9 @@ func (a *copilotAgent) Invoke(ctx context.Context, req agenttypes.Request, rt ag
 func (a *copilotAgent) Stream(ctx context.Context, req agenttypes.Request, rt agentinterfaces.Runtime) (*agenttypes.Result, error) {
 	if rt == nil {
 		return nil, fmt.Errorf("copilot: runtime is required")
+	}
+	if a.opts.CleanupSession != nil {
+		defer a.opts.CleanupSession(agentruntime.FactsOf(rt).SessionID)
 	}
 
 	ctx, cancel := a.withTimeout(ctx, req.Timeout)

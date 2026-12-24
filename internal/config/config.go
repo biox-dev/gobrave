@@ -418,6 +418,17 @@ const (
 // 取值即内置 ubuntu 模板（builtin/container_templates/ubuntu.json）的 definition 主键。
 const DefaultBashContainerTemplateID int64 = 2112483278714834944
 
+// ResolveBashContainerTemplateID 返回 container 模式下默认使用的容器模板 ID。
+//
+// 配置显式指定（>0）时以配置为准；未配置（cfg 为 nil / container 段为空 / <=0）时
+// 回退 DefaultBashContainerTemplateID。会话创建与 container 模式 bash 共用该默认值。
+func ResolveBashContainerTemplateID(cfg *Config) int64 {
+	if cfg != nil && cfg.Container != nil && cfg.Container.BashContainerTemplateID > 0 {
+		return cfg.Container.BashContainerTemplateID
+	}
+	return DefaultBashContainerTemplateID
+}
+
 // NormalizeBashExecutionMode 归一化 bash 执行模式：空值回退 host，非法值报错。
 func NormalizeBashExecutionMode(mode string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {

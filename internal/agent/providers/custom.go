@@ -76,11 +76,15 @@ func (a *customAgent) run(ctx context.Context, req agenttypes.Request, rt agenti
 		Client:             client,
 		Tools:              a.toolRegistry(ctx, req, rt),
 		PrepareToolContext: a.toolContext(req, rt),
-		// 宿主机持久 shell 的生命周期 = 一次 Agent 请求：会话内复用（cwd/env 保留），
-		// 请求结束立即退出进程。
+		// 会话级执行资源（宿主机持久 shell / terminal_exec 容器终端）的生命周期 =
+		// 一次 Agent 请求：请求内复用，请求结束统一回收。
 		// 注意：Run 传入的 ctx 未注入 tool.TaskFacts（facts 只在 PrepareToolContext 里
 		// 注入工具ctx），因此这里直接捕获会话 ID，不能用 tool.SessionIDFrom(ctx)。
 		OnFinish: func(context.Context) {
+			if a.opts.CleanupSession != nil {
+				a.opts.CleanupSession(facts.SessionID)
+				return
+			}
 			hostshell.CloseShell(facts.SessionID)
 		},
 	}

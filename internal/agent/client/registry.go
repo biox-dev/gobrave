@@ -94,6 +94,10 @@ type Options struct {
 	// 不落库，只把最终结果回填给父 Agent（旧行为）。
 	Sessions SessionService `json:"-"`
 	Messages MessageService `json:"-"`
+
+	// CleanupSession 在单次 Agent 请求结束时释放会话级执行资源（宿主机持久 shell /
+	// terminal_exec 创建的容器终端等）。为 nil 时 Provider 仅执行内置的宿主机 shell 清理。
+	CleanupSession func(sessionID int64) `json:"-"`
 }
 
 // ResolveProvider 按模型名从 ProviderSource 解析本次调用的模型提供商配置。

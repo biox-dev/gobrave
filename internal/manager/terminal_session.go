@@ -1547,7 +1547,7 @@ func (r *TerminalSessionRegistry) RunInTerminal(ctx context.Context, in runtimec
 	sess := r.Lookup(key)
 	if sess == nil && in.CreateIfMissing {
 		// 终端直接开在会话工作目录下，后续命令无需自行 cd。
-		created, _, _, err := r.ensure(ctx, key, terminalCreateOptions{workingDir: in.WorkingDir})
+		created, _, _, err := r.ensure(ctx, key, terminalCreateOptions{persistent: in.Persistent, workingDir: in.WorkingDir})
 		if err != nil {
 			return runtimecontext.ContainerTerminalExecResult{}, err
 		}
@@ -1677,6 +1677,60 @@ func (r *TerminalSessionRegistry) CloseTerminal(ctx context.Context, terminalID 
 	}
 	r.CloseSession(key)
 	_ = ctx
+}
+
+// CloseAgentTerminals 关闭某个 Agent 会话创建的全部容器终端（跨容器模板）。
+//
+// terminal_exec 在一次 Agent 请求内可能用不同 container_template_id 创建多台容器，
+// 它们共享同一个 AgentSessionID；Agent 请求结束时统一回收，避免容器残留。
+// 返回实际关闭的会话数量。
+func (r *TerminalSessionRegistry) CloseAgentTerminals(agentSessionID int64) int {
+	if r == nil || agentSessionID <= 0 {
+		return 0
+	}
+
+	r.mu.Lock()
+	keys := make([]TerminalSessionKey, 0)
+	for _, sess := range r.sessions {
+		if sess != nil && sess.key.AgentSessionID == agentSessionID {
+			keys = append(keys, sess.Key())
+		}
+	}
+	r.mu.Unlock()
+
+	// 补充持久层中仍残留（内存无会话，如进程重启后）的记录，避免容器泄漏。
+	if r.store != nil {
+		if records, err := r.store.ListByAgentSession(context.Background(), agentSessionID); err == nil {
+			for _, rec := range records {
+				if rec == nil {
+					continue
+				}
+				keys = append(keys, TerminalSessionKey{
+					UserID:         rec.UserID,
+					ProjectID:      rec.ProjectID,
+					TemplateID:     rec.ContainerTemplateID,
+					AgentSessionID: rec.AgentSessionID,
+					ID:             rec.ID,
+				})
+			}
+		}
+	}
+
+	seen := make(map[int64]struct{}, len(keys))
+	closed := 0
+	for _, key := range keys {
+		if key.ID == 0 {
+			continue
+		}
+		if _, ok := seen[key.ID]; ok {
+			continue
+		}
+		seen[key.ID] = struct{}{}
+		if r.CloseSession(key) {
+			closed++
+		}
+	}
+	return closed
 }
 
 // ===== hostshell.ContainerShellService =====

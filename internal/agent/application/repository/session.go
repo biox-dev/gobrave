@@ -21,7 +21,11 @@ func NewGormSessionStore(db *gorm.DB, cfgs ...*config.Config) agentinterfaces.Se
 	if len(cfgs) > 0 {
 		cfg = cfgs[0]
 	}
-	return &gormSessionStore{db: db, baseDir: resolveStorageBaseDir(cfg)}
+	return &gormSessionStore{
+		db:      db,
+		baseDir: resolveStorageBaseDir(cfg),
+		cfg:     cfg,
+	}
 }
 
 // resolveStorageBaseDir 与 application/repository 的兕底策略保持一致。
@@ -39,6 +43,9 @@ type gormSessionStore struct {
 	// baseDir 是 storage.base_dir。落库不包含路径，读取时注入实体，
 	// 会话工作目录由实体自身的 WorkingDir 方法推导。
 	baseDir string
+	// cfg 是进程配置快照（可为 nil）。会话默认容器模板
+	// （container.bash_container_template_id）在创建 / 读取时实时解析，使配置页修改即时生效。
+	cfg *config.Config
 }
 
 func (r *gormSessionStore) resolveSession(s *agent.Session) *agent.Session {
@@ -46,6 +53,9 @@ func (r *gormSessionStore) resolveSession(s *agent.Session) *agent.Session {
 		return nil
 	}
 	s.SetBaseDir(r.baseDir)
+	if s.ContainerTemplateID <= 0 {
+		s.ContainerTemplateID = config.ResolveBashContainerTemplateID(r.cfg)
+	}
 	return s
 }
 
@@ -259,13 +269,17 @@ func (r *gormSessionStore) Fork(ctx context.Context, params agent.SessionForkPar
 			title = source.Title + " (fork)"
 		}
 		forked = agent.Session{
-			ProjectID: source.ProjectID,
-			Title:     title,
-			UserID:    source.UserID,
-			Provider:  source.Provider,
-			Model:     source.Model,
-			CreatedAt: now,
-			UpdatedAt: now,
+			ProjectID:           source.ProjectID,
+			Title:               title,
+			UserID:              source.UserID,
+			Provider:            source.Provider,
+			Model:               source.Model,
+			ContainerTemplateID: source.ContainerTemplateID,
+			CreatedAt:           now,
+			UpdatedAt:           now,
+		}
+		if forked.ContainerTemplateID <= 0 {
+			forked.ContainerTemplateID = config.ResolveBashContainerTemplateID(r.cfg)
 		}
 		if err := tx.Session(&gorm.Session{}).Create(&forked).Error; err != nil {
 			return err
@@ -369,13 +383,17 @@ func (r *gormSessionStore) ForkWithMessages(ctx context.Context, params agent.Se
 			title = source.Title + " (fork)"
 		}
 		forked = agent.Session{
-			ProjectID: source.ProjectID,
-			Title:     title,
-			UserID:    source.UserID,
-			Provider:  source.Provider,
-			Model:     source.Model,
-			CreatedAt: now,
-			UpdatedAt: now,
+			ProjectID:           source.ProjectID,
+			Title:               title,
+			UserID:              source.UserID,
+			Provider:            source.Provider,
+			Model:               source.Model,
+			ContainerTemplateID: source.ContainerTemplateID,
+			CreatedAt:           now,
+			UpdatedAt:           now,
+		}
+		if forked.ContainerTemplateID <= 0 {
+			forked.ContainerTemplateID = config.ResolveBashContainerTemplateID(r.cfg)
 		}
 		if err := tx.Session(&gorm.Session{}).Create(&forked).Error; err != nil {
 			return err

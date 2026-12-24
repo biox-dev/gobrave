@@ -47,6 +47,8 @@ type TerminalSessionStore interface {
 	List(ctx context.Context) ([]*types.AppSession, error)
 	// ListByUser 返回某用户的全部会话记录，供「终端会话列表」使用。
 	ListByUser(ctx context.Context, userID int64) ([]*types.AppSession, error)
+	// ListByAgentSession 返回某个 Agent 会话创建的终端会话记录（可能跨多个模板）。
+	ListByAgentSession(ctx context.Context, agentSessionID int64) ([]*types.AppSession, error)
 }
 
 // NewGormTerminalSessionStore 构造基于 GORM 的会话记录存储。
@@ -189,6 +191,21 @@ func (s *GormTerminalSessionStore) ListByUser(ctx context.Context, userID int64)
 		Find(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("list app sessions for user %d: %w", userID, err)
+	}
+	return rows, nil
+}
+
+func (s *GormTerminalSessionStore) ListByAgentSession(ctx context.Context, agentSessionID int64) ([]*types.AppSession, error) {
+	if s == nil || s.db == nil || agentSessionID <= 0 {
+		return nil, nil
+	}
+	var rows []*types.AppSession
+	err := s.db.WithContext(ctx).
+		Where("agent_session_id = ?", agentSessionID).
+		Order("id ASC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list app sessions for agent session %d: %w", agentSessionID, err)
 	}
 	return rows, nil
 }

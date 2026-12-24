@@ -645,6 +645,70 @@ func TestTerminalSessionRunInTerminalOneShotVsPersistent(t *testing.T) {
 	}
 }
 
+// CloseAgentTerminals 关闭同一 Agent 会话在多个容器模板上创建的终端，
+// 且不影响其它 Agent 会话的终端。
+func TestTerminalSessionCloseAgentTerminalsAcrossTemplates(t *testing.T) {
+	store := newFakeTerminalStore()
+	opener := &fakeOpener{shell: newFakeShell()}
+	registry := newTerminalSessionRegistry(opener, nil, store, nil, TerminalRegistryOptions{
+		ReadyWait:   2 * time.Second,
+		BufferBytes: 64 * 1024,
+		ExecTimeout: 2 * time.Second,
+	})
+
+	const agentSessionID int64 = 91
+	templates := []int64{701, 702}
+	keys := make([]TerminalSessionKey, 0, len(templates))
+	for _, templateID := range templates {
+		key := NewAgentKey(11, 12, templateID, agentSessionID)
+		keys = append(keys, key)
+		if _, err := registry.RunInTerminal(context.Background(), runtimecontext.ContainerTerminalExecInput{
+			UserID:              key.UserID,
+			ProjectID:           key.ProjectID,
+			AgentSessionID:      agentSessionID,
+			ContainerTemplateID: templateID,
+			Command:             "echo hi",
+			Wait:                true,
+			TimeoutSeconds:      2,
+			CreateIfMissing:     true,
+			Persistent:          true,
+		}); err != nil {
+			t.Fatalf("RunInTerminal template %d: %v", templateID, err)
+		}
+		if registry.Lookup(key) == nil {
+			t.Fatalf("session for template %d should be alive", templateID)
+		}
+	}
+
+	otherKey := NewAgentKey(11, 12, 703, 92)
+	if _, err := registry.RunInTerminal(context.Background(), runtimecontext.ContainerTerminalExecInput{
+		UserID:              otherKey.UserID,
+		ProjectID:           otherKey.ProjectID,
+		AgentSessionID:      otherKey.AgentSessionID,
+		ContainerTemplateID: otherKey.TemplateID,
+		Command:             "echo other",
+		Wait:                true,
+		TimeoutSeconds:      2,
+		CreateIfMissing:     true,
+		Persistent:          true,
+	}); err != nil {
+		t.Fatalf("RunInTerminal other session: %v", err)
+	}
+	defer registry.CloseAgentTerminals(otherKey.AgentSessionID)
+
+	if closed := registry.CloseAgentTerminals(agentSessionID); closed != len(templates) {
+		t.Fatalf("CloseAgentTerminals closed %d, want %d", closed, len(templates))
+	}
+	for _, key := range keys {
+		if registry.Lookup(key) != nil {
+			t.Fatalf("session for template %d must be closed", key.TemplateID)
+		}
+	}
+	if registry.Lookup(otherKey) == nil {
+		t.Fatalf("other agent session terminal must not be closed")
+	}
+}
+
 func TestTerminalSessionRegistryCreateOnlyOnceUnderConcurrency(t *testing.T) {
 	opener := &fakeOpener{shell: newFakeShell()}
 	registry := newTestRegistry(opener)
@@ -717,6 +781,22 @@ func (s *fakeTerminalStore) FindAgentSession(_ context.Context, userID, projectI
 		}
 	}
 	return nil, nil
+}
+
+func (s *fakeTerminalStore) ListByAgentSession(_ context.Context, agentSessionID int64) ([]*types.AppSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if agentSessionID <= 0 {
+		return nil, nil
+	}
+	rows := make([]*types.AppSession, 0)
+	for _, rec := range s.rows {
+		if rec.AgentSessionID == agentSessionID {
+			cp := *rec
+			rows = append(rows, &cp)
+		}
+	}
+	return rows, nil
 }
 
 func (s *fakeTerminalStore) Create(_ context.Context, rec *types.AppSession) error {

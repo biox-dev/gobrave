@@ -26,7 +26,7 @@ func All(d Deps) []tool.Tool {
 		GetWeather(),
 		AskUserTool(),
 		AgentTool(d),
-		TerminalExec(d.Terminal),
+		TerminalExec(d.Terminal, d.SessionContainerTemplate),
 		UIAction(d.UIActions),
 		SaveMemory(d.MemorySaver),
 		// 会话：只允许更新当前会话（标题 / 资源类型，目标取自执行事实，不接受模型指定 session_id）。

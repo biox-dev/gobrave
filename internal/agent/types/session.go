@@ -36,6 +36,10 @@ type Session struct {
 	Username string `json:"username,omitempty" gorm:"-"`
 	Provider string `json:"provider" gorm:"column:provider;type:varchar(64)"`
 	Model    string `json:"model" gorm:"column:model;type:varchar(128)"`
+	// ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
+	// container_template_id 时使用它。创建会话时取 container.bash_container_template_id
+	// （未配置时回退 config.DefaultBashContainerTemplateID）。
+	ContainerTemplateID int64 `json:"container_template_id,string" gorm:"column:container_template_id;type:bigint"`
 	// CurrentTaskID 记录当前活跃轮次（running / waiting_permission）的任务 ID；
 	// 轮次正常结束时置空。failed 但仍有检查点（可续跑）的任务会保留该指针，
 	// 供前端刷新 / 切换会话时展示「Continue」并从 /agent/task/resume 恢复执行。

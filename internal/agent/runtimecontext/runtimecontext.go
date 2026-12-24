@@ -299,6 +299,12 @@ type ContainerTerminalRunner interface {
 	// 一次性会话（Persistent=false）若已无前端终端连接会被立即回收，
 	// 持久会话（Persistent=true）则保留，直到空闲 TTL 或显式关闭。
 	RunInTerminal(ctx context.Context, in ContainerTerminalExecInput) (ContainerTerminalExecResult, error)
+	// CloseAgentTerminals 关闭 agentSessionID 创建的全部容器终端（可能跨多个容器模板），
+	// 返回实际关闭的会话数量。
+	//
+	// terminal_exec 的容器生命周期与一次 Agent 请求绑定（与 container 模式 bash 一致）：
+	// 请求内创建的多个容器在请求结束时由 Provider 统一调用本方法回收。
+	CloseAgentTerminals(agentSessionID int64) int
 }
 
 // ContainerTerminalExecInput 是一次 terminal_exec 调用的入参。
@@ -329,8 +335,8 @@ type ContainerTerminalExecInput struct {
 	// CreateIfMissing 为 true 时允许自动创建终端会话（容器）。
 	CreateIfMissing bool
 	// Persistent 为 true 时把会话标记为持久：命令结束后不回收容器，
-	// 直到空闲 TTL 到期或用户显式关闭。false（默认）= 一次性会话，
-	// 命令结束后若没有前端终端连接则立即删除会话与容器。
+	// 直到 Agent 请求结束时由 CloseAgentTerminals 统一回收（或空闲 TTL / 用户关闭）。
+	// false（默认）= 一次性会话，命令结束后若没有前端终端连接则立即删除会话与容器。
 	Persistent bool
 }
 

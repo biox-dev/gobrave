@@ -316,8 +316,10 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		Plan:        in.Plan,
 		// 资源创建成功后把类型写入当前会话的 resources 列表。
 		SessionResources: in.Sessions,
-		Skills:           skillResolver,
-		SkillWriter:      skillWriter,
+		// terminal_exec 未指定 container_template_id 时回退到会话默认容器模板。
+		SessionContainerTemplate: newSessionContainerTemplateProvider(in.Sessions),
+		Skills:                   skillResolver,
+		SkillWriter:              skillWriter,
 		// Profile 写能力：修改当前 Profile 的系统提示词（update_profile_prompt）。
 		// 同时告知 Writer 启动时是否会覆盖内置提示词，使其能提醒用户「本次修改会在重启后被覆盖」。
 		ProfilePromptWriter: profilePromptWriter(in),
@@ -372,11 +374,19 @@ func profilePromptWriter(in agentToolDeps) runtimecontext.ProfilePromptWriter {
 // base_url / api_key 等 LLM 配置；用哪个 Agent（Provider）由 Profile.Provider 决定。
 // 工具注册表由 buildAgentTools 准备（同一份单例也供 /agent/tool/* 查询）。
 // sessions / messages 是会话与消息服务：供 custom Provider 为子 Agent 创建子会话并落库。
-func buildAgentClient(cfg *config.Config, registry *agentclient.Registry, tools *tool.Registry, sessions agentinterfaces.SessionService, messages agentinterfaces.MessageService) *agentclient.Client {
+func buildAgentClient(cfg *config.Config, registry *agentclient.Registry, tools *tool.Registry, sessions agentinterfaces.SessionService, messages agentinterfaces.MessageService, terminals runtimecontext.ContainerTerminalRunner) *agentclient.Client {
 	opts := agentclient.Options{
 		Tools:    tools,
 		Sessions: sessions,
 		Messages: messages,
+		// 一次 Agent 请求结束统一回收会话级资源：宿主机持久 shell + terminal_exec
+		// 在各容器模板上创建的容器终端（同一次执行可能创建多个）。
+		CleanupSession: func(sessionID int64) {
+			hostshell.CloseShell(sessionID)
+			if terminals != nil {
+				terminals.CloseAgentTerminals(sessionID)
+			}
+		},
 	}
 
 	// 模型提供商配置表按需实时生成：可视化配置页保存 agent 段后，内存中的 cfg 会被立即更新，

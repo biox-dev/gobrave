@@ -791,8 +791,8 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
 - 需要确认到底装到了哪里时，打印环境变量即可：`echo "$R_PACKAGE_DIR $PYTHON_PACKAGE_DIR $CONDA_PACKAGE_DIR"`，
   不要 `ls` / `find` 到处找或自己新建目录。
 - 同一命令内可用 `&&` 串联多个包，一次性装完，比多次调用 `terminal_exec` 快；
-  安装属于「一次性终端」，**不要为了装包传 `persistent=true`**，也不要在一条命令里 `export R_LIBS_USER=...`
-  之后指望下次调用还生效（默认 `persistent=false`，命令结束容器即销毁，`cd` / `export` 状态不保留）。
+  容器只在本次 Agent 执行期间保留（Agent 结束即关闭），不要在命令里手工改包目录，
+  也不要跨轮次指望 `cd` / `export` 状态保留。
 - 包目录是**容器内路径**（对应宿主项目目录下的 `package/R-<template_id>`、`package/python-<template_id>`、
   `package/conda-<template_id>`），节点运行时用同一个环境变量，所以装在这里脚本一定找得到；
   在宿主机器上直接操作这些目录没有意义，一切安装都在容器内用 `terminal_exec` 完成。
