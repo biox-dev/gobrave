@@ -20,6 +20,7 @@ type ExecInput struct {
 	Command        string `json:"command"`         // 要在终端里执行的 shell 命令
 	TimeoutSeconds int    `json:"timeout_seconds"` // 等待命令结束的超时（秒），可选，默认 300
 	Wait           *bool  `json:"wait"`            // 是否等待结束，默认 true
+	NotifyUI       bool   `json:"notify_ui"`       // 是否推送 terminal.exec 事件给前端（自动打开终端标签），默认 false
 }
 
 // ExecOutput 是 exec 工具返回给模型的结果。
@@ -61,6 +62,7 @@ func Exec(runner runtimecontext.ContainerTerminalRunner, templates ...sessionCon
 			"command":         tool.StringProperty("要在终端里执行的 shell 命令（可多行）。会以交互式 bash 的方式执行，保留 cd / export 等会话状态。"),
 			"timeout_seconds": tool.IntegerProperty("等待命令结束的超时（秒），可选，默认 300。超时返回 timed_out=true 与已产生的输出，命令仍在终端中继续运行。"),
 			"wait":            tool.BooleanProperty("是否等待命令结束，默认 true。false 时只投递命令并立即返回 accepted=true / running=true。"),
+			"notify_ui":       tool.BooleanProperty("是否在命令开始 / 结束时推送 terminal.exec 事件给前端（自动打开终端标签），可选，默认 false。"),
 		}, "command"),
 		func(ctx context.Context, in ExecInput) (ExecOutput, error) {
 			userID := tool.UserIDFrom(ctx)
@@ -111,6 +113,8 @@ func Exec(runner runtimecontext.ContainerTerminalRunner, templates ...sessionCon
 				// 终端不存在时总是自动创建（不再由模型指定）。
 				CreateIfMissing: true,
 				// 容器生命周期绑定一次 Agent 请求：请求内跨调用复用，结束时统一关闭。
+				// 是否推送 terminal.exec 事件给前端，由模型入参显式控制，默认 false。
+				NotifyUI:   in.NotifyUI,
 				Persistent: true,
 			})
 

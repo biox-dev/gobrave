@@ -51,6 +51,26 @@ func TestExecUsesSessionDefaultTemplate(t *testing.T) {
 	if !runner.last.Wait || !runner.last.CreateIfMissing {
 		t.Fatalf("defaults changed: wait=%v create_if_missing=%v", runner.last.Wait, runner.last.CreateIfMissing)
 	}
+	if runner.last.NotifyUI {
+		t.Fatalf("notify_ui should default to false")
+	}
+}
+
+func TestExecNotifyUIFromInput(t *testing.T) {
+	runner := &fakeTerminalRunner{}
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{
+		UserID:     7,
+		ProjectID:  9,
+		SessionID:  42,
+		WorkingDir: "/data/session/42",
+	})
+
+	if _, err := Exec(runner, fakeSessionContainerTemplateProvider{id: 555}).Execute(ctx, json.RawMessage(`{"command":"pwd","notify_ui":true}`)); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+	if !runner.last.NotifyUI {
+		t.Fatalf("NotifyUI should be true when notify_ui=true")
+	}
 }
 
 func TestExecRejectsRemovedContainerTemplateIDArgument(t *testing.T) {

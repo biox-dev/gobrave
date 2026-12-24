@@ -1465,6 +1465,7 @@ func (r *TerminalSessionRegistry) Execute(ctx context.Context, key TerminalSessi
 	}
 	sess.touch()
 
+	// TODO
 	if cmd.NotifyUI {
 		r.notifyExec(sess, cmd, "start", nil)
 	}
@@ -1568,13 +1569,13 @@ func (r *TerminalSessionRegistry) RunInTerminal(ctx context.Context, in runtimec
 	detach := sess.AttachObserver()
 	defer detach()
 
-	// 持久会话会通过 realtime 推送 terminal.exec 事件，让前端自动打开终端标签。
+	// 是否推送 terminal.exec 事件由调用方显式指定（in.NotifyUI）：true 时前端会自动打开终端标签。
 	result, err := r.Execute(ctx, sess.Key(), TerminalCommand{
 		Command:         in.Command,
 		Wait:            in.Wait,
 		Timeout:         time.Duration(in.TimeoutSeconds) * time.Second,
 		Source:          "agent",
-		NotifyUI:        in.Persistent,
+		NotifyUI:        in.NotifyUI,
 		CreateIfMissing: in.CreateIfMissing,
 		// 会话可能在本函数创建之后被回收，交给 Execute 兜底按同一规则创建。
 		Persistent: in.Persistent,

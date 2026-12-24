@@ -338,6 +338,9 @@ type ContainerTerminalExecInput struct {
 	// 直到 Agent 请求结束时由 CloseAgentTerminals 统一回收（或空闲 TTL / 用户关闭）。
 	// false（默认）= 一次性会话，命令结束后若没有前端终端连接则立即删除会话与容器。
 	Persistent bool
+	// NotifyUI 为 true 时在命令开始 / 结束时推送 terminal.exec 事件给前端
+	// （前端据此自动打开终端标签并展示输出）。默认 false：不主动通知 UI。
+	NotifyUI bool
 }
 
 // UIActionPusher 抽象「把一条 UI 动作推给当前用户的在线前端」的能力（ui_action）。
