@@ -15,10 +15,6 @@ func GetDefaultIOSchame() string {
     "outputs": [
 
     ],
-    "resources": {
-        "cpu": 4,
-        "memory": "6GB"
-    },
     "ui": {
         "icon": "scissors",
         "color": "green"

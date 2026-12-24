@@ -25,8 +25,9 @@ disable-render: true
 **用 `update_script`（`file=io_schema` + `content` 或 `old_string`/`new_string`）改 JSON 即可**，不需要重建 script 或分析节点：`build_analysis_node_params`
 与 `run_analysis_node` 每次执行都会重新读取最新的 `io_schema.json`。
 
-> 本技能只覆盖 `inputs`（表单输入）。`outputs` / `params` / `resources` / `ui` / `scatter` / `workflow`
+> 本技能只覆盖 `inputs`（表单输入）。`outputs` / `params` / `ui` / `scatter` / `workflow`
 > 等其余顶层键沿用 `analysis-script-authoring` 技能的约定，不要在这里发明新结构。
+> **不要在 io_schema 里写 `resources`**：运行资源由具体分析节点决定，写死容易误导。
 
 ---
 
@@ -46,15 +47,14 @@ disable-render: true
   "outputs": [
     { "name": "deg", "type": "file", "role": "TABLE" }
   ],
-  "params": [],
-  "resources": { "cpu": 4, "memory": "6GB" }
+  "params": []
 }
 ~~~
 
 - `inputs[]`：表单条目，`name` 必填且唯一（`Divider` 除外）。
 - `outputs[]`：产物声明（`name` / `type` / `role`），产物要能被下游 `FileSelect` 选到必须写
   `"role": "TABLE"`。
-- `params` 保持 `[]`；`resources` 保持默认即可。
+- `params` 保持 `[]`；**不要写 `resources`**（运行资源由具体分析节点决定）。
 
 ---
 

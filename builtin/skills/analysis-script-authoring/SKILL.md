@@ -238,8 +238,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   "outputs": [
     { "name": "tsv", "type": "file", "role": "TABLE" }
   ],
-  "params": [],
-  "resources": { "cpu": 4, "memory": "6GB" }
+  "params": []
 }
 ~~~
 
@@ -248,7 +247,8 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 - `outputs[]`：每个条目 `name` 必填，`type` 通常为 `file`（也支持 `dir` / `table`），
   `role` 是该产物在 `analysis_result` 中发布用的键，默认 `DEFAULT`；
   **表格类产物必须写 `role: "TABLE"`，下游 FileSelect 才选得到**。
-- `params` 一般保持 `[]`；`resources` 是运行资源，保持默认即可。
+- `params` 一般保持 `[]`；**不要写 `resources`**：运行资源（CPU / 内存）由具体分析节点按需指定，
+  io_schema 里写死容易误导。
 
 ### inputs 支持的组件类型
 

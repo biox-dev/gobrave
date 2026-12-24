@@ -25,19 +25,9 @@ const defaultIOSchemaJSON = `{
             "type": "file"
         }
     ],
-    "params": [],
-    "resources": {
-        "cpu": 4,
-        "memory": "6GB"
-    }
+    "params": []
 }
 `
-
-// defaultIOSchemaResourcesJSON 是新建脚本 io_schema 的默认 resources 段（与 GetDefaultIOSchame 一致）。
-const defaultIOSchemaResourcesJSON = `{
-    "cpu": 4,
-    "memory": "6GB"
-}`
 
 // buildIOSchemaJSON 把工具传入的 inputs / outputs 组装成完整的 io_schema.json 文本。
 //
@@ -71,10 +61,6 @@ func buildIOSchemaJSON(inputs, outputs []map[string]any) (string, error) {
 		schema["outputs"] = defaultSchema["outputs"]
 	}
 	schema["params"] = []any{}
-	var resources map[string]any
-	if err := json.Unmarshal([]byte(defaultIOSchemaResourcesJSON), &resources); err == nil {
-		schema["resources"] = resources
-	}
 
 	raw, err := json.MarshalIndent(schema, "", "    ")
 	if err != nil {
