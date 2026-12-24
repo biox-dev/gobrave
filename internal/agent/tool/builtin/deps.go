@@ -20,7 +20,7 @@ type Deps struct {
 	Runner runtimecontext.AnalysisNodeRunner
 	// AgentRunner 创建命令型分析节点（create_analysis_node_agent；只创建，不运行）。
 	AgentRunner runtimecontext.AgentAnalysisRunner
-	// Terminal 向用户的持久终端会话写入命令（terminal_exec）。
+	// Terminal 向用户的持久终端会话写入命令（exec）。
 	Terminal runtimecontext.ContainerTerminalRunner
 	// UIActions 向当前用户的在线前端推送 UI 动作（ui_action）。
 	UIActions runtimecontext.UIActionPusher
@@ -69,7 +69,7 @@ type Deps struct {
 	Plan planService
 	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
 	SessionResources sessionResourceTypeRecorder
-	// SessionContainerTemplate 读取当前会话默认的容器模板（terminal_exec 未指定模板时回退）。
+	// SessionContainerTemplate 读取当前会话默认的容器模板（exec 未指定模板时回退）。
 	SessionContainerTemplate sessionContainerTemplateProvider
 	// DatasetWriter 向数据集登记文件 / 批量导入目录
 	// （add_file_to_dataset / import_dataset_dir_files）。

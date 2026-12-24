@@ -78,7 +78,7 @@ DatasetSelect / FileSelect / 脚本使用（脚本索引读 prefix_path）
 
 ### 1.1 读表格并整理真实文件清单
 
-- 表格是 `@file:<id>` 时用 `get_file` 读；是本地路径时用 `terminal_exec` / `bash`
+- 表格是 `@file:<id>` 时用 `get_file` 读；是本地路径时用 `exec` / `bash`
   `head` / `column -s, -t` / `python -c` 等读，**先看表头再取列**，不要猜列名。
 - 找出「样本列 + 文件路径列」，典型形式：
   - 一列一个文件（`fastq` / `bam` / `vcf` 绝对路径）；
@@ -207,7 +207,7 @@ mkdir -p "$INDEX_DIR"
 - 不要嵌套成 `bowtie2_index/S-1-1/` 这种二级结构，也不要复用数据集里已有的公共索引目录
   （例如数据集里已有 `bowtie2_index/OCF-1-PACBIO-HIFI.*`，新基因组就另建
   `S-1-1-assembly.bowtie2/`，否则两者共用一个目录会让 DATABASE 记录的 `prefix` 互相覆盖）；
-- 索引体积大、耗时长：不要在一次 `terminal_exec` 里硬等，也不要在超时后重复启动建库。
+- 索引体积大、耗时长：不要在一次 `exec` 里硬等，也不要在超时后重复启动建库。
 
 ### 2.4 用 `create_analysis_node_agent` 建库（默认方式）
 
@@ -222,7 +222,7 @@ mkdir -p "$INDEX_DIR"
 3. 节点成功后，用 `bash` 把 `output/` 下的索引文件拷到 2.3 建的顶级索引目录
    （`cp -f <节点 output>/*.bt2 "$INDEX_DIR"/`），再用 `ls` 确认文件齐全
    （bowtie2 是 `.1.bt2/.2.bt2/.rev.1.bt2/.rev.2.bt2` 等，BWA 是 `.amb/.ann/.bwt/.pac/.sa`）；
-4. 用户明确要求手工执行，或已有现成建库脚本 / 节点时，才直接用 `terminal_exec` / `bash` 建库。
+4. 用户明确要求手工执行，或已有现成建库脚本 / 节点时，才直接用 `exec` / `bash` 建库。
 
 ### 2.5 导入为 DATABASE 并用 `list_file` 校验
 

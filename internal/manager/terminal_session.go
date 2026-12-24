@@ -1539,7 +1539,7 @@ func (r *TerminalSessionRegistry) Execute(ctx context.Context, key TerminalSessi
 //     持久会话则保留，等待空闲 TTL 或用户显式关闭。
 func (r *TerminalSessionRegistry) RunInTerminal(ctx context.Context, in runtimecontext.ContainerTerminalExecInput) (runtimecontext.ContainerTerminalExecResult, error) {
 	if in.AgentSessionID <= 0 {
-		return runtimecontext.ContainerTerminalExecResult{}, fmt.Errorf("terminal_exec: agent session id is required")
+		return runtimecontext.ContainerTerminalExecResult{}, fmt.Errorf("exec: agent session id is required")
 	}
 	key := NewAgentKey(in.UserID, in.ProjectID, in.ContainerTemplateID, in.AgentSessionID)
 

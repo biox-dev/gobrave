@@ -1,6 +1,6 @@
 ---
 name: analysis-script-authoring
-description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 terminal_exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_agent 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
+description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_agent 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
 ---
 
 ## 脚本创建与修改规范（总入口）
@@ -44,7 +44,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
    - **不得自行挑选默认模板 / 凭名称猜一个写进 create_script**：模板决定了镜像里有没有 `Rscript` /
      `python` / `conda`，选错会让后面所有依赖安装白做；
    - 拿到用户选定的 ID 后，把它作为 `create_script` 的 `container_template_id` 传入，
-     后续 `terminal_exec` 装包也用同一个 ID（见第六节）；
+     后续 `exec` 装包也用同一个 ID（见第六节）；
    - 用户已指定模板时不要重复提问，也不要再 `list_container_templates` 做确认。
 
 1) `create_script` → 只创建脚本，得到 `script_id` / `script_file_path` / `io_schema_path`
@@ -82,7 +82,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 5) **脚本依赖直接使用，报错后再安装（见第六节）**：脚本正文写好后**不要提前探测、不要提前安装**依赖，
    代码里直接按最简写法 `library(ggplot2)` / `import pandas` / 调 `bwa`，然后直接建节点运行：
    - 运行成功 → 说明依赖齐全，无需任何安装动作；
-   - 只有运行日志报错提示某个 R 包 / Python 包 / 生信软件不存在时，才用 `terminal_exec` 检查并尝试安装：
+   - 只有运行日志报错提示某个 R 包 / Python 包 / 生信软件不存在时，才用 `exec` 检查并尝试安装：
      先确认基础容器里有没有对应运行时（`Rscript` / `python` / `conda`），**有**才装到系统指定的包目录
      （`container_template_id` 就是脚本的 `container_template_id`）；**没有就停下来告知用户**，
      不要尝试安装运行时本身；
@@ -129,11 +129,11 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   不得自己填默认模板或猜一个 ID；这个 ID 同时决定第六节依赖安装的位置与运行时能力。
 - 任务未完成的标准只有一个：`run_analysis_node` 返回 success=true 且产物符合 io_schema outputs。
   不得在脚本尚未跑通时结束任务，也不得把「脚本已写好」「节点已创建」当作完成。
-- **安装依赖只用 `terminal_exec`、只装到系统指定的包目录**：R 包 / Python 包 / conda 生信软件的安装目录
+- **安装依赖只用 `exec`、只装到系统指定的包目录**：R 包 / Python 包 / conda 生信软件的安装目录
   已由系统通过环境变量指定并创建好，直接按第六节的命令安装，不传 `--library`、不改 `CONDA_ENVS_PATH` 之类目录参数。
 - **容器里没有运行时就不装**：`Rscript` / `python` / `conda` 命令不存在时不要用 apt / conda 自己装运行时
   （装进容器也会随容器重启丢失），直接告诉用户「基础容器里没有该工具」，由用户换模板或自行处理（见第六节）；
-  此时也不要继续盲调 `terminal_exec` 装包——工具不存在，装包命令只会报错。
+  此时也不要继续盲调 `exec` 装包——工具不存在，装包命令只会报错。
 - **先直接跑、报错再探测**：脚本依赖直接使用，不提前 `Rscript -e` / `import` 试探、不提前装包；
   只有运行报错提示包或软件不存在时，才用 `command -v Rscript python python3 conda` 一次看清运行时，
   再决定装哪种依赖、直接反馈还是停下；网络 / 系统库问题只重试一次，不自己换源改目录。
@@ -535,7 +535,7 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 
 - 读取 tsv / csv 时使用 tidyverse；代码只需简洁清楚。脚本要用的 R 包 / Python 包 / conda 生信软件
   **直接写 `library(...)` / `import ...` / 调用软件名即可**，不要提前探测或装包：
-  运行报错提示依赖不存在时，才按第六节「软件安装规范」用 `terminal_exec` 检查并安装
+  运行报错提示依赖不存在时，才按第六节「软件安装规范」用 `exec` 检查并安装
   （容器里没有 `Rscript` / `python` / `conda` 这类运行时就不要尝试安装，立刻告知用户）。
 - qmd 中打印表格需要使用 `knitr::kable()`。
 - 路径一律由参数拼出（`params$output_dir`、`params$<FileSelect>$path`），不硬编码路径 / 样本名 / 分组。
@@ -735,7 +735,7 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
 
 脚本时常需要基础容器里没有的包或软件（R 包、Python 包、`bwa` 这类生信软件）。
 **默认直接使用**：代码里正常写 `library(ggplot2)` / `import pandas` / 调 `bwa`，不提前探测、不提前安装；
-**只有运行报错提示某个包或软件不存在时**，才用 `terminal_exec` 在**脚本所属的容器模板**里检查并尝试安装，
+**只有运行报错提示某个包或软件不存在时**，才用 `exec` 在**脚本所属的容器模板**里检查并尝试安装，
 并且**只装到系统已经指定的目录**。按下面的决策顺序判断，不要跳步、不要自己找目录。
 
 ### 1. 决策顺序（严格按此顺序判断）
@@ -743,7 +743,7 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
 1. **直接使用，不提前探测 / 安装**：脚本与 README 按最简写法正常引用依赖，直接建节点运行；
    基础容器里缺什么，会在运行时以「不存在」的报错暴露出来。
 
-2. **只有运行报错提示依赖不存在时，才用 `terminal_exec` 检查并尝试安装**。典型报错：
+2. **只有运行报错提示依赖不存在时，才用 `exec` 检查并尝试安装**。典型报错：
    - R 包：`there is no package called 'ggplot2'` / `could not find function "xxx"`；
    - Python 包：`ModuleNotFoundError: No module named 'pandas'` / `ImportError: ...`；
    - 生信软件：`bwa: command not found` / `bwa: not found` / `exec: "bwa": executable file not found in $PATH`。
@@ -762,7 +762,7 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
      「该容器模板不存在脚本需要的 `Rscript` / `python` / `conda`，请换用安装了对应工具的容器模板，
      或自行在基础容器里安装」，然后停下来等用户处理，不要在容器里反复试错。
 
-4. **确认运行时存在后，才用 `terminal_exec` 安装到系统指定目录**（见第 2 小节命令）。
+4. **确认运行时存在后，才用 `exec` 安装到系统指定目录**（见第 2 小节命令）。
    `container_template_id` 就是脚本的 `container_template_id`（`get_script` / `list_project_scripts` /
    `create_analysis_node_script` 返回的那个；新建脚本时就是第 0.1 步用户通过
    `list_container_templates` + `ask_user` 选定的那个），**不要用其它模板 ID 去装包**，
@@ -790,12 +790,12 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
   自己改会让包装到运行时找不到的地方，节点依然报「没有这个包」。
 - 需要确认到底装到了哪里时，打印环境变量即可：`echo "$R_PACKAGE_DIR $PYTHON_PACKAGE_DIR $CONDA_PACKAGE_DIR"`，
   不要 `ls` / `find` 到处找或自己新建目录。
-- 同一命令内可用 `&&` 串联多个包，一次性装完，比多次调用 `terminal_exec` 快；
+- 同一命令内可用 `&&` 串联多个包，一次性装完，比多次调用 `exec` 快；
   容器只在本次 Agent 执行期间保留（Agent 结束即关闭），不要在命令里手工改包目录，
   也不要跨轮次指望 `cd` / `export` 状态保留。
 - 包目录是**容器内路径**（对应宿主项目目录下的 `package/R-<template_id>`、`package/python-<template_id>`、
   `package/conda-<template_id>`），节点运行时用同一个环境变量，所以装在这里脚本一定找得到；
-  在宿主机器上直接操作这些目录没有意义，一切安装都在容器内用 `terminal_exec` 完成。
+  在宿主机器上直接操作这些目录没有意义，一切安装都在容器内用 `exec` 完成。
 - 代码里**不要**写死包目录（不要 `library(某包, lib.loc="/xxx")`、`sys.path.append("/xxx")`），
   一律依赖运行时已注入的环境变量；生信软件同理，**脚本里不写死软件安装路径**
   （不要 `export PATH=/…/envs/prokka/bin:$PATH`、也不要 `/…/prokka/bin/prokka` 这种绝对路径），
@@ -856,7 +856,7 @@ R 包编译/安装失败、报错指向缺少系统库时（典型如 `libcurl`�
 
 ### 6. 安装完的验证
 
-装完后在同一次 `terminal_exec` 里顺手验证一次，确认包真的能被脚本找到：
+装完后在同一次 `exec` 里顺手验证一次，确认包真的能被脚本找到：
 
 ```bash
 Rscript -e 'library(ggplot2); cat("ok\n")'

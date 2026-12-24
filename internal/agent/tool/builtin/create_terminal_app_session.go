@@ -27,13 +27,13 @@ type CreateTerminalAppSessionInput struct {
 // 行为：
 //   - 创建一条持久的终端会话（SessionKind=terminal），创建时即拉起常驻容器并打开 shell；
 //   - 会话一旦建立即为持久会话：不会被一次性回收，只能由空闲 TTL 或用户显式关闭回收；
-//   - 只创建会话、不执行命令；需要执行命令时用 terminal_exec（bind 到同一模板）。
+//   - 只创建会话、不执行命令；需要执行命令时用 exec（bind 到同一模板）。
 //
 // 该工具会创建业务数据并拉起容器，因此声明 write 授权：上层在执行前会先走权限门禁。
 func CreateTerminalAppSession(creator runtimecontext.AppSessionCreator) tool.Tool {
 	return tool.NewFunc(
 		CreateTerminalAppSessionToolName,
-		"按容器模板创建一条终端应用会话（SessionKind=terminal）：立即拉起常驻容器并打开交互式 shell，返回 session_id。适用于「为用户准备一个可交互的终端 / 需要跨多次调用保留 cd / export / 已安装包等状态」的场景。只创建会话，不执行命令；要执行命令请接着调用 terminal_exec（同一 container_template_id）。会话为持久会话，用户可在前端接入该终端；不会被一次性回收，只能由空闲超时或用户显式关闭回收。用户与项目取自当前会话上下文，无需传入。",
+		"按容器模板创建一条终端应用会话（SessionKind=terminal）：立即拉起常驻容器并打开交互式 shell，返回 session_id。适用于「为用户准备一个可交互的终端 / 需要跨多次调用保留 cd / export / 已安装包等状态」的场景。只创建会话，不执行命令；要执行命令请接着调用 exec（同一 container_template_id）。会话为持久会话，用户可在前端接入该终端；不会被一次性回收，只能由空闲超时或用户显式关闭回收。用户与项目取自当前会话上下文，无需传入。",
 		tool.Schema("创建终端应用会话的入参", map[string]any{
 			"container_template_id": tool.StringProperty("可运行的容器模板 ID（必填，字符串以保精度）；可直接使用用户消息里的 @container:<id>（冒号后的 ID）。"),
 			"rows":                  tool.IntegerProperty("PTY 的初始行数（可选），为空时使用默认 24。"),
