@@ -43,8 +43,9 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
      `value` 写模板 ID（`definition_id`），必要时设 `allow_custom=true` 让用户补 ID；
    - **不得自行挑选默认模板 / 凭名称猜一个写进 create_script**：模板决定了镜像里有没有 `Rscript` /
      `python` / `conda`，选错会让后面所有依赖安装白做；
-   - 拿到用户选定的 ID 后，把它作为 `create_script` 的 `container_template_id` 传入，
-     后续 `exec` 装包也用同一个 ID（见第六节）；
+   - 拿到用户选定的 ID 后，把它作为 `create_script` 的 `container_template_id` 传入；
+     后续用 `exec` 装包前，先调用 `update_session` 把当前会话的 `container_template_id`
+     设为同一个 ID，再调用 `exec`（见第六节）；
    - 用户已指定模板时不要重复提问，也不要再 `list_container_templates` 做确认。
 
 1) `create_script` → 只创建脚本，得到 `script_id` / `script_file_path` / `io_schema_path`
@@ -736,7 +737,9 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
 脚本时常需要基础容器里没有的包或软件（R 包、Python 包、`bwa` 这类生信软件）。
 **默认直接使用**：代码里正常写 `library(ggplot2)` / `import pandas` / 调 `bwa`，不提前探测、不提前安装；
 **只有运行报错提示某个包或软件不存在时**，才用 `exec` 在**脚本所属的容器模板**里检查并尝试安装，
-并且**只装到系统已经指定的目录**。按下面的决策顺序判断，不要跳步、不要自己找目录。
+并且**只装到系统已经指定的目录**。`exec` 固定使用当前会话的默认容器模板，所以装包前先用
+`update_session`（`container_template_id`）把会话切到脚本所属模板，再调用 `exec`。
+按下面的决策顺序判断，不要跳步、不要自己找目录。
 
 ### 1. 决策顺序（严格按此顺序判断）
 
@@ -763,10 +766,11 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
      或自行在基础容器里安装」，然后停下来等用户处理，不要在容器里反复试错。
 
 4. **确认运行时存在后，才用 `exec` 安装到系统指定目录**（见第 2 小节命令）。
-   `container_template_id` 就是脚本的 `container_template_id`（`get_script` / `list_project_scripts` /
+   目标容器模板必须就是脚本的 `container_template_id`（`get_script` / `list_project_scripts` /
    `create_analysis_node_script` 返回的那个；新建脚本时就是第 0.1 步用户通过
-   `list_container_templates` + `ask_user` 选定的那个），**不要用其它模板 ID 去装包**，
-   否则包会装到别的容器目录，脚本依然找不到。
+   `list_container_templates` + `ask_user` 选定的那个）：先调用 `update_session` 把会话的
+   `container_template_id` 设为该模板，再调用 `exec`（`exec` 没有容器模板参数）。
+   **不要用其它模板 ID 去装包**，否则包会装到别的容器目录，脚本依然找不到。
 
 5. **安装失败先重试一次**：同一个命令重跑一次仍失败，立即把真实报错与控制台输出反馈给用户，
    让用户解决网络问题或自己装包；不要自行降级、换镜像源、改安装目录、切换版本继续折腾。

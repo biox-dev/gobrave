@@ -121,6 +121,15 @@ func (r *gormSessionStore) UpdateResources(ctx context.Context, id int64, resour
 		Exec("UPDATE agent_sessions SET resources = ? WHERE id = ?", string(raw), id).Error
 }
 
+// UpdateContainerTemplateID 更新会话默认容器模板。
+//
+// 只写 container_template_id 一列，避免整行 Save 覆盖并发变化的其它字段；
+// 不更新 updated_at，避免切换容器把会话顶到列表最前面。
+func (r *gormSessionStore) UpdateContainerTemplateID(ctx context.Context, id int64, containerTemplateID int64) error {
+	return r.db.WithContext(ctx).
+		Exec("UPDATE agent_sessions SET container_template_id = ? WHERE id = ?", containerTemplateID, id).Error
+}
+
 // AddResourceType 把资源类型追加到会话的 resources 列表（去重，保持首次出现顺序）。
 func (r *gormSessionStore) AddResourceType(ctx context.Context, id int64, resourceType agent.SessionResourceType) (bool, error) {
 	if id <= 0 || !resourceType.Valid() {

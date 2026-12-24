@@ -36,6 +36,11 @@ type SessionService interface {
 	// 只写 resources 一列，避免整行 Save 覆盖并发变化的其它字段；供 update_session
 	// 工具与「编辑会话结果」接口使用。
 	UpdateResources(ctx context.Context, id int64, resources []types.SessionResourceType) (types.Session, error)
+	// UpdateContainerTemplateID 更新会话默认容器模板，返回更新后的会话。
+	//
+	// 只写 container_template_id 一列，避免整行 Save 覆盖并发变化的其它字段；供
+	// update_session 工具使用（exec 依据该模板启动 / 复用终端容器）。
+	UpdateContainerTemplateID(ctx context.Context, id int64, containerTemplateID int64) (types.Session, error)
 	// AddResourceType 把资源类型追加到会话的 resources 列表（去重）。
 	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) error
 	Delete(ctx context.Context, id int64) error

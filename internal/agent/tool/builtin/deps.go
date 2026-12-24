@@ -45,7 +45,7 @@ type Deps struct {
 	AnalysisRunner runtimecontext.AnalysisRunner
 	// MemorySaver 保存用户长期记忆（save_memory）。
 	MemorySaver runtimecontext.MemorySaver
-	// SessionUpdater 更新当前会话的标题 / 资源类型（update_session）。
+	// SessionUpdater 更新当前会话的标题 / 资源类型 / 默认容器模板（update_session）。
 	SessionUpdater runtimecontext.SessionUpdater
 
 	// 以下为只读浏览能力，按资源拆成窄接口。
@@ -69,7 +69,7 @@ type Deps struct {
 	Plan planService
 	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
 	SessionResources sessionResourceTypeRecorder
-	// SessionContainerTemplate 读取当前会话默认的容器模板（exec 未指定模板时回退）。
+	// SessionContainerTemplate 读取当前会话默认的容器模板（exec 固定使用）。
 	SessionContainerTemplate sessionContainerTemplateProvider
 	// DatasetWriter 向数据集登记文件 / 批量导入目录
 	// （add_file_to_dataset / import_dataset_dir_files）。

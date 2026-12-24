@@ -15,12 +15,11 @@ const ExecToolName = "exec"
 // ExecInput 是 exec 工具的入参。
 //
 // ProjectID / UserID 取自执行事实（tool.ProjectIDFrom / tool.UserIDFrom）；
-// 未指定 container_template_id 时回退到会话的默认容器模板。
+// 使用的容器模板固定取当前会话的默认容器模板（ContainerTemplateID）。
 type ExecInput struct {
-	ContainerTemplateID string `json:"container_template_id"` // 容器模板 ID（可选，支持 "@container:<id>"；缺省用会话默认模板）
-	Command             string `json:"command"`               // 要在终端里执行的 shell 命令
-	TimeoutSeconds      int    `json:"timeout_seconds"`       // 等待命令结束的超时（秒），可选，默认 300
-	Wait                *bool  `json:"wait"`                  // 是否等待结束，默认 true
+	Command        string `json:"command"`         // 要在终端里执行的 shell 命令
+	TimeoutSeconds int    `json:"timeout_seconds"` // 等待命令结束的超时（秒），可选，默认 300
+	Wait           *bool  `json:"wait"`            // 是否等待结束，默认 true
 }
 
 // ExecOutput 是 exec 工具返回给模型的结果。
@@ -42,12 +41,12 @@ type ExecOutput struct {
 //
 // exec 写入用户的终端容器，命令输出会实时显示在前端 xterm 中。
 //
-// 容器生命周期与一次 Agent 请求绑定（对齐 container 模式 bash）：同一次 Agent 执行内，
-// 同一 container_template_id 的多次调用复用同一个容器与 PTY；Agent 结束时由 Provider
-// 统一调用 CloseAgentTerminals 关闭本次创建的全部容器（一次执行内可能指定多个模板）。
+// 使用的容器模板固定取当前会话的默认容器模板（ContainerTemplateID）：要在另一个容器里执行，
+// 先调用 update_session 更新 container_template_id，再调用 exec。
 //
-// container_template_id 可选：不传时使用会话默认的容器模板（创建会话时取
-// container.bash_container_template_id）。
+// 容器生命周期与一次 Agent 请求绑定（对齐 container 模式 bash）：同一次 Agent 执行内，
+// 同一容器模板的多次调用复用同一个容器与 PTY；Agent 结束时由 Provider
+// 统一调用 CloseAgentTerminals 关闭本次创建的全部容器。
 //
 // 该工具会向容器内写入命令，因此声明 execute 授权：与直接执行 shell 命令共用许可策略。
 func Exec(runner runtimecontext.ContainerTerminalRunner, templates ...sessionContainerTemplateProvider) tool.Tool {
@@ -57,12 +56,11 @@ func Exec(runner runtimecontext.ContainerTerminalRunner, templates ...sessionCon
 	}
 	return tool.NewFunc(
 		ExecToolName,
-		"向当前用户的容器模板终端写入命令并返回输出。用于在用户的终端容器里执行命令：命令会实时显示在前端终端中，用户能看到你执行了什么。默认会等待命令结束并返回退出码与输出尾部；设置 wait=false 只投递命令（适合长时间运行的任务，之后可用 wait=true 的空闲命令或再次调用查看结果）。若终端尚未打开，会自动创建终端。\n\n容器生命周期与 Agent 请求绑定（与 container 模式 bash 一致）：同一次 Agent 执行内，同一 container_template_id 的多次调用会复用同一个容器与 PTY（cd / export / 已安装的包等状态保留），Agent 结束时统一关闭本次创建的全部容器。若一次执行内使用不同的 container_template_id，会各自创建独立容器，结束时一并关闭。\n\ncontainer_template_id 可选：不传时使用当前会话默认的容器模板（会话创建时取 container.bash_container_template_id）；也可直接传入用户消息里的 @container:<id>。所属项目与用户取自当前会话上下文，无需传入。命令会在当前会话的工作目录下执行（与 bash 工具一致），无需自行 cd。",
+		"向当前用户的容器模板终端写入命令并返回输出。用于在用户的终端容器里执行命令：命令会实时显示在前端终端中，用户能看到你执行了什么。默认会等待命令结束并返回退出码与输出尾部；设置 wait=false 只投递命令（适合长时间运行的任务，之后可用 wait=true 的空闲命令或再次调用查看结果）。若终端尚未打开，会自动创建终端。\n\n容器模板固定使用当前会话的默认容器模板；要切换容器，先调用 update_session 更新 container_template_id，再调用 exec。\n\n容器生命周期与 Agent 请求绑定（与 container 模式 bash 一致）：同一次 Agent 执行内，同一容器模板的多次调用会复用同一个容器与 PTY（cd / export / 已安装的包等状态保留），Agent 结束时统一关闭本次创建的全部容器。所属项目与用户取自当前会话上下文，无需传入。命令会在当前会话的工作目录下执行（与 bash 工具一致），无需自行 cd。",
 		tool.Schema("在容器模板终端中执行命令的入参", map[string]any{
-			"container_template_id": tool.StringProperty("容器模板 ID（可选，字符串以保精度，必须是已存在的模板）；省略时使用当前会话默认的容器模板。可直接使用用户消息里的 @container:<id>（冒号后的 ID）。"),
-			"command":               tool.StringProperty("要在终端里执行的 shell 命令（可多行）。会以交互式 bash 的方式执行，保留 cd / export 等会话状态。"),
-			"timeout_seconds":       tool.IntegerProperty("等待命令结束的超时（秒），可选，默认 300。超时返回 timed_out=true 与已产生的输出，命令仍在终端中继续运行。"),
-			"wait":                  tool.BooleanProperty("是否等待命令结束，默认 true。false 时只投递命令并立即返回 accepted=true / running=true。"),
+			"command":         tool.StringProperty("要在终端里执行的 shell 命令（可多行）。会以交互式 bash 的方式执行，保留 cd / export 等会话状态。"),
+			"timeout_seconds": tool.IntegerProperty("等待命令结束的超时（秒），可选，默认 300。超时返回 timed_out=true 与已产生的输出，命令仍在终端中继续运行。"),
+			"wait":            tool.BooleanProperty("是否等待命令结束，默认 true。false 时只投递命令并立即返回 accepted=true / running=true。"),
 		}, "command"),
 		func(ctx context.Context, in ExecInput) (ExecOutput, error) {
 			userID := tool.UserIDFrom(ctx)
@@ -79,20 +77,14 @@ func Exec(runner runtimecontext.ContainerTerminalRunner, templates ...sessionCon
 				return ExecOutput{}, fmt.Errorf("exec: agent session id is required (terminal session is scoped by agent session)")
 			}
 
-			containerTemplateID, err := parseContainerTemplateID(in.ContainerTemplateID)
-			if err != nil {
-				return ExecOutput{}, fmt.Errorf("exec: %w", err)
+			// 容器模板固定取会话默认模板：需要切换容器时由模型先调用 update_session
+			// 更新 container_template_id，本次调用会实时读取到新值。
+			if templateProvider == nil {
+				return ExecOutput{}, fmt.Errorf("exec: container_template_id is required (no default container template in this session)")
 			}
-			if containerTemplateID <= 0 {
-				// 模型未指定模板时，回退到会话创建时写入的默认容器模板。
-				if templateProvider == nil {
-					return ExecOutput{}, fmt.Errorf("exec: container_template_id is required (no default container template in this session)")
-				}
-				resolved, resolveErr := templateProvider.SessionContainerTemplateID(ctx, agentSessionID)
-				if resolveErr != nil {
-					return ExecOutput{}, fmt.Errorf("exec: resolve session default container template: %w", resolveErr)
-				}
-				containerTemplateID = resolved
+			containerTemplateID, resolveErr := templateProvider.SessionContainerTemplateID(ctx, agentSessionID)
+			if resolveErr != nil {
+				return ExecOutput{}, fmt.Errorf("exec: resolve session default container template: %w", resolveErr)
 			}
 			if containerTemplateID <= 0 {
 				return ExecOutput{}, fmt.Errorf("exec: container_template_id is required (no default container template in this session)")

@@ -92,6 +92,8 @@ type SessionStore interface {
 	UpdateTitle(ctx context.Context, id int64, title string) error
 	// UpdateResources 整体替换会话的 resources 列表（只写 resources 一列，不整行覆盖）。
 	UpdateResources(ctx context.Context, id int64, resources []types.SessionResourceType) error
+	// UpdateContainerTemplateID 更新会话默认容器模板（只写 container_template_id 一列，不整行覆盖）。
+	UpdateContainerTemplateID(ctx context.Context, id int64, containerTemplateID int64) error
 	// AddResourceType 把资源类型追加到会话的 resources 列表；已存在时返回 false。
 	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) (bool, error)
 	Delete(ctx context.Context, id int64) error

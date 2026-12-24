@@ -274,6 +274,10 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		skillWriter = skill.NewWriter(in.Skills, in.SkillStore,
 			skill.WithOverwriteBuiltinSkills(config.ResolveOverwriteBuiltinSkills(in.Config)))
 	}
+	var sessionTemplateLookup containerTemplateLookup
+	if in.Browser != nil {
+		sessionTemplateLookup = in.Browser
+	}
 	builtinDeps := builtin.Deps{
 		Runner:            in.Runner,
 		AgentRunner:       in.AgentRunner,
@@ -287,7 +291,7 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		WorkflowCreator:   in.WorkflowCreator,
 		AnalysisRunner:    in.AnalysisRunner,
 		MemorySaver:       in.MemorySaver,
-		SessionUpdater:    newSessionUpdater(in.Sessions, in.UIActions),
+		SessionUpdater:    newSessionUpdater(in.Sessions, in.UIActions, sessionTemplateLookup),
 		ScriptBrowser:     in.Browser,
 		NodeBrowser:       in.Browser,
 		WorkflowBrowser:   in.Browser,
@@ -316,7 +320,7 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		Plan:        in.Plan,
 		// 资源创建成功后把类型写入当前会话的 resources 列表。
 		SessionResources: in.Sessions,
-		// terminal_exec 未指定 container_template_id 时回退到会话默认容器模板。
+		// exec 固定使用会话默认容器模板（切换容器先 update_session，再 exec）。
 		SessionContainerTemplate: newSessionContainerTemplateProvider(in.Sessions),
 		Skills:                   skillResolver,
 		SkillWriter:              skillWriter,

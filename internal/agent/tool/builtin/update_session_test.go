@@ -34,6 +34,10 @@ func (f *fakeSessionUpdater) UpdateSession(_ context.Context, sessionID, userID 
 		result.ResourcesUpdated = true
 		result.Resources = *params.Resources
 	}
+	if params.ContainerTemplateID != nil {
+		result.ContainerTemplateUpdated = true
+		result.ContainerTemplateID = *params.ContainerTemplateID
+	}
 	return result, nil
 }
 
@@ -159,7 +163,55 @@ func TestUpdateSessionRequiresAtLeastOneField(t *testing.T) {
 	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
 
 	if _, err := UpdateSession(u).Execute(ctx, json.RawMessage(`{}`)); err == nil {
-		t.Fatal("expected error when neither title nor resources is provided")
+		t.Fatal("expected error when neither title, resources nor container_template_id is provided")
+	}
+	if u.called {
+		t.Fatal("updater should not be called")
+	}
+}
+
+func TestUpdateSessionContainerTemplateID(t *testing.T) {
+	u := &fakeSessionUpdater{}
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
+
+	out, err := UpdateSession(u).Execute(ctx,
+		json.RawMessage(`{"container_template_id":"@container:777"}`))
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if u.gotParams.ContainerTemplateID == nil || *u.gotParams.ContainerTemplateID != 777 {
+		t.Fatalf("container_template_id = %v, want 777", u.gotParams.ContainerTemplateID)
+	}
+	if u.gotParams.Title != nil || u.gotParams.Resources != nil {
+		t.Fatalf("title / resources should stay untouched, got title=%v resources=%v", u.gotParams.Title, u.gotParams.Resources)
+	}
+	result, ok := out.(UpdateSessionOutput)
+	if !ok {
+		t.Fatalf("output type = %T", out)
+	}
+	if result.ContainerTemplateID != 777 {
+		t.Fatalf("output container_template_id = %d, want 777", result.ContainerTemplateID)
+	}
+}
+
+func TestUpdateSessionRejectsEmptyContainerTemplateID(t *testing.T) {
+	u := &fakeSessionUpdater{}
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
+
+	if _, err := UpdateSession(u).Execute(ctx, json.RawMessage(`{"container_template_id":"  "}`)); err == nil {
+		t.Fatal("expected error for empty container_template_id")
+	}
+	if u.called {
+		t.Fatal("updater should not be called")
+	}
+}
+
+func TestUpdateSessionRejectsInvalidContainerTemplateID(t *testing.T) {
+	u := &fakeSessionUpdater{}
+	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
+
+	if _, err := UpdateSession(u).Execute(ctx, json.RawMessage(`{"container_template_id":"abc"}`)); err == nil {
+		t.Fatal("expected error for invalid container_template_id")
 	}
 	if u.called {
 		t.Fatal("updater should not be called")

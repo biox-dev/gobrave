@@ -201,6 +201,25 @@ func (s *sessionService) UpdateResources(ctx context.Context, id int64, resource
 	return *session, nil
 }
 
+// UpdateContainerTemplateID 更新会话默认容器模板（只写 container_template_id 一列）。
+//
+// 会话后续的 exec 调用会读取该模板启动 / 复用终端容器，因此「切换容器」即先改这里、
+// 再调用 exec。
+func (s *sessionService) UpdateContainerTemplateID(ctx context.Context, id int64, containerTemplateID int64) (Session, error) {
+	if containerTemplateID <= 0 {
+		return Session{}, fmt.Errorf("container_template_id is required")
+	}
+	session, err := s.store.Get(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := s.store.UpdateContainerTemplateID(ctx, id, containerTemplateID); err != nil {
+		return Session{}, err
+	}
+	session.ContainerTemplateID = containerTemplateID
+	return *session, nil
+}
+
 // notifyResourcesChanged 推送 component.invoke(agent-session-resource)，让前端刷新会话结果面板。
 func (s *sessionService) notifyResourcesChanged(ctx context.Context, session Session) {
 	if s == nil || s.hub == nil || session.ID <= 0 || session.UserID <= 0 {

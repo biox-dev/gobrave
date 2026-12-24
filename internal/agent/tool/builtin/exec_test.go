@@ -53,7 +53,7 @@ func TestExecUsesSessionDefaultTemplate(t *testing.T) {
 	}
 }
 
-func TestExecExplicitTemplateOverridesSessionDefault(t *testing.T) {
+func TestExecRejectsRemovedContainerTemplateIDArgument(t *testing.T) {
 	runner := &fakeTerminalRunner{}
 	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{
 		UserID:    7,
@@ -61,11 +61,12 @@ func TestExecExplicitTemplateOverridesSessionDefault(t *testing.T) {
 		SessionID: 42,
 	})
 
+	// container_template_id 已不再是 exec 的参数；传入时会被忽略，仍然使用会话默认模板。
 	if _, err := Exec(runner, fakeSessionContainerTemplateProvider{id: 555}).Execute(ctx, json.RawMessage(`{"container_template_id":"@container:777","command":"pwd"}`)); err != nil {
 		t.Fatalf("exec: %v", err)
 	}
-	if runner.last.ContainerTemplateID != 777 {
-		t.Fatalf("ContainerTemplateID = %d, want explicit 777", runner.last.ContainerTemplateID)
+	if runner.last.ContainerTemplateID != 555 {
+		t.Fatalf("ContainerTemplateID = %d, want session default 555", runner.last.ContainerTemplateID)
 	}
 }
 
@@ -78,7 +79,7 @@ func TestExecRequiresTemplateWhenSessionHasNone(t *testing.T) {
 	})
 
 	if _, err := Exec(runner, fakeSessionContainerTemplateProvider{id: 0}).Execute(ctx, json.RawMessage(`{"command":"pwd"}`)); err == nil {
-		t.Fatalf("expected error when neither input nor session provides container_template_id")
+		t.Fatalf("expected error when session has no container_template_id")
 	}
 	if _, err := Exec(runner).Execute(ctx, json.RawMessage(`{"command":"pwd"}`)); err == nil {
 		t.Fatalf("expected error when no session template provider is configured")

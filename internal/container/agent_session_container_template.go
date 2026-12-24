@@ -18,7 +18,7 @@ func newSessionContainerTemplateProvider(sessions agentinterfaces.SessionService
 	return &sessionContainerTemplateProvider{sessions: sessions}
 }
 
-// SessionContainerTemplateID 返回会话默认的容器模板 ID（terminal_exec 未显式指定时的回退值）。
+// SessionContainerTemplateID 返回会话默认的容器模板 ID（exec 固定使用的模板）。
 func (p *sessionContainerTemplateProvider) SessionContainerTemplateID(ctx context.Context, sessionID int64) (int64, error) {
 	if sessionID <= 0 {
 		return 0, nil
