@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
+	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/nodebuild"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/types/interfaces"

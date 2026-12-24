@@ -138,9 +138,12 @@ README 里通常会写明：输入数据要求、参数表（键 / 类型 / 说�
 组织参数时必须遵守：
 
 - 键 = `io_schema` `inputs[].name`，**再叠加 README / 脚本里声明的未声明扁平键**
-  （如 `__gene_sig_type` / `__gene_sig_threshold` / `__gene_effect_threshold` / `analysis_name`）。
+  （如 `__gene_sig_type` / `__gene_sig_threshold` / `__gene_effect_threshold`）。
   这类复合控件落成的扁平键**不会**由 `gene: {sig_type: ...}` 对象自动展开，漏给会直接报
-  `argument is of length zero`；`analysis_name` 之类命名键不可为 null / 空串。
+  `argument is of length zero`。
+- `analysis_name` **不是** request_param 键：系统生成节点 `params.json` 时会自动注入
+  （独立脚本 = 节点名 `AnalysisNode.Name`，流程脚本 = 流程名 `AnalysisWorkflow.Name`），
+  不要写进 request_param；脚本可直接读 `params.analysis_name` 作产物文件名前缀（文件名建议把空格替换为 `_`）。
 - `FileSelect` 的 `file` 填 **`@file:<id>` 冒号后的文件 ID 字符串**（不是 path，path 由后端解析进
   `params.<name>.path`），对象形态见 `analysis-io-schema-spec`；
 - 数字 / 布尔用原生 JSON 类型，`BaseTextAreaNum` 用逗号分隔字符串；
@@ -176,7 +179,7 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 - `create_analysis_node_script` 只创建节点，不运行；建完调用 `run_analysis_node` 运行并返回 status / success / log。
   大文件可加大 `run_analysis_node` 的 `timeout_seconds`；需要后台执行时传 `async=true` 后用 `wait_task` / `get_task`。
 - 同一脚本多次比较：每次建独立节点、各给不同的 `name`（**必须带组名前缀**，如
-  `spleen_gene_count_SP_vs_SA_DEG` / `spleen_gene_count_SP_vs_BL_DEG`）与命名类参数（如 `analysis_name`），
+  `spleen_gene_count_SP_vs_SA_DEG` / `spleen_gene_count_SP_vs_BL_DEG`）；独立脚本的 `analysis_name` 自动等于节点 `name`，
   产物文件名互不覆盖；这些互不依赖的节点可以在同一轮并行发出。
 
 ### 5. 失败迭代
@@ -293,7 +296,8 @@ create_analysis_workflow(workflow_id, analysis_name, request_param)  →  run_an
 - `__` 前缀的隐藏扁平键（脚本声明但不在 io_schema 里）留在 `request_param` **顶层**透传，
   不要放进 `nodes`。
 - `analysis_name` **不是** `request_param` 的键：传给 `create_analysis_workflow` 的
-  `analysis_name`（编译期自动注入各节点 `params.analysis_name`）。
+  `analysis_name`；系统会自动把流程名称注入各脚本节点的 `params.analysis_name`
+  （脚本无需在 io_schema 声明它，可用作产物文件名前缀，文件名建议把空格替换为 `_`）。
 - 有 `initialValue` 且默认即可用的参数可省略，必填项与用户要改的阈值必须给；不确定取值时先按
   README 的默认值或 `ask_user` 确认，不要瞎猜。
 
@@ -374,6 +378,7 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
   `script_id` / 脚本名。
 - 把被边连接的输入（上游自动提供）也写进 `request_param`；把文件路径当成文件 ID 传给
   `FileSelect` / `DatasetSelect`；把 `analysis_name` 写进 `request_param` 而不是
-  `create_analysis_workflow` 的 `analysis_name`。
+  `create_analysis_workflow` 的 `analysis_name`（分析名由系统注入各节点 `params.analysis_name`，
+  脚本无需在 io_schema 声明该输入）。
 - 工作流运行失败后不去 `update_analysis_workflow` / `run_analysis_workflow` 迭代，
   而是反复 `create_analysis_workflow` 新建运行记录；或只创建不等到运行终态就收尾。

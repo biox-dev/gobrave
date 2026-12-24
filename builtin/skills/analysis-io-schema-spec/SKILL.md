@@ -252,6 +252,7 @@ disable-render: true
     "form_type": "FileSelect",
     "groups": ["feature", "control", "treatment"]
   },
+  "analysis_name": "本次分析名称",
   "output_dir": "/…/output",
   "project_dir": "/…/data/36",
   "node_cached_dir": "/…/cached"
@@ -262,8 +263,12 @@ disable-render: true
 
 - **文件路径在 `params$<name>$path`**，不是 `params$<name>`；
 - 列名在 `params$<name>$<别名>`（别名 = io_schema 的 `columns[i]`）；
-- 除 `inputs[].name` 之外，`params.json` 只有 `output_dir` / `project_dir` / `node_cached_dir`
-  这几个运行期公共键，其它顶层键（如 `analysis_name`）不会传给脚本，不要依赖。
+- 除 `inputs[].name` 之外，`params.json` 还包含系统自动注入的运行期公共键：
+  - `analysis_name`：独立脚本节点 = `AnalysisNode.Name`（创建节点时的 `name`），
+    流程脚本节点 = `AnalysisWorkflow.Name`（流程名称）；脚本无需在 `io_schema` 声明，也不要写进
+    `request_param`，可用作产物文件名前缀（文件名建议把空格替换为 `_`）；
+  - `output_dir` / `project_dir` / `node_cached_dir`：节点输出目录 / 项目目录 / 缓存目录。
+  其它顶层键不会传给脚本，不要依赖。
 
 `multiple: true` 且用户选了多个文件时，`params.<name>` 是**对象数组**（每个元素都有
 `path` / `file` / `form_type` 等键，`file` 是各自的文件 id）：

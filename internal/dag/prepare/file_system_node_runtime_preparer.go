@@ -297,7 +297,10 @@ fi
 //   - 分析节点：合并分析级参数与节点已解析的输入参数。
 func (p *FileSystemNodeRuntimePreparer) resolveBaseParams(ctx context.Context, node *types.AnalysisNode) (map[string]any, error) {
 	if node.AnalysisID == 0 {
-		return cloneAnyMapForNode(map[string]interface{}(node.ResolvedInputs)), nil
+		params := cloneAnyMapForNode(map[string]interface{}(node.ResolvedInputs))
+		// 独立脚本节点没有 analysis 行：analysis_name 取节点自身名称（AnalysisNode.Name）。
+		applyAnalysisNameDefault(params, node.Name)
+		return params, nil
 	}
 
 	if strings.TrimSpace(node.AnalysisNodeID) == "" {
@@ -393,8 +396,25 @@ func (p *FileSystemNodeRuntimePreparer) buildNodeParams(ctx context.Context, nod
 
 	// output_dir 是运行期公共参数，不依赖 formJson，始终注入。
 	merged["output_dir"] = node.OutputDirectory()
+	// analysis_name 是系统注入的运行期公共参数：流程脚本取流程名称（AnalysisWorkflow.Name），
+	// 脚本 io_schema 不需要声明该输入。
+	if analysis != nil {
+		applyAnalysisNameDefault(merged, analysis.Name)
+	}
 
 	return merged, nil
+}
+
+// applyAnalysisNameDefault 把流程 / 独立脚本的 analysis_name 注入节点运行期参数。
+// 脚本无需在 io_schema 中声明 analysis_name：独立脚本用 AnalysisNode.Name，
+// 流程脚本用 AnalysisWorkflow.Name。
+func applyAnalysisNameDefault(params map[string]any, name string) {
+	if params == nil {
+		return
+	}
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		params["analysis_name"] = trimmed
+	}
 }
 
 // scriptFormParamNames 读取脚本 GetScriptFormJSONByID 返回的 formJson，

@@ -319,11 +319,6 @@ func parseNodeRequestParam(ctx context.Context, parser NodeRequestParser, target
 // overwriteResolvedInputs 用解析结果按 key 覆盖 resolved_inputs。只覆盖目标节点声明的
 // 输入句柄，避免 analysisform.BuildParseAnalysisResult 顺带产生的 analysis_name / colors / groups 等
 // 非输入字段污染节点输入。
-//
-// analysis_name 额外保护：运行期重解析没有节点名（BuildParseAnalysisResult 传入
-// nodeName=""），会合成一个空的 "analysis_name"。当脚本恰好把 analysis_name 声明成
-// 输入句柄时，这个空值会覆盖编译器已算好的工作流级 analysis_name，导致下游节点产物
-// 前缀被置空（例如 _muscat_ds_all.tsv）。因此空串不覆盖已有值，保留编译期结果。
 func overwriteResolvedInputs(resolvedInputs map[string]any, target *types.AnalysisNode, parsed map[string]any) {
 	if len(parsed) == 0 || target == nil {
 		return
@@ -332,11 +327,6 @@ func overwriteResolvedInputs(resolvedInputs map[string]any, target *types.Analys
 	for key, value := range parsed {
 		if _, ok := declared[key]; !ok {
 			continue
-		}
-		if key == "analysis_name" {
-			if s, ok := value.(string); ok && strings.TrimSpace(s) == "" {
-				continue
-			}
 		}
 		resolvedInputs[key] = value
 	}

@@ -180,7 +180,11 @@ disable-render: true
 - `edges` 的 `targetHandle` 只在本节点脚本的 `io_schema.inputs` 内匹配，不同节点用
   相同句柄名（如都用 `r1`）同样互不影响；
 - 只有 `node_type = "input"` 的输入节点声明工作流级参数，不带节点作用域、全流程共享
-  顶层 `request_param.<input_name>`，不要写进 `nodes` 分组。
+  顶层 `request_param.<input_name>`，不要写进 `nodes` 分组；
+- **`params.analysis_name` 由系统自动注入**：生成节点 `params.json` 时，系统会把本次流程的名称
+  （`AnalysisWorkflow.Name`）写入每个脚本节点的 `analysis_name` 字段（独立运行脚本节点时取节点名
+  `AnalysisNode.Name`）。脚本不需要在 `io_schema.inputs` 声明 `analysis_name`，也不要写进
+  `request_param` / `nodes.<node_id>`；脚本可用它作产物文件名前缀，**文件名建议把空格替换为 `_`**。
 
 ---
 
@@ -468,7 +472,8 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 
 > 关键提醒：<最容易漏 / 放错层级的点，1-3 条；如：node_id 必须照抄 DAG；FileSelect 填文件 ID；
 > 哪些参数有默认值可以省略；`analysis_name` 不在 request_param 里，由
-> `create_analysis_workflow` 的 `analysis_name` 传入。>
+> `create_analysis_workflow` 的 `analysis_name` 传入（系统自动注入各脚本节点
+> `params.analysis_name`，脚本无需在 io_schema 声明它）。>
 
 ## 四、输出产物
 
@@ -536,8 +541,9 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
    必须留在 `request_param` 顶层（后端原样透传），在参数表里单独列出并注明「顶层键，
    不要放进 nodes」。
 7. **analysis_name 不写进 request_param**：工作流运行的分析名由
-   `create_analysis_workflow` 的 `analysis_name` 参数传入（编译期注入各节点
-   `params.analysis_name`）；节点自己声明的 `analysis_name` 输入若存在，按普通节点级参数处理。
+   `create_analysis_workflow` 的 `analysis_name` 参数传入；系统生成节点 `params.json` 时会自动把它
+   注入每个脚本节点的 `params.analysis_name`（脚本无需在 io_schema 声明该输入，也不要写进
+   `request_param` / `nodes.<node_id>`）。脚本可用它作产物文件名前缀，文件名建议把空格替换为 `_`。
 8. **参数表按「工作流级 / 节点级」两张表分开列**：节点级表要写清 `node_id` 与完整键路径
    （`nodes.<node_id>.<input_name>`），方便 agent 直接映射，不靠猜。
 9. **不写死某次数据的样本名 / 文件 ID 作为唯一取值**：示例给真实形式便于复制，但参数表

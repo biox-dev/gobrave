@@ -70,13 +70,16 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 3) **先摸清脚本真正读哪些参数键**（写脚本 / 建节点之前，一次读取代替后面反复试错）：
    - 用 `get_script`（`files=["script_file"]`）直接拿到脚本正文，检查 `params$`（qmd / R）或 `params[`（python）的读取键；
    - 脚本实际读取的键才是 params.json 必须提供的键。io_schema 的 inputs 只负责表单渲染，
-     既有脚本常常还读 `params$analysis_name` 这类 **io_schema 未声明的扁平键**；
-   - 这些未声明键**同样要写进 request_param**（后端把它们当未知键原样透传进 params.json，只给 warning），
-     不要等脚本报 `argument is of length zero` 才发现键缺失。
+     既有脚本可能还读 `params$analysis_name` 这类 **io_schema 未声明的扁平键**；
+   - 其中 `analysis_name` **由系统自动注入**（独立脚本 = 节点名 `AnalysisNode.Name`，流程脚本 = 流程名 `AnalysisWorkflow.Name`），
+     **不要写进 io_schema 或 request_param**；其余未声明键**同样要写进 request_param**
+     （后端把它们当未知键原样透传进 params.json，只给 warning），不要等脚本报 `argument is of length zero` 才发现键缺失。
 
 4) **写脚本主体**：用 `update_script`（`file=script_file` + `content` 整体覆盖，或 `old_string` / `new_string` 局部替换）写入脚本文件，无需再走 write / bash：
    - 从 params.json 读取输入，键名以第 3 步读到的结果为准（io_schema 声明的名字必须对得上）；
    - 产物写入 params.json 中的 `output_dir`，命名与 io_schema outputs 对应；
+     需要按本次分析名命名时可用系统自动注入的 `params$analysis_name` 作前缀，**文件名建议把空格替换为 `_`**
+     （如 R: `gsub("\\s+", "_", params$analysis_name)`、Python: `re.sub(r"\\s+", "_", analysis_name)`）；
    - 不要硬编码路径、样本名或分组，一律通过参数传入；
    - 具体写法见第四节「脚本代码怎么写」。
 
@@ -387,6 +390,30 @@ exp <- read.delim(exp_path, check.names = FALSE)
 > 这份键清单**不是只给自己用**：脚本创建 / 修改完成后，要把同一份清单写成 README.md 的参数表与
 > 可复制示例（见第三节），后续 agent 才会按正确键名组织 request_param。
 
+### 系统自动注入的 params.json 字段（不要写进 io_schema / request_param）
+
+系统在生成节点 `params.json` 时会自动加入以下运行期公共字段，脚本直接读取即可，**不要**在 `io_schema.json`
+声明同名输入，也不要写进 `request_param` 或 README 的参数示例：
+
+| 字段 | 取值 | 用途 |
+| --- | --- | --- |
+| `analysis_name` | 独立脚本节点 = `AnalysisNode.Name`（创建节点时的 `name`）；流程脚本节点 = `AnalysisWorkflow.Name`（流程名称） | 本次分析名称，可用作产物文件名前缀 |
+| `output_dir` | 节点输出目录 | 产物写入位置 |
+| `project_dir` | 项目目录 | 只读定位项目数据 |
+| `node_cached_dir` | 节点缓存目录 | 中间文件缓存 |
+
+`analysis_name` 取的是节点 / 流程名称，可能包含空格或中文。**生成产物文件名时建议去掉空格**
+（替换成 `_`），避免空格带来的路径 / 引用问题：
+
+~~~r
+name <- gsub("\\s+", "_", params$analysis_name)
+~~~
+
+~~~python
+import re
+name = re.sub(r"\s+", "_", analysis_name)
+~~~
+
 ---
 
 ## 三、README.md：request_param 规范
@@ -437,7 +464,6 @@ gene_id   SP1    SP2   ...  gene_name  ...
 | `count.file` | 字符串 | 表达矩阵的**文件 ID**（不是路径），填 `@file:<id>` 冒号后的数字；脚本从 `params$count$path` 读路径。 |
 | `count.feature` | 字符串 | count 表里作为基因标识的真实列名（如 `gene_id` / `gene_name`）。 |
 | `count.control` | 字符串数组 | 对照组样本名，必须是 count 表里的真实列名。 |
-| `analysis_name` | 字符串 | 产物文件名前缀。**不可为 null / 空串**。 |
 
 ### 参数示例（可直接复制运行）
 
@@ -450,10 +476,13 @@ gene_id   SP1    SP2   ...  gene_name  ...
     "treatment": ["CF1", "CF2", "CF3"]
   },
   "gene_sig_type": "padj",
-  "gene_sig_threshold": 0.05,
-  "analysis_name": "CF_vs_SA"
+  "gene_sig_threshold": 0.05
 }
 ```
+
+> 说明：`analysis_name` 由系统自动注入 `params.json`（独立脚本 = 节点名 `AnalysisNode.Name`，
+> 流程脚本 = 流程名 `AnalysisWorkflow.Name`），**不是** request_param 参数；脚本可用
+> `params$analysis_name` 作产物文件名前缀，并建议把空格替换为 `_`。
 
 > 关键提醒：<列出最容易漏的扁平键 / 不可为空参数 / 类型坑，一段话或三条以内。>
 
@@ -482,7 +511,7 @@ create_analysis_node_script(
 run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 ```
 
-同一套数据做多组比较时，对每个比较各建一个节点、各给一个 `analysis_name`，产物文件名互不覆盖。
+同一套数据做多组比较时，对每个比较各建一个节点并取不同的节点 `name`（独立脚本的 `analysis_name` 自动等于节点 `name`），产物文件名互不覆盖。
 
 ## 五、注意事项
 
@@ -495,7 +524,8 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 参数示例是 README 里最重要的一段，必须按以下规则写，示例要能被直接复制：
 
 1. **键名 = io_schema `inputs[].name`**，再叠加脚本实际读取但 io_schema 未声明的扁平键
-   （如 `gene_sig_type` / `analysis_name`），一个都不要漏；`Divider` 不产生参数，不要写进示例。
+   （如 `gene_sig_type`），一个都不要漏；`Divider` 不产生参数，不要写进示例。
+   **`analysis_name` 由系统自动注入 `params.json`，不要写进 request_param 或示例。**
 2. **示例必须是完整的一份**：所有必填项都给真实值，不要写 `<待填>` 之类占位符；
    可选输入（如 `anno`）在说明里写「不提供则如何」，在示例里可以整段省略。
 3. **FileSelect 输入写对象**，`file` 填文件 ID 字符串，其余键为列名：
@@ -510,7 +540,8 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
    `BaseSwitch` 给布尔、`BaseTextAreaNum` 给逗号分隔字符串、`BaseSelect` 填 `value` 而非 `label`。
 5. **样本 / 分组类参数要在示例里给出真实列名形式**（如 `["SA1","SA2","SA3"]`），
    并在参数表说明「必须是输入表里的真实列名，区分大小写与空格」。
-6. **命名类参数（如 `analysis_name`）必须写明非空要求与产物命名影响**：留空会导致产物文件名为空而报错。
+6. **`analysis_name` 是系统自动注入的运行期字段**：在注意事项里说明产物文件名使用 `params$analysis_name`
+   作前缀、并建议去除空格；不要把它当 request_param 参数写进参数表 / 示例。其它命名类参数仍要写明非空要求。
 7. **参数表逐行对应 io_schema**：类型一列写「字符串 / 数字 / 布尔 / 字符串数组 / 对象（FileSelect）」，
    说明里写清默认值、取值范围、与表单 label 的对应关系（方便人类用户按表单填写）。
 8. **不要在 README 里写死某次分析的样本名 / 文件 ID 作为唯一取值**：示例可以给真实值便于复制，
