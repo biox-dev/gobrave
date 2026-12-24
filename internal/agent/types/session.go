@@ -40,6 +40,11 @@ type Session struct {
 	// container_template_id 时使用它。创建会话时取 container.bash_container_template_id
 	// （未配置时回退 config.DefaultBashContainerTemplateID）。
 	ContainerTemplateID int64 `json:"container_template_id,string" gorm:"column:container_template_id;type:bigint"`
+	// ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名
+	// （go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。
+	// 它不是数据库列：由会话详情（GetSession）按 ContainerTemplateID 实时回填，供前端
+	// header 展示；模板已删除或查询失败时为空串（不阻塞详情返回）。
+	ContainerTemplateName string `json:"container_template_name,omitempty" gorm:"-"`
 	// CurrentTaskID 记录当前活跃轮次（running / waiting_permission）的任务 ID；
 	// 轮次正常结束时置空。failed 但仍有检查点（可续跑）的任务会保留该指针，
 	// 供前端刷新 / 切换会话时展示「Continue」并从 /agent/task/resume 恢复执行。

@@ -1386,6 +1386,69 @@ func (h *AgentHandler) UpdateSessionResources(c *gin.Context) {
 	c.JSON(http.StatusOK, updated)
 }
 
+// sessionContainerTemplateRequest 是「修改会话默认容器模板」接口的请求体。
+type sessionContainerTemplateRequest struct {
+	ID                  string `json:"id" binding:"required"`
+	ContainerTemplateID string `json:"container_template_id" binding:"required"`
+}
+
+// UpdateSessionContainerTemplate godoc
+// @Summary      修改会话默认容器模板
+// @Description  更新会话默认使用的容器模板（container_template_id）；只写该列，模板必须存在。
+// @Description  会话按项目共享，项目成员均可修改；返回更新后的会话（含 container_template_name）。
+// @Tags         Agent
+// @Accept       json
+// @Produce      json
+// @Param        request  body      handler.sessionContainerTemplateRequest  true  "会话 ID 与容器模板 ID"
+// @Success      200      {object}  agenttypes.Session
+// @Failure      400      {object}  errors.AppError
+// @Failure      401      {object}  errors.AppError
+// @Failure      403      {object}  errors.AppError
+// @Failure      404      {object}  errors.AppError
+// @Security     Bearer
+// @Router       /agent/session/container-template [post]
+func (h *AgentHandler) UpdateSessionContainerTemplate(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+
+	var req sessionContainerTemplateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(errors.NewValidationError("invalid request body").WithDetails(err.Error()))
+		return
+	}
+
+	id, err := parseAgentID(req.ID)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid id").WithDetails(err.Error()))
+		return
+	}
+	containerTemplateID, err := parseAgentID(req.ContainerTemplateID)
+	if err != nil || containerTemplateID <= 0 {
+		c.Error(errors.NewValidationError("invalid container_template_id"))
+		return
+	}
+
+	// 与会话详情一致：非项目成员返回 403。
+	sess, err := h.chat.GetSessionMeta(c.Request.Context(), id)
+	if err != nil {
+		handleAgentError(c, err, "failed to get session meta")
+		return
+	}
+	if err := ensureProjectAccessible(c.Request.Context(), h.projects, sess.ProjectID, userID); err != nil {
+		c.Error(err)
+		return
+	}
+
+	updated, err := h.chat.UpdateSessionContainerTemplate(c.Request.Context(), id, containerTemplateID)
+	if err != nil {
+		handleAgentError(c, err, "failed to update session container template")
+		return
+	}
+	c.JSON(http.StatusOK, updated)
+}
+
 // sessionForkRequest 是 fork 会话的请求体。
 type sessionForkRequest struct {
 	ID    string `json:"id" binding:"required"` // 源会话 ID
@@ -2308,6 +2371,8 @@ func handleAgentError(c *gin.Context, err error, internalMsg string) {
 		stderrs.Is(err, agenttypes.ErrSessionBusy),
 		stderrs.Is(err, agentservice.ErrTurnRunning):
 		c.Error(errors.NewConflictError(err.Error()))
+	case stderrs.Is(err, agentservice.ErrContainerTemplateNotFound):
+		c.Error(errors.NewValidationError("container template not found").WithDetails(err.Error()))
 	default:
 		c.Error(errors.NewInternalServerError(internalMsg).WithDetails(err.Error()))
 	}

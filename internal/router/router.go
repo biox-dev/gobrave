@@ -465,6 +465,8 @@ func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler) {
 	r.GET("/agent/session/meta", handler.GetSessionMeta)
 	// 编辑会话结果：整体替换 Session.Resources（空数组表示清空）。
 	r.POST("/agent/session/resources", handler.UpdateSessionResources)
+	// 修改会话默认容器模板：只写 container_template_id 一列。
+	r.POST("/agent/session/container-template", handler.UpdateSessionContainerTemplate)
 	r.POST("/agent/session/fork", handler.ForkSession)
 	r.POST("/agent/session/delete", handler.DeleteSession)
 	// 会话实时流订阅：进入会话页时订阅、离开时退订（项目内成员均可订阅）。

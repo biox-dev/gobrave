@@ -359,7 +359,7 @@ func TestRecoverInvokesTaskFinishedHandler(t *testing.T) {
 
 	svc := newServiceOnDB(t, db)
 	// 关键：ChatService 在 Recover 之前构造，注册任务终态回调。
-	agentservice.NewChatService(svc, sessions, messages, nil)
+	agentservice.NewChatService(svc, sessions, messages, nil, nil)
 
 	task := agenttypes.NewTask(agenttypes.Request{Provider: agenttypes.ProviderMock}, agenttypes.TaskFacts{SessionID: sess.ID})
 	task.SessionID = sess.ID
@@ -415,7 +415,7 @@ func TestCancelKeepsTaskResumable(t *testing.T) {
 	sessions := agentservice.NewSessionService(agentrepository.NewGormSessionStore(db))
 	messages := agentservice.NewMessageService(agentrepository.NewGormMessageStore(db))
 	svc := newServiceOnDB(t, db, provider)
-	agentservice.NewChatService(svc, sessions, messages, nil)
+	agentservice.NewChatService(svc, sessions, messages, nil, nil)
 
 	sess := newResumeSession(t, sessions)
 	task := agenttypes.NewTask(agenttypes.Request{

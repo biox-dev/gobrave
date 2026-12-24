@@ -324,6 +324,19 @@ definitions:
         description: Valid is true if Time is not NULL
         type: boolean
     type: object
+  handler.AnalysisNodeCacheResponse:
+    properties:
+      analysis_node_id:
+        type: string
+      cached:
+        type: boolean
+      io_schema_md5:
+        type: string
+      params_md5:
+        type: string
+      script_md5:
+        type: string
+    type: object
   handler.AnalysisNodeCommandResponse:
     properties:
       analysis_node_id:
@@ -334,6 +347,61 @@ definitions:
         type: string
       exists:
         description: Exists 为 false 表示 run.sh 尚未生成（节点还没被 prepare 过）。
+        type: boolean
+    type: object
+  handler.AnalysisNodeFingerprintListItem:
+    properties:
+      analysis_node_id:
+        type: string
+      computed_io_schema_md5:
+        type: string
+      computed_params_md5:
+        type: string
+      computed_script_md5:
+        type: string
+      db_io_schema_md5:
+        type: string
+      db_params_md5:
+        type: string
+      db_script_md5:
+        type: string
+      error:
+        description: Error 表示该节点指纹计算失败；单个节点失败不影响其余节点返回。
+        type: string
+      io_schema_changed:
+        type: boolean
+      name:
+        type: string
+      node_id:
+        type: string
+      params_changed:
+        type: boolean
+      script_changed:
+        type: boolean
+      status:
+        type: string
+    type: object
+  handler.AnalysisNodeFingerprintResponse:
+    properties:
+      analysis_node_id:
+        type: string
+      computed_io_schema_md5:
+        type: string
+      computed_params_md5:
+        type: string
+      computed_script_md5:
+        type: string
+      db_io_schema_md5:
+        type: string
+      db_params_md5:
+        type: string
+      db_script_md5:
+        type: string
+      io_schema_changed:
+        type: boolean
+      params_changed:
+        type: boolean
+      script_changed:
         type: boolean
     type: object
   handler.AnalysisNodeScriptFileResponse:
@@ -351,6 +419,32 @@ definitions:
       script_path:
         description: ScriptPath 是节点脚本文件的绝对路径（<Dir>/main.sh | main.R | main.py）。
         type: string
+    type: object
+  handler.AnalysisNodesCacheResponse:
+    properties:
+      analysis_id:
+        type: string
+      cached:
+        type: boolean
+      nodes:
+        items:
+          $ref: '#/definitions/handler.AnalysisNodeCacheResponse'
+        type: array
+      total:
+        type: integer
+      updated:
+        type: integer
+    type: object
+  handler.AnalysisNodesFingerprintResponse:
+    properties:
+      analysis_id:
+        type: string
+      list:
+        items:
+          $ref: '#/definitions/handler.AnalysisNodeFingerprintListItem'
+        type: array
+      total:
+        type: integer
     type: object
   handler.ContainerTerminalSessionCreateRequest:
     properties:
@@ -387,8 +481,6 @@ definitions:
       formJson:
         items: {}
         type: array
-      is_report:
-        type: boolean
       name:
         description: Name 是节点自身的名称（analysis_nodes.node_name）。
         type: string
@@ -413,13 +505,14 @@ definitions:
       formJson:
         items: {}
         type: array
-      is_report:
-        type: boolean
       name:
         type: string
       request_param:
         additionalProperties: true
         type: object
+      scheduler_mode:
+        description: SchedulerMode 是持久化的 analysis.scheduler_mode，用于前端回填当前调度器。
+        type: string
       status:
         type: string
       workflow_id:
@@ -1352,8 +1445,6 @@ definitions:
         items:
           type: integer
         type: array
-      is_report:
-        type: boolean
       job_status:
         type: string
       project_id:
@@ -1810,6 +1901,16 @@ definitions:
         description: WorkflowID 是 workflow 表主键（int64），兼容 JSON 字符串（"123"）与数字（123）两种写法。
         type: integer
     type: object
+  handler.sessionContainerTemplateRequest:
+    properties:
+      container_template_id:
+        type: string
+      id:
+        type: string
+    required:
+    - container_template_id
+    - id
+    type: object
   handler.sessionForkRequest:
     properties:
       copy_files:
@@ -1887,6 +1988,14 @@ definitions:
         type: string
     required:
     - session_id
+    type: object
+  handler.setAnalysisNodeCacheRequest:
+    properties:
+      cache:
+        description: |-
+          Cache 为 true 时用当前渲染结果更新 script_md5 / params_md5 / io_schema_md5；
+          为 false 时清空三个摘要，使节点缓存失效。
+        type: boolean
     type: object
   handler.skillSaveRequest:
     properties:
@@ -2241,6 +2350,20 @@ definitions:
 
           不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时
           该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
+      container_template_id:
+        description: |-
+          ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
+          container_template_id 时使用它。创建会话时取 container.bash_container_template_id
+          （未配置时回退 config.DefaultBashContainerTemplateID）。
+        example: "0"
+        type: string
+      container_template_name:
+        description: |-
+          ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名
+          （go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。
+          它不是数据库列：由会话详情（GetSession）按 ContainerTemplateID 实时回填，供前端
+          header 展示；模板已删除或查询失败时为空串（不阻塞详情返回）。
+        type: string
       created_at:
         type: string
       current_task_id:
@@ -2533,8 +2656,6 @@ definitions:
         type: string
       cache_hit:
         type: boolean
-      command_md5:
-        type: string
       container_template_id:
         description: |-
           ContainerTemplateID 是节点级容器模板（go_container_template_definition 主键）。
@@ -2557,15 +2678,13 @@ definitions:
       duration_seconds:
         description: |-
           DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：
-          有容器起止时间时优先取容器真实运行时长，否则取 started_at -> finished_at。
-          未运行/未结束以及历史数据为 0。
+          只取容器实例的 started_at -> finished_at（真实运行时长），
+          没有容器实例或起止时间时记为 0。
         type: integer
       error_message:
         type: string
       exit_code:
         type: integer
-      finished_at:
-        type: string
       gpu:
         type: integer
       id:
@@ -2579,6 +2698,8 @@ definitions:
         type: array
       inputs_patterns:
         $ref: '#/definitions/types.JSONMap'
+      io_schema_md5:
+        type: string
       language:
         allOf:
         - $ref: '#/definitions/types.ScriptLanguage'
@@ -2625,6 +2746,8 @@ definitions:
         description: ScriptID       string `json:"script_id" gorm:"column:script_id;type:varchar(255)"`
         example: "0"
         type: string
+      script_md5:
+        type: string
       script_name:
         description: |-
           ScriptName 不是 analysis_nodes 的列，而是按 ScriptID join pipeline_components
@@ -2635,16 +2758,38 @@ definitions:
         description: SessionID 是创建该分析节点的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
-      started_at:
-        type: string
       status:
-        type: string
+        $ref: '#/definitions/types.AnalysisNodeStatus'
       updated_at:
         type: string
       upstream_ids:
         items: {}
         type: array
     type: object
+  types.AnalysisNodeStatus:
+    enum:
+    - pending
+    - ready
+    - submitted
+    - running
+    - stopping
+    - stopped
+    - done
+    - failed
+    - cached
+    - skipped
+    type: string
+    x-enum-varnames:
+    - AnalysisNodeStatusPending
+    - AnalysisNodeStatusReady
+    - AnalysisNodeStatusSubmitted
+    - AnalysisNodeStatusRunning
+    - AnalysisNodeStatusStopping
+    - AnalysisNodeStatusStopped
+    - AnalysisNodeStatusDone
+    - AnalysisNodeStatusFailed
+    - AnalysisNodeStatusCached
+    - AnalysisNodeStatusSkipped
   types.AnalysisQuey:
     properties:
       analysis_id:
@@ -2660,8 +2805,6 @@ definitions:
         items:
           type: integer
         type: array
-      is_report:
-        type: boolean
       job_status:
         type: string
       project_id:
@@ -3781,9 +3924,6 @@ definitions:
         description: SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
-      store_id:
-        example: "0"
-        type: string
       tags:
         description: IOSchema            string `json:"io_schema" gorm:"column:io_schema;type:longtext"`
         type: string
@@ -3903,9 +4043,6 @@ definitions:
         description: SessionID 是创建该脚本的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
-      store_id:
-        example: "0"
-        type: string
       store_path:
         description: StoreVersion string `json:"store_version"`
         type: string
@@ -3926,6 +4063,20 @@ definitions:
 
           不能只看 CurrentTaskID 是否非 0 判断「是否在执行」：用户取消或失败但保留检查点时
           该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
+      container_template_id:
+        description: |-
+          ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
+          container_template_id 时使用它。创建会话时取 container.bash_container_template_id
+          （未配置时回退 config.DefaultBashContainerTemplateID）。
+        example: "0"
+        type: string
+      container_template_name:
+        description: |-
+          ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名
+          （go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。
+          它不是数据库列：由会话详情（GetSession）按 ContainerTemplateID 实时回填，供前端
+          header 展示；模板已删除或查询失败时为空串（不阻塞详情返回）。
+        type: string
       created_at:
         type: string
       current_task_id:
@@ -3981,6 +4132,7 @@ definitions:
     - analysis
     - project_report
     - plan
+    - file
     type: string
     x-enum-varnames:
     - SessionResourceTypeScript
@@ -3989,6 +4141,7 @@ definitions:
     - SessionResourceTypeAnalysis
     - SessionResourceTypeProjectReport
     - SessionResourceTypePlan
+    - SessionResourceTypeFile
   types.SessionUser:
     properties:
       id:
@@ -4251,9 +4404,6 @@ definitions:
         description: SessionID 是创建该工作流的 Agent 会话；手动创建时为 0。
         example: "0"
         type: string
-      store_id:
-        example: "0"
-        type: string
       tags:
         items:
           type: integer
@@ -4340,15 +4490,6 @@ definitions:
       truncated:
         type: boolean
     type: object
-  utils.GitRemote:
-    properties:
-      name:
-        type: string
-      urls:
-        items:
-          type: string
-        type: array
-    type: object
   utils.GitSyncState:
     properties:
       has_local_changes:
@@ -4374,15 +4515,11 @@ definitions:
       local_initialized:
         description: LocalInitialized 本地目录是否已是一个 git 仓库（脚本/工作流的版本目录）。
         type: boolean
-      remotes:
+      remote_url:
         description: |-
-          Remotes 是 store 裸仓库上配置的远程仓库列表（github / gitee / origin ...），
-          从磁盘 git 配置实时读取、不落库：发布到远程（PublishStoreRemote）只把地址写成
-          store 仓库的 remote，不经数据库，因此这里就是「已配置的远程仓库」的唯一数据源。
-          没有 store 仓库或未配置任何 remote 时为空。
-        items:
-          $ref: '#/definitions/utils.GitRemote'
-        type: array
+          RemoteURL 是 store 裸仓库唯一远程源 origin 的地址。
+          从磁盘 git 配置实时读取、不落库；没有 store 仓库或未配置 origin 时为空。
+        type: string
       store_ahead:
         description: StoreAhead store 领先本地：远端有本地没有的提交（需要 install/同步）。
         type: boolean
@@ -4966,6 +5103,48 @@ paths:
       security:
       - Bearer: []
       summary: 分页查询提问请求
+      tags:
+      - Agent
+  /agent/session/container-template:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        更新会话默认使用的容器模板（container_template_id）；只写该列，模板必须存在。
+        会话按项目共享，项目成员均可修改；返回更新后的会话（含 container_template_name）。
+      parameters:
+      - description: 会话 ID 与容器模板 ID
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.sessionContainerTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.Session'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 修改会话默认容器模板
       tags:
       - Agent
   /agent/session/delete:
@@ -6288,6 +6467,52 @@ paths:
       summary: 分析运行时快照
       tags:
       - 分析
+  /analysis/{analysisNodeId}/cache:
+    post:
+      consumes:
+      - application/json
+      description: cache=true 时重新计算并写入 script_md5 / params_md5 / io_schema_md5；cache=false
+        时清空三个摘要使缓存失效
+      parameters:
+      - description: 分析节点 ID
+        in: path
+        name: analysisNodeId
+        required: true
+        type: string
+      - description: 缓存开关
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.setAnalysisNodeCacheRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodeCacheResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 手动设置分析节点缓存
+      tags:
+      - 分析
   /analysis/{analysisNodeId}/command:
     get:
       description: 返回 AnalysisNode.command_path 的绝对路径与内容；文件尚未生成时 exists=false
@@ -6367,6 +6592,43 @@ paths:
       security:
       - Bearer: []
       summary: 保存分析节点 run.sh
+      tags:
+      - 分析
+  /analysis/{analysisNodeId}/fingerprint:
+    get:
+      description: 调用 PreparerFingerprinter 重新计算 script_md5 / params_md5 / io_schema_md5，与数据库值对比
+      parameters:
+      - description: 分析节点 ID
+        in: path
+        name: analysisNodeId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodeFingerprintResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 查看分析节点指纹
       tags:
       - 分析
   /analysis/{analysisNodeId}/script-file:
@@ -6689,44 +6951,6 @@ paths:
       summary: 按当前项目分页查询分析节点
       tags:
       - 分析
-  /analysis/toggle-report/{analysisId}:
-    post:
-      description: 按 analysisId 切换 is_report 字段的 true/false 值
-      parameters:
-      - description: 分析 ID
-        in: path
-        name: analysisId
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 切换分析任务的 is_report 状态
-      tags:
-      - 分析
   /analysis/visualization-node-file/{analysisNodeId}:
     get:
       description: 查询 AnalysisNode 并补充容器模板与镜像信息，同时返回 output_dir 下可视化资源列表
@@ -6799,6 +7023,87 @@ paths:
       security:
       - Bearer: []
       summary: 分析节点树可视化
+      tags:
+      - 分析
+  /analysis/workflow/{analysisId}/cache:
+    post:
+      consumes:
+      - application/json
+      description: cache=true（默认）时重新计算并写入分析流程下所有节点的三个摘要；cache=false 时清空摘要使缓存失效
+      parameters:
+      - description: 分析流程 ID（AnalysisWorkflow 主键）
+        in: path
+        name: analysisId
+        required: true
+        type: string
+      - description: 缓存开关，默认 true
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/handler.setAnalysisNodeCacheRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodesCacheResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 手动设置分析流程全部节点缓存
+      tags:
+      - 分析
+  /analysis/workflow/{analysisId}/fingerprint:
+    get:
+      description: 按 AnalysisWorkflow 主键查询其下所有节点，逐个计算三个摘要并与数据库对比，返回列表
+      parameters:
+      - description: 分析流程 ID（AnalysisWorkflow 主键）
+        in: path
+        name: analysisId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AnalysisNodesFingerprintResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 查看分析流程全部节点缓存状态
       tags:
       - 分析
   /auth/agent-config:
@@ -11727,7 +12032,7 @@ paths:
   /store/{storeId}/image:
     get:
       description: |-
-        根据 int64 主键读取商店封面，位置固定为 {base_dir}/store/{path_name}/{store_type}/{img}；
+        根据 int64 主键读取商店封面，位置固定为 {base_dir}/store/{store_id}/{store_type}/{img}；
         文件不存在或路径非法时返回内置占位图（200 + image/svg+xml）。
       parameters:
       - description: 商店主键 ID（int64）

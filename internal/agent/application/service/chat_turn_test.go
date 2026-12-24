@@ -31,7 +31,7 @@ func newTurnTestChat(t *testing.T) (
 	storeCfg := &config.Config{Storage: &config.StorageConfig{BaseDir: t.TempDir()}}
 	sessions := agentservice.NewSessionService(agentrepository.NewGormSessionStore(db, storeCfg))
 	messages := agentservice.NewMessageService(agentrepository.NewGormMessageStore(db))
-	chat := agentservice.NewChatService(svc, sessions, messages, nil)
+	chat := agentservice.NewChatService(svc, sessions, messages, nil, nil)
 
 	sess, err := sessions.Create(context.Background(), agenttypes.SessionCreateParams{UserID: 1, ProjectID: 1, Title: "t"})
 	if err != nil {

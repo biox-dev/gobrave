@@ -11,6 +11,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	. "github.com/biox-dev/gobrave/internal/agent/types"
 	. "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	coretypes "github.com/biox-dev/gobrave/internal/types"
 	coreinterfaces "github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"gorm.io/gorm"
@@ -59,11 +60,22 @@ type turnState struct {
 	unlock    func()
 }
 
+// ContainerTemplateLookup 是会话详情回填「容器模板展示名」所需的最小依赖。
+//
+// 只需要按绑定行主键读取 go_container_template_definition（Name 即模板展示名），
+// 因此定义成小接口而不是直接依赖 interfaces.ContainerRepository，便于单测注入。
+type ContainerTemplateLookup interface {
+	GetContainerTemplateDefinitionByID(ctx context.Context, id int64) (*coretypes.ContainerTemplateDefinition, error)
+}
+
 // ChatService 编排多轮对话：负责历史拼接 + 复用 AgentService 执行每一轮。
 type ChatService struct {
 	agent    *AgentService
 	sessions SessionService
 	messages MessageService
+	// containerTemplates 用于回填会话详情里的容器模板展示名（ContainerTemplateName）。
+	// 可为 nil（单测 / 未装配时直接跳过回填）。
+	containerTemplates ContainerTemplateLookup
 	// uiActions 用于把异步标题生成等轻量 UI 状态变化推给当前用户。
 	uiActions runtimecontext.UIActionPusher
 	// projects 用于校验会话 / 任务的项目成员可见性。
@@ -78,14 +90,15 @@ type ChatService struct {
 //
 // 构造时把自己的轮次收尾挂到 AgentService 的任务终态回调上：即使 Provider 没有
 // 补发 done / error 事件，任务进入终态也会释放会话锁、写入兜底消息。
-func NewChatService(agent *AgentService, sessions SessionService, messages MessageService, projects coreinterfaces.ProjectService, uiActions ...runtimecontext.UIActionPusher) *ChatService {
+func NewChatService(agent *AgentService, sessions SessionService, messages MessageService, projects coreinterfaces.ProjectService, containerTemplates ContainerTemplateLookup, uiActions ...runtimecontext.UIActionPusher) *ChatService {
 	s := &ChatService{
-		agent:    agent,
-		sessions: sessions,
-		messages: messages,
-		projects: projects,
-		locks:    make(map[int64]*sync.Mutex),
-		turns:    make(map[int64]*turnState),
+		agent:              agent,
+		sessions:           sessions,
+		messages:           messages,
+		projects:           projects,
+		containerTemplates: containerTemplates,
+		locks:              make(map[int64]*sync.Mutex),
+		turns:              make(map[int64]*turnState),
 	}
 	if len(uiActions) > 0 {
 		s.uiActions = uiActions[0]
@@ -493,6 +506,9 @@ func (s *ChatService) ListTaskMessages(ctx context.Context, sessionID, taskID in
 // ErrTurnRunning 表示该轮任务仍在执行，不能删除消息或重试。
 var ErrTurnRunning = errors.New("session: turn is still running")
 
+// ErrContainerTemplateNotFound 表示要切换到的会话默认容器模板不存在（已删除或 ID 错误）。
+var ErrContainerTemplateNotFound = errors.New("session: container template not found")
+
 // isTurnRunning 判断任务是否仍在执行（只有本进程的活跃轮次可判定）。
 func (s *ChatService) isTurnRunning(taskID int64) bool {
 	s.mu.Lock()
@@ -833,6 +849,8 @@ func (s *ChatService) GetSession(ctx context.Context, id int64, q SessionMessage
 	if err != nil {
 		return SessionDetail{}, err
 	}
+	// 回填容器模板展示名（非数据库列）：模板已删除 / 查询失败时保持空串，不阻塞详情返回。
+	s.fillContainerTemplateName(ctx, &sess)
 
 	limit := q.Limit
 	if limit <= 0 {
@@ -875,6 +893,21 @@ func (s *ChatService) GetSession(ctx context.Context, id int64, q SessionMessage
 	}, nil
 }
 
+// fillContainerTemplateName 按会话的 ContainerTemplateID 回填容器模板展示名。
+//
+// 模板已删除 / 查询失败 / 未装配 lookup 时保持为空串：详情本身仍应正常返回，
+// 前端可回退到模板 ID（ContainerTemplateID）。
+func (s *ChatService) fillContainerTemplateName(ctx context.Context, sess *Session) {
+	if s == nil || sess == nil || sess.ContainerTemplateID <= 0 || s.containerTemplates == nil {
+		return
+	}
+	definition, err := s.containerTemplates.GetContainerTemplateDefinitionByID(ctx, sess.ContainerTemplateID)
+	if err != nil || definition == nil {
+		return
+	}
+	sess.ContainerTemplateName = strings.TrimSpace(definition.Name)
+}
+
 // loadActiveTask 加载会话当前轮次的状态快照。
 //
 // 无活跃任务（CurrentTaskID 为 0）或查询失败时返回 nil：调用方按「无快照」处理，
@@ -907,6 +940,41 @@ func (s *ChatService) UpdateSessionResources(ctx context.Context, id int64, reso
 		return Session{}, ErrSessionNotFound
 	}
 	return s.sessions.UpdateResources(ctx, id, resources)
+}
+
+// UpdateSessionContainerTemplate 修改会话默认容器模板（UI 手动切换容器）。
+//
+// 先校验模板确实存在（容器模板是全局资产，不按项目隔离），再只写 container_template_id 一列；
+// 返回值回填 ContainerTemplateName，前端可直接刷新 header 展示的模板名。
+func (s *ChatService) UpdateSessionContainerTemplate(ctx context.Context, id int64, containerTemplateID int64) (Session, error) {
+	if id <= 0 {
+		return Session{}, ErrSessionNotFound
+	}
+	if containerTemplateID <= 0 {
+		return Session{}, fmt.Errorf("container_template_id is required")
+	}
+	var definition *coretypes.ContainerTemplateDefinition
+	if s.containerTemplates != nil {
+		def, err := s.containerTemplates.GetContainerTemplateDefinitionByID(ctx, containerTemplateID)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return Session{}, fmt.Errorf("%w: %d", ErrContainerTemplateNotFound, containerTemplateID)
+			}
+			return Session{}, err
+		}
+		if def == nil {
+			return Session{}, fmt.Errorf("%w: %d", ErrContainerTemplateNotFound, containerTemplateID)
+		}
+		definition = def
+	}
+	updated, err := s.sessions.UpdateContainerTemplateID(ctx, id, containerTemplateID)
+	if err != nil {
+		return Session{}, err
+	}
+	if definition != nil {
+		updated.ContainerTemplateName = strings.TrimSpace(definition.Name)
+	}
+	return updated, nil
 }
 
 // DeleteSession 删除会话，并级联清理其全部关联数据（含子会话）：

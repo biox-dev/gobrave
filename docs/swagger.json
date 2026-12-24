@@ -890,6 +890,69 @@
                 }
             }
         },
+        "/agent/session/container-template": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "更新会话默认使用的容器模板（container_template_id）；只写该列，模板必须存在。\n会话按项目共享，项目成员均可修改；返回更新后的会话（含 container_template_name）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "修改会话默认容器模板",
+                "parameters": [
+                    {
+                        "description": "会话 ID 与容器模板 ID",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.sessionContainerTemplateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.Session"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
         "/agent/session/delete": {
             "post": {
                 "security": [
@@ -3304,65 +3367,6 @@
                 }
             }
         },
-        "/analysis/toggle-report/{analysisId}": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "按 analysisId 切换 is_report 字段的 true/false 值",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "分析"
-                ],
-                "summary": "切换分析任务的 is_report 状态",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "分析 ID",
-                        "name": "analysisId",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
         "/analysis/visualization-node-file/{analysisNodeId}": {
             "get": {
                 "security": [
@@ -3450,6 +3454,203 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/handler.VisualizationNodeTreeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/analysis/workflow/{analysisId}/cache": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "cache=true（默认）时重新计算并写入分析流程下所有节点的三个摘要；cache=false 时清空摘要使缓存失效",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "手动设置分析流程全部节点缓存",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析流程 ID（AnalysisWorkflow 主键）",
+                        "name": "analysisId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "缓存开关，默认 true",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/handler.setAnalysisNodeCacheRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodesCacheResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/analysis/workflow/{analysisId}/fingerprint": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "按 AnalysisWorkflow 主键查询其下所有节点，逐个计算三个摘要并与数据库对比，返回列表",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "查看分析流程全部节点缓存状态",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析流程 ID（AnalysisWorkflow 主键）",
+                        "name": "analysisId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodesFingerprintResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/analysis/{analysisNodeId}/cache": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "cache=true 时重新计算并写入 script_md5 / params_md5 / io_schema_md5；cache=false 时清空三个摘要使缓存失效",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "手动设置分析节点缓存",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析节点 ID",
+                        "name": "analysisNodeId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "缓存开关",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.setAnalysisNodeCacheRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodeCacheResponse"
                         }
                     },
                     "400": {
@@ -3576,6 +3777,64 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/handler.AnalysisNodeCommandResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/analysis/{analysisNodeId}/fingerprint": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "调用 PreparerFingerprinter 重新计算 script_md5 / params_md5 / io_schema_md5，与数据库值对比",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "分析"
+                ],
+                "summary": "查看分析节点指纹",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "分析节点 ID",
+                        "name": "analysisNodeId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.AnalysisNodeFingerprintResponse"
                         }
                     },
                     "400": {
@@ -11394,7 +11653,7 @@
                         "Bearer": []
                     }
                 ],
-                "description": "根据 int64 主键读取商店封面，位置固定为 {base_dir}/store/{path_name}/{store_type}/{img}；\n文件不存在或路径非法时返回内置占位图（200 + image/svg+xml）。",
+                "description": "根据 int64 主键读取商店封面，位置固定为 {base_dir}/store/{store_id}/{store_type}/{img}；\n文件不存在或路径非法时返回内置占位图（200 + image/svg+xml）。",
                 "produces": [
                     "image/svg+xml"
                 ],
@@ -13029,6 +13288,26 @@
                 }
             }
         },
+        "handler.AnalysisNodeCacheResponse": {
+            "type": "object",
+            "properties": {
+                "analysis_node_id": {
+                    "type": "string"
+                },
+                "cached": {
+                    "type": "boolean"
+                },
+                "io_schema_md5": {
+                    "type": "string"
+                },
+                "params_md5": {
+                    "type": "string"
+                },
+                "script_md5": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.AnalysisNodeCommandResponse": {
             "type": "object",
             "properties": {
@@ -13043,6 +13322,89 @@
                 },
                 "exists": {
                     "description": "Exists 为 false 表示 run.sh 尚未生成（节点还没被 prepare 过）。",
+                    "type": "boolean"
+                }
+            }
+        },
+        "handler.AnalysisNodeFingerprintListItem": {
+            "type": "object",
+            "properties": {
+                "analysis_node_id": {
+                    "type": "string"
+                },
+                "computed_io_schema_md5": {
+                    "type": "string"
+                },
+                "computed_params_md5": {
+                    "type": "string"
+                },
+                "computed_script_md5": {
+                    "type": "string"
+                },
+                "db_io_schema_md5": {
+                    "type": "string"
+                },
+                "db_params_md5": {
+                    "type": "string"
+                },
+                "db_script_md5": {
+                    "type": "string"
+                },
+                "error": {
+                    "description": "Error 表示该节点指纹计算失败；单个节点失败不影响其余节点返回。",
+                    "type": "string"
+                },
+                "io_schema_changed": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "params_changed": {
+                    "type": "boolean"
+                },
+                "script_changed": {
+                    "type": "boolean"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.AnalysisNodeFingerprintResponse": {
+            "type": "object",
+            "properties": {
+                "analysis_node_id": {
+                    "type": "string"
+                },
+                "computed_io_schema_md5": {
+                    "type": "string"
+                },
+                "computed_params_md5": {
+                    "type": "string"
+                },
+                "computed_script_md5": {
+                    "type": "string"
+                },
+                "db_io_schema_md5": {
+                    "type": "string"
+                },
+                "db_params_md5": {
+                    "type": "string"
+                },
+                "db_script_md5": {
+                    "type": "string"
+                },
+                "io_schema_changed": {
+                    "type": "boolean"
+                },
+                "params_changed": {
+                    "type": "boolean"
+                },
+                "script_changed": {
                     "type": "boolean"
                 }
             }
@@ -13067,6 +13429,46 @@
                 "script_path": {
                     "description": "ScriptPath 是节点脚本文件的绝对路径（\u003cDir\u003e/main.sh | main.R | main.py）。",
                     "type": "string"
+                }
+            }
+        },
+        "handler.AnalysisNodesCacheResponse": {
+            "type": "object",
+            "properties": {
+                "analysis_id": {
+                    "type": "string"
+                },
+                "cached": {
+                    "type": "boolean"
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.AnalysisNodeCacheResponse"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "updated": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.AnalysisNodesFingerprintResponse": {
+            "type": "object",
+            "properties": {
+                "analysis_id": {
+                    "type": "string"
+                },
+                "list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.AnalysisNodeFingerprintListItem"
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -13115,9 +13517,6 @@
                     "type": "array",
                     "items": {}
                 },
-                "is_report": {
-                    "type": "boolean"
-                },
                 "name": {
                     "description": "Name 是节点自身的名称（analysis_nodes.node_name）。",
                     "type": "string"
@@ -13152,15 +13551,16 @@
                     "type": "array",
                     "items": {}
                 },
-                "is_report": {
-                    "type": "boolean"
-                },
                 "name": {
                     "type": "string"
                 },
                 "request_param": {
                     "type": "object",
                     "additionalProperties": true
+                },
+                "scheduler_mode": {
+                    "description": "SchedulerMode 是持久化的 analysis.scheduler_mode，用于前端回填当前调度器。",
+                    "type": "string"
                 },
                 "status": {
                     "type": "string"
@@ -14448,9 +14848,6 @@
                         "type": "integer"
                     }
                 },
-                "is_report": {
-                    "type": "boolean"
-                },
                 "job_status": {
                     "type": "string"
                 },
@@ -15082,6 +15479,21 @@
                 }
             }
         },
+        "handler.sessionContainerTemplateRequest": {
+            "type": "object",
+            "required": [
+                "container_template_id",
+                "id"
+            ],
+            "properties": {
+                "container_template_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.sessionForkRequest": {
             "type": "object",
             "required": [
@@ -15183,6 +15595,15 @@
             "properties": {
                 "session_id": {
                     "type": "string"
+                }
+            }
+        },
+        "handler.setAnalysisNodeCacheRequest": {
+            "type": "object",
+            "properties": {
+                "cache": {
+                    "description": "Cache 为 true 时用当前渲染结果更新 script_md5 / params_md5 / io_schema_md5；\n为 false 时清空三个摘要，使节点缓存失效。",
+                    "type": "boolean"
                 }
             }
         },
@@ -15669,6 +16090,15 @@
                         }
                     ]
                 },
+                "container_template_id": {
+                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入\ncontainer_template_id 时使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID）。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "container_template_name": {
+                    "description": "ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名\n（go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。\n它不是数据库列：由会话详情（GetSession）按 ContainerTemplateID 实时回填，供前端\nheader 展示；模板已删除或查询失败时为空串（不阻塞详情返回）。",
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -16034,9 +16464,6 @@
                 "cache_hit": {
                     "type": "boolean"
                 },
-                "command_md5": {
-                    "type": "string"
-                },
                 "container_template_id": {
                     "description": "ContainerTemplateID 是节点级容器模板（go_container_template_definition 主键）。\n\n由 Agent 创建的「命令节点」没有脚本，直接用它启动容器；由脚本创建的节点保持 0，\n沿用脚本绑定的 container_template_id（见 dag/executor.ContainerExecutor）。",
                     "type": "string",
@@ -16059,7 +16486,7 @@
                     "items": {}
                 },
                 "duration_seconds": {
-                    "description": "DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：\n有容器起止时间时优先取容器真实运行时长，否则取 started_at -\u003e finished_at。\n未运行/未结束以及历史数据为 0。",
+                    "description": "DurationSeconds 是节点本次运行耗时（秒），进入终态时由调度器写入：\n只取容器实例的 started_at -\u003e finished_at（真实运行时长），\n没有容器实例或起止时间时记为 0。",
                     "type": "integer"
                 },
                 "error_message": {
@@ -16067,9 +16494,6 @@
                 },
                 "exit_code": {
                     "type": "integer"
-                },
-                "finished_at": {
-                    "type": "string"
                 },
                 "gpu": {
                     "type": "integer"
@@ -16088,6 +16512,9 @@
                 },
                 "inputs_patterns": {
                     "$ref": "#/definitions/types.JSONMap"
+                },
+                "io_schema_md5": {
+                    "type": "string"
                 },
                 "language": {
                     "description": "Language 是节点脚本语言（shell / R / python）：决定脚本文件名\nmain.sh / main.R / main.py，以及 run.sh 里调用的解释器。见 ScriptFile。",
@@ -16156,6 +16583,9 @@
                     "type": "string",
                     "example": "0"
                 },
+                "script_md5": {
+                    "type": "string"
+                },
                 "script_name": {
                     "description": "ScriptName 不是 analysis_nodes 的列，而是按 ScriptID join pipeline_components\n取到的脚本名称（component_name 列）。只有显式 join 的查询才会填充，\n因此用 gorm:\"-\" 排除在 schema 之外，避免其他查询误选该列。",
                     "type": "string"
@@ -16165,11 +16595,8 @@
                     "type": "string",
                     "example": "0"
                 },
-                "started_at": {
-                    "type": "string"
-                },
                 "status": {
-                    "type": "string"
+                    "$ref": "#/definitions/types.AnalysisNodeStatus"
                 },
                 "updated_at": {
                     "type": "string"
@@ -16179,6 +16606,33 @@
                     "items": {}
                 }
             }
+        },
+        "types.AnalysisNodeStatus": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "ready",
+                "submitted",
+                "running",
+                "stopping",
+                "stopped",
+                "done",
+                "failed",
+                "cached",
+                "skipped"
+            ],
+            "x-enum-varnames": [
+                "AnalysisNodeStatusPending",
+                "AnalysisNodeStatusReady",
+                "AnalysisNodeStatusSubmitted",
+                "AnalysisNodeStatusRunning",
+                "AnalysisNodeStatusStopping",
+                "AnalysisNodeStatusStopped",
+                "AnalysisNodeStatusDone",
+                "AnalysisNodeStatusFailed",
+                "AnalysisNodeStatusCached",
+                "AnalysisNodeStatusSkipped"
+            ]
         },
         "types.AnalysisQuey": {
             "type": "object",
@@ -16201,9 +16655,6 @@
                     "items": {
                         "type": "integer"
                     }
-                },
-                "is_report": {
-                    "type": "boolean"
                 },
                 "job_status": {
                     "type": "string"
@@ -17630,10 +18081,6 @@
                     "type": "string",
                     "example": "0"
                 },
-                "store_id": {
-                    "type": "string",
-                    "example": "0"
-                },
                 "tags": {
                     "description": "IOSchema            string `json:\"io_schema\" gorm:\"column:io_schema;type:longtext\"`",
                     "type": "string"
@@ -17787,10 +18234,6 @@
                     "type": "string",
                     "example": "0"
                 },
-                "store_id": {
-                    "type": "string",
-                    "example": "0"
-                },
                 "store_path": {
                     "description": "StoreVersion string `json:\"store_version\"`",
                     "type": "string"
@@ -17814,6 +18257,15 @@
                             "$ref": "#/definitions/types.TaskStatus"
                         }
                     ]
+                },
+                "container_template_id": {
+                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入\ncontainer_template_id 时使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID）。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "container_template_name": {
+                    "description": "ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名\n（go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。\n它不是数据库列：由会话详情（GetSession）按 ContainerTemplateID 实时回填，供前端\nheader 展示；模板已删除或查询失败时为空串（不阻塞详情返回）。",
+                    "type": "string"
                 },
                 "created_at": {
                     "type": "string"
@@ -17874,7 +18326,8 @@
                 "analysis_node",
                 "analysis",
                 "project_report",
-                "plan"
+                "plan",
+                "file"
             ],
             "x-enum-varnames": [
                 "SessionResourceTypeScript",
@@ -17882,7 +18335,8 @@
                 "SessionResourceTypeAnalysisNode",
                 "SessionResourceTypeAnalysis",
                 "SessionResourceTypeProjectReport",
-                "SessionResourceTypePlan"
+                "SessionResourceTypePlan",
+                "SessionResourceTypeFile"
             ]
         },
         "types.SessionUser": {
@@ -18232,10 +18686,6 @@
                     "type": "string",
                     "example": "0"
                 },
-                "store_id": {
-                    "type": "string",
-                    "example": "0"
-                },
                 "tags": {
                     "type": "array",
                     "items": {
@@ -18365,20 +18815,6 @@
                 }
             }
         },
-        "utils.GitRemote": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string"
-                },
-                "urls": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
         "utils.GitSyncState": {
             "type": "object",
             "properties": {
@@ -18413,12 +18849,9 @@
                     "description": "LocalInitialized 本地目录是否已是一个 git 仓库（脚本/工作流的版本目录）。",
                     "type": "boolean"
                 },
-                "remotes": {
-                    "description": "Remotes 是 store 裸仓库上配置的远程仓库列表（github / gitee / origin ...），\n从磁盘 git 配置实时读取、不落库：发布到远程（PublishStoreRemote）只把地址写成\nstore 仓库的 remote，不经数据库，因此这里就是「已配置的远程仓库」的唯一数据源。\n没有 store 仓库或未配置任何 remote 时为空。",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/utils.GitRemote"
-                    }
+                "remote_url": {
+                    "description": "RemoteURL 是 store 裸仓库唯一远程源 origin 的地址。\n从磁盘 git 配置实时读取、不落库；没有 store 仓库或未配置 origin 时为空。",
+                    "type": "string"
                 },
                 "store_ahead": {
                     "description": "StoreAhead store 领先本地：远端有本地没有的提交（需要 install/同步）。",
