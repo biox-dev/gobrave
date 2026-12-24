@@ -193,7 +193,7 @@ func migrateScriptMainFile(baseDir string, script *types.Script, newScriptType s
 
 // ensureContainerTemplateExists 校验容器模板存在；未注入 containerRepo 时跳过校验。
 //
-// 与 update_analysis_node_agent 同口径：模板 ID 是全局资产，不属于项目，
+// 与 update_analysis_node_job 同口径：模板 ID 是全局资产，不属于项目，
 // 因此只校验存在性，不做项目归属校验。
 func (c *scriptCreator) ensureContainerTemplateExists(ctx context.Context, templateID int64) error {
 	if c.containerRepo == nil {

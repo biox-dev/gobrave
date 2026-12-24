@@ -19,7 +19,7 @@ import (
 //   - script：由脚本契约创建的节点（前端独立节点 / create_analysis_node_script）；
 //   - scheduler：由 DAG 调度器按流程物化的节点。
 const (
-	// NodeCreationSourceAgent 是 Agent 会话（create_analysis_node_agent）直接创建的命令节点。
+	// NodeCreationSourceAgent 是 Agent 会话（create_analysis_node_job）直接创建的命令节点。
 	NodeCreationSourceAgent = types.AnalysisNodeCreationSourceAgent
 	// NodeCreationSourceScript 是由脚本契约创建的节点（前端独立节点 / create_analysis_node_script）。
 	NodeCreationSourceScript = types.AnalysisNodeCreationSourceScript

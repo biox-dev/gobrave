@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// UpdateAgentAnalysis 更新命令型（Agent 创建、无绑定脚本）分析节点。
+// UpdateAgentAnalysis 更新命令型任务（Job，Agent 创建、无绑定脚本）节点。
 //
 // 可更新字段：node_name / code / container_template_id；未给出的字段保持原值。
 // 脚本正文不落库，而是写入节点脚本文件（main.sh / main.R / main.py），run.sh 由
@@ -22,28 +22,28 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	result := runtimecontext.AgentAnalysisUpdateResult{AnalysisNodeID: in.AnalysisNodeID}
 
 	if in.ProjectID <= 0 {
-		return result, fmt.Errorf("update_analysis_node_agent: project_id is required")
+		return result, fmt.Errorf("update_analysis_node_job: project_id is required")
 	}
 	if in.AnalysisNodeID <= 0 {
-		return result, fmt.Errorf("update_analysis_node_agent: analysis_node_id is required")
+		return result, fmt.Errorf("update_analysis_node_job: analysis_node_id is required")
 	}
 	if u.analysisSvc == nil {
-		return result, fmt.Errorf("update_analysis_node_agent: required services are not configured")
+		return result, fmt.Errorf("update_analysis_node_job: required services are not configured")
 	}
 	fileEdit := runtimecontext.ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
 	if in.Name == nil && in.Code == nil && in.ContainerTemplateID == nil && fileEdit.IsZero() {
-		return result, fmt.Errorf("update_analysis_node_agent: at least one of name / code / container_template_id / script edit must be provided")
+		return result, fmt.Errorf("update_analysis_node_job: at least one of name / code / container_template_id / script edit must be provided")
 	}
 	if !fileEdit.IsZero() && fileEdit.File != runtimecontext.ResourceFileScript {
-		return result, fmt.Errorf("update_analysis_node_agent: unsupported file %q (expected script_file)", fileEdit.File)
+		return result, fmt.Errorf("update_analysis_node_job: unsupported file %q (expected script_file)", fileEdit.File)
 	}
 
-	node, err := u.loadNodeForProject(ctx, in.ProjectID, in.AnalysisNodeID, "update_analysis_node_agent")
+	node, err := u.loadNodeForProject(ctx, in.ProjectID, in.AnalysisNodeID, "update_analysis_node_job")
 	if err != nil {
 		return result, err
 	}
 	if node.NodeType() != types.AnalysisNodeCreationSourceAgent {
-		return result, fmt.Errorf("update_analysis_node_agent: analysis node %d is a %s node; only agent (command) nodes can be updated with this tool, use update_analysis_node_script for script / scheduler nodes", node.ID, node.NodeTypeDescription())
+		return result, fmt.Errorf("update_analysis_node_job: analysis node %d is a %s node; only command job nodes (node_type=agent) can be updated with this tool, use update_analysis_node_script for script / scheduler nodes", node.ID, node.NodeTypeDescription())
 	}
 	// 脚本路径与 run.sh 路径都由节点自身字段推导（见 node.ScriptFile / node.CommandFile）。
 	update := make(map[string]any, 3)
@@ -55,7 +55,7 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" {
-			return result, fmt.Errorf("update_analysis_node_agent: name must not be empty")
+			return result, fmt.Errorf("update_analysis_node_job: name must not be empty")
 		}
 		if name != node.Name {
 			update["node_name"] = name
@@ -66,31 +66,31 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 
 	scriptPath := node.ScriptFile()
 	if scriptPath == "" {
-		return result, fmt.Errorf("update_analysis_node_agent: analysis node %d has no script file (unsupported language %q)", node.ID, node.Language)
+		return result, fmt.Errorf("update_analysis_node_job: analysis node %d has no script file (unsupported language %q)", node.ID, node.Language)
 	}
 	code := ""
 	if in.Code != nil {
 		code = strings.TrimSpace(*in.Code)
 		if code == "" && fileEdit.IsZero() {
-			return result, fmt.Errorf("update_analysis_node_agent: code must not be empty")
+			return result, fmt.Errorf("update_analysis_node_job: code must not be empty")
 		}
 	}
 	if !fileEdit.IsZero() {
 		// 文件编辑以节点脚本当前正文为基准：Content 覆盖，或 old_string → new_string 唯一替换。
 		current, readErr := prepare.ReadNodeScript(scriptPath)
 		if readErr != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: failed to read script of node %d: %w", node.ID, readErr)
+			return result, fmt.Errorf("update_analysis_node_job: failed to read script of node %d: %w", node.ID, readErr)
 		}
 		after, applyErr := fileEdit.Apply(current)
 		if applyErr != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: %w", applyErr)
+			return result, fmt.Errorf("update_analysis_node_job: %w", applyErr)
 		}
 		code = strings.TrimSpace(after)
 	}
 	if code != "" {
 		current, readErr := prepare.ReadNodeScript(scriptPath)
 		if readErr != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: failed to read script of node %d: %w", node.ID, readErr)
+			return result, fmt.Errorf("update_analysis_node_job: failed to read script of node %d: %w", node.ID, readErr)
 		}
 		codeText = code
 		if code != strings.TrimSpace(current) {
@@ -102,9 +102,9 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 	if in.ContainerTemplateID != nil {
 		templateID := *in.ContainerTemplateID
 		if templateID <= 0 {
-			return result, fmt.Errorf("update_analysis_node_agent: container_template_id must be a positive integer")
+			return result, fmt.Errorf("update_analysis_node_job: container_template_id must be a positive integer")
 		}
-		if err := u.ensureContainerTemplateExists(ctx, templateID, "update_analysis_node_agent"); err != nil {
+		if err := u.ensureContainerTemplateExists(ctx, templateID, "update_analysis_node_job"); err != nil {
 			return result, err
 		}
 		if templateID != node.ContainerTemplateID {
@@ -116,25 +116,25 @@ func (u *analysisNodeUpdater) UpdateAgentAnalysis(ctx context.Context, in runtim
 
 	if len(update) > 0 {
 		if err := u.analysisSvc.UpdateAnalysisNodeByID(ctx, node.ID, update); err != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: failed to update node %d: %w", node.ID, err)
+			return result, fmt.Errorf("update_analysis_node_job: failed to update node %d: %w", node.ID, err)
 		}
 	}
 
 	// 脚本变更时先写脚本文件：run.sh 由 Prepare 按语言从脚本文件派生。
 	if codeText != "" {
 		if err := prepare.WriteNodeScript(scriptPath, codeText); err != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to write script: %w", node.ID, err)
+			return result, fmt.Errorf("update_analysis_node_job: node %d updated but failed to write script: %w", node.ID, err)
 		}
 	}
 
 	if reprepare {
 		if u.preparer == nil {
-			return result, fmt.Errorf("update_analysis_node_agent: node runtime preparer is not configured")
+			return result, fmt.Errorf("update_analysis_node_job: node runtime preparer is not configured")
 		}
 		// 不携带 prepare.WithSkipCleanOutput：脚本变更后旧输出已失效，重建运行期文件时
 		// 一并清空 output，避免后续把上一轮结果当成新脚本的结果。
 		if _, err := u.preparer.Prepare(ctx, node); err != nil {
-			return result, fmt.Errorf("update_analysis_node_agent: node %d updated but failed to regenerate runtime files: %w", node.ID, err)
+			return result, fmt.Errorf("update_analysis_node_job: node %d updated but failed to regenerate runtime files: %w", node.ID, err)
 		}
 	}
 

@@ -1,6 +1,6 @@
 ---
 name: analysis-script-authoring
-description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_agent 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
+description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_job 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
 ---
 
 ## 脚本创建与修改规范（总入口）
@@ -156,7 +156,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 - `run_analysis_node` 不接受 request_param：脚本型节点直接使用节点上已保存的 request_param
   （由 `build_analysis_node_params` / `create_analysis_node_script` 写入），运行前按最新 io_schema 重新解析，
   并刷新 inputs_patterns / output_patterns / resolved_inputs / request_param、清空上一轮校验错误；
-  命令型节点（`create_analysis_node_agent` 创建）直接运行自身 run.sh。
+  命令型任务节点（`create_analysis_node_job` 创建）直接运行自身 run.sh。
 - `run_analysis_node` 与 `build_analysis_node_params` 职责不同：前者只负责运行，后者负责**修改既有节点的参数**。
   用 `create_analysis_node_script`（带 request_param）建节点时参数已经写入，建完直接 `run_analysis_node` 即可，
   不需要先 build；只有节点已存在、要换参数时才用 `build_analysis_node_params`。
@@ -170,7 +170,7 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
   必要时设 `allow_custom=true`；纯信息采集用 text 并给 `placeholder`；
   能一次问清的问题合并到同一次 `ask_user` 调用中，避免反复打断用户。
 - **计划里的「报告生成」条目直接出报告，不要建分析节点**：计划中「整合图组与汇总表」「回写项目报告」
-  「生成报告 / 出解读报告」这类步骤，不需要 `create_analysis_node_agent` 造一个「汇总 / 报告」节点。
+  「生成报告 / 出解读报告」这类步骤，不需要 `create_analysis_node_job` 造一个「汇总 / 报告」节点。
   直接自己读上游节点产物（`get_analysis_node` 的 `output_files`，或用已有的 `output/` 下 TSV 与图路径），
   按 `article-writer` 的口径把表格与图注组织好，调用 `create_report` 一次性写正文；已有报告要改时用 `update_report`。
   该计划条目完成后用 `report_plan_progress` 置 `completed`，`note` 里写 `report_id` 与主要结论。
@@ -982,7 +982,7 @@ add_file_to_dataset(dataset_id="<目标 dataset>", path="<库路径>", role="DAT
 1. 索引目录建在**数据集目录的顶级**：`<dataset_dir>/<参考名>.<工具>/`，不要塞进已有的公共索引目录
    （如 `bowtie2_index/`）或嵌套二级目录 —— 一条 DATABASE 记录只有一个 `prefix`，
    新索引进同一目录会覆盖旧索引前缀，旧索引直接失效；
-2. 用户没有特别说明时，用 `create_analysis_node_agent`（shell 节点，工具走 `mamba run -n <env>`）
+2. 用户没有特别说明时，用 `create_analysis_node_job`（shell 节点，工具走 `mamba run -n <env>`）
    跑 `bowtie2-build` / `bwa index` / `STAR --runMode genomeGenerate` 等建库命令，产物在节点
    `output/`，再 `cp` 到该顶级索引目录；不在宿主机手工建库；
 3. 建好后 `import_dataset_dir_files(dataset_id="<id>", role="DATABASE")` 一次导入整个数据集目录，

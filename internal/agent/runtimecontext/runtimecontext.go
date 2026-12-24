@@ -246,11 +246,11 @@ func toString(v any) string {
 	}
 }
 
-// AgentAnalysisRunner 抽象「创建命令型分析节点」的业务能力。
+// AgentAnalysisRunner 抽象「创建命令型分析任务（Job）节点」的业务能力。
 //
 // 与 AnalysisNodeRunner 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 // 创建与运行是两步：本接口只负责创建节点（写库、写脚本、准备目录）；运行统一走
-// run_analysis_node（支持 async / get_task / wait_task）。
+// run_analysis_node（支持 async / get_task / wait_task，临时长任务可后台运行）。
 type AgentAnalysisRunner interface {
 	// CreateAgentAnalysis 创建一条命令型 AnalysisNode（工作目录、节点脚本、run.sh、容器模板），
 	// 不触发运行。
@@ -263,7 +263,8 @@ type AgentAnalysisInput struct {
 	ProjectID int64
 	// Name 是任务名称（同时用作节点名称与容器资源名）。
 	Name string
-	// ContainerTemplateID 是模型选择的容器模板；必须 > 0（不回退到系统默认模板）。
+	// ContainerTemplateID 是工具从当前会话默认容器模板解析出的容器模板
+	// （SessionContainerTemplateID）；必须 > 0。
 	ContainerTemplateID int64
 	// Language 是节点脚本语言（shell / R / python），空值按 shell。
 	Language string

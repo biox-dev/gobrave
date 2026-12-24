@@ -18,7 +18,7 @@ import (
 type Deps struct {
 	// Runner 运行分析节点（run_analysis_node）。
 	Runner runtimecontext.AnalysisNodeRunner
-	// AgentRunner 创建命令型分析节点（create_analysis_node_agent；只创建，不运行）。
+	// AgentRunner 创建命令型分析任务节点（create_analysis_node_job；只创建，不运行）。
 	AgentRunner runtimecontext.AgentAnalysisRunner
 	// Terminal 向用户的持久终端会话写入命令（exec）。
 	Terminal runtimecontext.ContainerTerminalRunner
@@ -35,7 +35,7 @@ type Deps struct {
 	NodeCreator runtimecontext.AnalysisNodeCreator
 	// ParamsBuilder 按 io_schema 生成节点参数（build_analysis_node_params）。
 	ParamsBuilder runtimecontext.AnalysisNodeParamsBuilder
-	// NodeUpdater 更新分析节点（update_analysis_node_agent / update_analysis_node_script）。
+	// NodeUpdater 更新分析节点（update_analysis_node_job / update_analysis_node_script）。
 	NodeUpdater runtimecontext.AnalysisNodeUpdater
 	// WorkflowCreator 创建工作流（create_workflow）；同时实现 WorkflowUpdater 时也用于 update_workflow。
 	WorkflowCreator runtimecontext.WorkflowCreator
@@ -69,7 +69,7 @@ type Deps struct {
 	Plan planService
 	// SessionResources 把创建成功的资源类型记入当前会话的 resources 列表。
 	SessionResources sessionResourceTypeRecorder
-	// SessionContainerTemplate 读取当前会话默认的容器模板（exec 固定使用）。
+	// SessionContainerTemplate 读取当前会话默认的容器模板（exec / create_analysis_node_job 固定使用）。
 	SessionContainerTemplate sessionContainerTemplateProvider
 	// DatasetWriter 向数据集登记文件 / 批量导入目录
 	// （add_file_to_dataset / import_dataset_dir_files）。

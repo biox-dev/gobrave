@@ -27,8 +27,8 @@ type GetAnalysisNodeInput struct {
 // WorkspaceDir 是节点根目录（绝对路径），ParamsPath 与 OutputDir 均由它派生。
 //
 // 节点类型只有三种，由 CreationSource 标识，NodeType 是其归一化结果（两者取值一致）：
-//   - agent：Agent 命令节点（不绑定脚本，脚本写在 main.sh / main.R / main.py，run.sh 由它派生），
-//     用 update_analysis_node_agent 修改；
+//   - agent：命令型任务（Job）节点（不绑定脚本，脚本写在 main.sh / main.R / main.py，run.sh 由它派生），
+//     用 update_analysis_node_job 修改；
 //   - script：脚本节点（前端独立节点 / create_analysis_node_script 创建），用 update_analysis_node_script 修改；
 //   - scheduler：DAG 调度器节点（绑定脚本），用 update_analysis_node_script 修改。
 //
@@ -116,7 +116,7 @@ func getAnalysisNodeDescription() string {
 - output_patterns 只决定两件事：节点成功必须产出哪些句柄（缺失即输出校验失败），以及上面登记的 role；它不再限制哪些产物会被登记——只要写进 outputs.json 且文件真实存在，就会登记。
 - 只有运行成功（输出校验无错）时才登记；失败或输出缺失的节点 output_files 为空。重复运行按 (analysis_node_id, file_key) 覆盖更新，不会重复堆积。
 
-让产物出现在 output_files：让命令 / 脚本把产物写到 workspace_dir/output/ 下，并在最后写 output/outputs.json（key 为语义化名称，value 为产物路径，相对路径按 output 目录解析）。agent 命令节点用 update_analysis_node_agent 修改 code（或用 file/old_string/new_string 编辑 script_file，即 main.sh / main.R / main.py）；script / scheduler 节点用 update_script 修改脚本（确保脚本结束前写出 output/outputs.json），需要固定角色时在脚本 io_schema.json 的 outputs 中声明 {"type": "file", "role": "..."}，再用 update_analysis_node_script / run_analysis_node 重新运行。
+让产物出现在 output_files：让命令 / 脚本把产物写到 workspace_dir/output/ 下，并在最后写 output/outputs.json（key 为语义化名称，value 为产物路径，相对路径按 output 目录解析）。命令型任务节点用 update_analysis_node_job 修改 code（或用 file/old_string/new_string 编辑 script_file，即 main.sh / main.R / main.py）；script / scheduler 节点用 update_script 修改脚本（确保脚本结束前写出 output/outputs.json），需要固定角色时在脚本 io_schema.json 的 outputs 中声明 {"type": "file", "role": "..."}，再用 update_analysis_node_script / run_analysis_node 重新运行。
 
 ## 读取产物正文
 
@@ -135,7 +135,7 @@ func getAnalysisNodeDescription() string {
 
 ## 后续工具
 
-修改节点前先看 node_type：agent 类型用 update_analysis_node_agent，script / scheduler 类型用 update_analysis_node_script；三种类型都可以用 run_analysis_node 运行，脚本型节点重算参数用 build_analysis_node_params；读取登记产物的正文用 get_file（file_id 来自 output_files）。`
+修改节点前先看 node_type：agent 类型用 update_analysis_node_job，script / scheduler 类型用 update_analysis_node_script；三种类型都可以用 run_analysis_node 运行，脚本型节点重算参数用 build_analysis_node_params；读取登记产物的正文用 get_file（file_id 来自 output_files）。`
 }
 
 // GetAnalysisNode 返回一个「按 ID 查看分析节点」工具。

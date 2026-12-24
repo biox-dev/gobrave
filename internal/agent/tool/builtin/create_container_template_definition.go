@@ -39,7 +39,7 @@ type CreateContainerTemplateDefinitionInput struct {
 func CreateContainerTemplateDefinition(writer runtimecontext.ContainerTemplateDefinitionWriter) tool.Tool {
 	return tool.NewFunc(
 		CreateContainerTemplateDefinitionToolName,
-		"Create a runnable container template: bind an existing shared run configuration (spec_id, created by create_container_template_spec) to a concrete image (image_name) and set pull_policy / display name / description. The returned definition_id IS the container_template_id used by create_script / create_analysis_node_agent. The same spec can be bound to several different images.",
+		"Create a runnable container template: bind an existing shared run configuration (spec_id, created by create_container_template_spec) to a concrete image (image_name) and set pull_policy / display name / description. The returned definition_id IS the container_template_id used by create_script / update_script, and can be set as the session default (update_session) for exec / create_analysis_node_job. The same spec can be bound to several different images.",
 		tool.Schema("创建容器模板绑定行的入参", map[string]any{
 			"spec_id":     tool.StringProperty("共享运行配置 ID（必填，go_container_template_spec 主键，字符串以保精度）。先用 create_container_template_spec 或 list_container_templates 得到。"),
 			"image_name":  tool.StringProperty("完整镜像名（必填，含 registry / namespace / tag），如 docker.io/rocker/rstudio:4.4。"),

@@ -1,6 +1,6 @@
 ---
 name: external-data-import
-description: 外部数据导入与数据库索引建立规范。当用户要求用表格（CSV / TSV / Excel 清单，如 /data2/.../danjun_ran_seq_meta.csv）里登记的文件跑 RNA-seq 等流程，或流程 / 脚本的输入组件是 DatasetSelect，或需要把表格中的具体文件登记到数据集时使用：必须先 list_dataset + ask_user 让用户选择目标数据集，再 get_dataset 取数据集工作目录，按表格里的真实文件名创建软链接，最后 import_dataset_dir_files 导入并用 list_file 校验。建立参考数据库 / 基因组索引时同样先询问数据集：list_file roles=[DATABASE] 查不到已有索引时，为每个索引在数据集目录下建一个独立的顶级子目录（不与其它索引共用目录），用户未特别说明时用 create_analysis_node_agent 建库而不是在宿主机手工跑命令；建好后 import_dataset_dir_files(role=DATABASE) 导入，再用 list_file 查看，前缀式索引（bwa / bowtie2 / samtools 等）用 update_file 补填 prefix，脚本里优先读 prefix_path（空时回退 path）。
+description: 外部数据导入与数据库索引建立规范。当用户要求用表格（CSV / TSV / Excel 清单，如 /data2/.../danjun_ran_seq_meta.csv）里登记的文件跑 RNA-seq 等流程，或流程 / 脚本的输入组件是 DatasetSelect，或需要把表格中的具体文件登记到数据集时使用：必须先 list_dataset + ask_user 让用户选择目标数据集，再 get_dataset 取数据集工作目录，按表格里的真实文件名创建软链接，最后 import_dataset_dir_files 导入并用 list_file 校验。建立参考数据库 / 基因组索引时同样先询问数据集：list_file roles=[DATABASE] 查不到已有索引时，为每个索引在数据集目录下建一个独立的顶级子目录（不与其它索引共用目录），用户未特别说明时用 create_analysis_node_job 建库而不是在宿主机手工跑命令；建好后 import_dataset_dir_files(role=DATABASE) 导入，再用 list_file 查看，前缀式索引（bwa / bowtie2 / samtools 等）用 update_file 补填 prefix，脚本里优先读 prefix_path（空时回退 path）。
 disable-render: true
 ---
 
@@ -55,9 +55,9 @@ DatasetSelect / FileSelect / 脚本使用（脚本索引读 prefix_path）
    - **不要**把新索引塞进数据集根下已有的公共索引目录（如 `bowtie2_index/`）再嵌套一层；
    - **不要**和别的索引共用同一个 DATABASE 目录 —— 一条 DATABASE 记录只有一个 `prefix`，
      新索引登记到同一目录会覆盖旧索引的前缀，导致旧索引失效。
-7. **建库用 `create_analysis_node_agent` 跑**。用户没有特别说明时，不要在宿主机 / 终端手工执行
+7. **建库用 `create_analysis_node_job` 跑**。用户没有特别说明时，不要在宿主机 / 终端手工执行
    `bowtie2-build` / `bwa index` / `STAR --runMode genomeGenerate` / `samtools faidx` 等建库命令，
-   而是用 `create_analysis_node_agent` 建一个 shell 命令型节点来跑（工具用容器里现有的 conda 环境，
+   而是用 `create_analysis_node_job` 建一个 shell 命令型任务节点来跑（工具用容器里现有的 conda 环境，
    如 `mamba run -n rnaseq bowtie2-build ...`），索引产物写到节点 `output/`，再把索引文件拷到
    规则 6 的顶级索引目录。只有用户明确要求手工执行、或已有现成的建库脚本 / 节点时才走手工路径。
 8. **导入统一用 `import_dataset_dir_files`**。索引建好后对目标数据集调用
@@ -209,13 +209,13 @@ mkdir -p "$INDEX_DIR"
   `S-1-1-assembly.bowtie2/`，否则两者共用一个目录会让 DATABASE 记录的 `prefix` 互相覆盖）；
 - 索引体积大、耗时长：不要在一次 `exec` 里硬等，也不要在超时后重复启动建库。
 
-### 2.4 用 `create_analysis_node_agent` 建库（默认方式）
+### 2.4 用 `create_analysis_node_job` 建库（默认方式）
 
 用户没有特别说明时，**不要**在宿主机 / 终端手工跑 `bowtie2-build` / `bwa index` /
 `STAR --runMode genomeGenerate` / `hisat2-build` / `samtools faidx` 等建库命令，
 而是建一个命令型分析节点来跑：
 
-1. `create_analysis_node_agent`：`language=shell`，`container_template_id` 用含对应工具链的模板
+1. `create_analysis_node_job`：`language=shell`；容器模板取会话默认模板（先用 `update_session` 把 `container_template_id` 设为含对应工具链的模板）
    （生信工具统一走现有 conda 环境，如 `mamba run -n rnaseq bowtie2-build ...`，
    不写死安装路径、不在脚本里 `conda install`）；
 2. 节点脚本把索引写进自己的 `output/`，并在末尾写 `output/outputs.json` 登记索引文件；
@@ -327,7 +327,7 @@ INDEX_PREFIX=$(jq -r '.genome.prefix_path // .genome.path' params.json)
 | 已有索引未查重就重建 | 重复占空间、路径混乱 | 先 `list_file roles=["DATABASE"]` |
 | 新索引塞进已有公共索引目录（如 `bowtie2_index/`）或嵌套二级目录 | 一条 DATABASE 记录只能有一个 `prefix`，新索引会覆盖旧索引前缀，旧索引直接失效 | 每个索引在数据集根下建独立顶级目录 `<参考名>.<工具>` |
 | 用 `add_file_to_dataset` 逐个登记索引文件 | 产生一堆 DATABASE 行，`prefix` 无处安放 | `import_dataset_dir_files(role="DATABASE")` 一次导入 |
-| 在宿主机 / 终端手工跑 `bowtie2-build` / `bwa index` | 环境不可复现、索引落在数据集外 | 默认用 `create_analysis_node_agent` 建库，产物再拷到顶级索引目录 |
+| 在宿主机 / 终端手工跑 `bowtie2-build` / `bwa index` | 环境不可复现、索引落在数据集外 | 默认用 `create_analysis_node_job` 建库，产物再拷到顶级索引目录 |
 | 前缀式索引未填 `prefix` | 脚本拿到的是目录而不是前缀路径 | `update_file(prefix=..., role="DATABASE")` |
 | 脚本直接读 `path` 当索引前缀 | 无前缀索引可用、有前缀索引报错 | 优先 `prefix_path`，空时回退 `path` |
 | 只改 `prefix` 不传 `role` | 非 DATABASE 行不会被表单当索引 | 同一次 `update_file` 带上 `role="DATABASE"` |

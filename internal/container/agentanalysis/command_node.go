@@ -26,7 +26,7 @@ type agentRunAnalysis struct {
 	cfg          *config.Config
 }
 
-// NewAgentAnalysisRunner 构建 create_analysis_node_agent 工具的执行器。
+// NewAgentAnalysisRunner 构建 create_analysis_node_job 工具的执行器。
 func NewAgentAnalysisRunner(
 	analysisRepo interfaces.AnalysisRepository,
 	preparer prepare.NodeRuntimePreparer,
@@ -64,7 +64,7 @@ func (r *agentRunAnalysis) CreateAgentAnalysis(ctx context.Context, in runtimeco
 
 	templateID := in.ContainerTemplateID
 	if templateID <= 0 {
-		return result, fmt.Errorf("container_template_id is required: the agent must pass an existing container template id")
+		return result, fmt.Errorf("container_template_id is required: resolve the session default container template first")
 	}
 
 	node, err := analysisform.NewAnalysisNodeFromCommand(analysisform.CommandNodeSpec{

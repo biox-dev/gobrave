@@ -51,7 +51,7 @@ type UpdateAnalysisNodeScriptOutput struct {
 func updateAnalysisNodeScriptDescription() string {
 	return `## 用途
 
-更新脚本节点（creation_source=script 或 scheduler，绑定脚本，参数按脚本 io_schema 解析）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true）。仅适用于 get_analysis_node 返回 node_type=script / scheduler 的节点；agent 类型（无脚本的命令节点）请改用 update_analysis_node_agent。
+更新脚本节点（creation_source=script 或 scheduler，绑定脚本，参数按脚本 io_schema 解析）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true）。仅适用于 get_analysis_node 返回 node_type=script / scheduler 的节点；agent 类型（无脚本的命令型任务节点）请改用 update_analysis_node_job。
 
 ## 入参
 
@@ -79,7 +79,7 @@ script / scheduler 节点的产物按节点的 output_patterns 登记，而 outp
 //
 // 适用节点类型：仅 creation_source=script 或 scheduler（get_analysis_node 返回
 // node_type=script / scheduler）的节点，即绑定脚本、参数由脚本 io_schema 解析的节点；
-// agent 类型（无脚本的命令节点）请改用 update_analysis_node_agent。
+// agent 类型（无脚本的命令型任务节点）请改用 update_analysis_node_job。
 //
 // 行为：
 //   - analysis_node_id 必填；name / request_param 至少给出一个；

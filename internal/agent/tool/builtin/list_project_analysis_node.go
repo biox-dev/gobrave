@@ -79,7 +79,7 @@ func listProjectAnalysisNodesDescription() string {
 
 ## 后续工具
 
-查看单个节点详情 / 参数 / 系统登记产物用 get_analysis_node；重跑用 run_analysis_node；修改用 update_analysis_node_agent（agent 节点）或 update_analysis_node_script（script / scheduler 节点）；查看所属运行用 get_analysis_workflow。`
+查看单个节点详情 / 参数 / 系统登记产物用 get_analysis_node；重跑用 run_analysis_node；修改用 update_analysis_node_job（agent 节点）或 update_analysis_node_script（script / scheduler 节点）；查看所属运行用 get_analysis_workflow。`
 }
 
 // ListProjectAnalysisNodes 返回一个「列出当前项目分析节点」工具。
@@ -162,7 +162,7 @@ func ListProjectAnalysisNodes(browser runtimecontext.AnalysisNodeBrowser) tool.T
 			}
 			out.Nodes = append(out.Nodes, nodes...)
 			if out.Total == 0 {
-				out.Message = "当前项目下没有符合条件的分析节点。可以用 create_analysis_node_agent 创建命令节点，或在工作流运行后用 create_analysis_node_script 添加脚本节点；如果只看当前会话创建的节点，可传 current_session=true 后再查。"
+				out.Message = "当前项目下没有符合条件的分析节点。可以用 create_analysis_node_job 创建命令型任务节点，或在工作流运行后用 create_analysis_node_script 添加脚本节点；如果只看当前会话创建的节点，可传 current_session=true 后再查。"
 			} else if out.Truncated {
 				out.Message = fmt.Sprintf("已按上限返回 %d 条，可能还有更多节点；可用 analysis_id / workflow_id / script_id / status 等过滤条件缩小范围。", limit)
 			}

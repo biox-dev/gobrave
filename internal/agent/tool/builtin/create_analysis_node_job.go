@@ -11,25 +11,23 @@ import (
 	"github.com/biox-dev/gobrave/internal/types"
 )
 
-// CreateAnalysisNodeAgentToolName 是「创建命令型分析节点」的工具名。
-const CreateAnalysisNodeAgentToolName = "create_analysis_node_agent"
+// CreateAnalysisNodeJobToolName 是「创建命令型分析任务（Job）节点」的工具名。
+const CreateAnalysisNodeJobToolName = "create_analysis_node_job"
 
-// CreateAnalysisNodeAgentInput 是 create_analysis_node_agent 工具的入参。
+// CreateAnalysisNodeJobInput 是 create_analysis_node_job 工具的入参。
 //
 // ProjectID 不由模型提供：它取自执行事实（tool.ProjectIDFrom，当前用户激活项目），
-// 避免把任务写到别的项目下。
-type CreateAnalysisNodeAgentInput struct {
+// 避免把任务写到别的项目下。容器模板也不由模型提供：固定取当前会话的默认容器模板。
+type CreateAnalysisNodeJobInput struct {
 	Name string `json:"name"` // 节点名称（也用作容器资源名）
-	// ContainerTemplateID 必填：必须由 Agent 显式传入，不会回退到系统默认容器模板。
-	ContainerTemplateID string `json:"container_template_id"` // 容器模板 ID（字符串以保精度）
 	// Language 是脚本语言：shell（默认）/ R / python，决定脚本文件名与解释器。
 	Language string `json:"language"`
 	// Code 是脚本正文，写入节点工作目录的 main.sh / main.R / main.py。
 	Code string `json:"code"`
 }
 
-// CreateAnalysisNodeAgentOutput 是 create_analysis_node_agent 工具返回给模型的结果。
-type CreateAnalysisNodeAgentOutput struct {
+// CreateAnalysisNodeJobOutput 是 create_analysis_node_job 工具返回给模型的结果。
+type CreateAnalysisNodeJobOutput struct {
 	AgentAnalysisID int64  `json:"agent_analysis_id,string"`
 	Language        string `json:"language,omitempty"`
 	Status          string `json:"status"`
@@ -40,15 +38,15 @@ type CreateAnalysisNodeAgentOutput struct {
 	Error        string `json:"error,omitempty"`
 }
 
-// createAnalysisNodeAgentDescription 返回 create_analysis_node_agent 的工具描述。
+// createAnalysisNodeJobDescription 返回 create_analysis_node_job 的工具描述。
 //
 // 与 bash 工具（bashDescription）同风格：把语言约定、执行步骤、产物目录约定、
 // outputs.json 的登记规则以及「登记与 output_files 的关系」直接写进描述，模型只看
 // 工具描述就能写出「脚本 + output/ 产物 + outputs.json 索引」的正确用法。
-func createAnalysisNodeAgentDescription() string {
-	return `创建一个命令型分析节点：给定节点名称、容器模板 ID、脚本语言（shell / R / python，默认 shell）与脚本正文，系统把正文写入节点工作目录的 main.sh / main.R / main.py，并据此生成 run.sh（container_template_id 必填，由你显式传入，不会回退到系统默认容器模板）。该工具只创建节点并写入脚本，不触发运行；创建完成后调用 run_analysis_node(analysis_node_id=<agent_analysis_id>) 运行（需要后台执行时传 async=true，随后用 wait_task / get_task 查询或等待）。所属项目取自当前会话上下文，无需传入。
+func createAnalysisNodeJobDescription() string {
+	return `创建一个命令型分析任务（Job）节点，适合执行临时长任务：给定节点名称、脚本语言（shell / R / python，默认 shell）与脚本正文，系统把正文写入节点工作目录的 main.sh / main.R / main.py，并据此生成 run.sh。容器模板固定取当前会话的默认容器模板（不从入参传入；需要切换时先用 update_session 更新 container_template_id）。该工具只创建节点并写入脚本，不触发运行；创建完成后调用 run_analysis_node(analysis_node_id=<agent_analysis_id>) 运行；临时长任务需要后台执行时传 async=true，随后用 wait_task / get_task 查询或等待。所属项目取自当前会话上下文，无需传入。
 
-Reference chips（界面插入的引用）：用户消息里可能出现 @container:<id>（选中的容器模板）、@dataset:<id>（选中的数据集）、@file:<id>（文件）、@report:<id>（项目报告）、@analysis_node:<id>（选中的分析节点）。遇到 @container:<id> 时，直接把冒号后的 ID 作为 container_template_id 传入，不要丢弃或改写；需要确认模板用途时先调用 get_container_template（返回 name 与 description）。遇到 @dataset:<id> 时可用 get_dataset 获取其工作目录绝对路径，并在 code 中直接使用该路径。遇到 @file:<id> 时可用 get_file 读取文件内容并拿到真实路径 file_path，code 中直接使用该路径（传冒号后的裸 ID，不要传 @file: 前缀）。遇到 @report:<id> 时可用 get_report 读取报告标题与正文。遇到 @analysis_node:<id> 时可用 get_analysis_node 查看节点名称 / 类型 / 工作目录 / 脚本路径 / 参数。
+Reference chips（界面插入的引用）：用户消息里可能出现 @container:<id>（选中的容器模板）、@dataset:<id>（选中的数据集）、@file:<id>（文件）、@report:<id>（项目报告）、@analysis_node:<id>（选中的分析节点）。遇到 @container:<id> 时，本工具使用会话默认容器模板；若用户希望用该模板，先调用 update_session(container_template_id=<冒号后的 ID>) 更新会话默认模板再创建节点，不要丢弃或改写 ID；需要确认模板用途时先调用 get_container_template（返回 name 与 description）。遇到 @dataset:<id> 时可用 get_dataset 获取其工作目录绝对路径，并在 code 中直接使用该路径。遇到 @file:<id> 时可用 get_file 读取文件内容并拿到真实路径 file_path，code 中直接使用该路径（传冒号后的裸 ID，不要传 @file: 前缀）。遇到 @report:<id> 时可用 get_report 读取报告标题与正文。遇到 @analysis_node:<id> 时可用 get_analysis_node 查看节点名称 / 类型 / 工作目录 / 脚本路径 / 参数。
 
 Before writing the script, please follow these steps:
 
@@ -106,97 +104,102 @@ Before writing the script, please follow these steps:
    （写入文件表 go_file，file_key 为 outputs.json 的 key，role 固定 DEFAULT）。
  - 未写进 outputs.json 的文件不会出现在节点的 output_files 里，也无法被下游节点 / 数据集直接引用。
  - 只有运行成功（输出校验无错）时才登记；失败或路径不存在的条目不登记。
- - 之后要调整产物范围：用 update_analysis_node_agent 修改 code（或直接编辑 script_path）后重新运行，
+ - 之后要调整产物范围：用 update_analysis_node_job 修改 code（或直接编辑 script_path）后重新运行，
    不要重复新建节点。
 
 5. Return Result（创建与运行）:
  - 本工具只创建节点并写入脚本、准备目录，返回 agent_analysis_id、status 与 workspace_dir /
    script_path / command_path，不执行计算。
- - 需要运行时，调用 run_analysis_node(analysis_node_id=<agent_analysis_id>)；需要后台执行时传
-   async=true，再用 wait_task（task_type=analysis_node）等待，或 get_task 查询状态。
+ - 需要运行时，调用 run_analysis_node(analysis_node_id=<agent_analysis_id>)；临时长任务需要后台
+   执行时传 async=true，再用 wait_task（task_type=analysis_node）等待，或 get_task 查询状态。
  - 不要用 sleep 轮询；运行结果（success / exit_code / log）以 run_analysis_node / wait_task 的
    返回为准。
 
 6. Failure Handling（失败处理）:
  - run_analysis_node 返回 success=false 或带 error 时，先读其 log_path 定位原因，再修复后重新运行，
    不要反复新建节点。
- - 修复方式：调用 update_analysis_node_agent 更新 code（或直接编辑 script_path 指向的脚本文件）
+ - 修复方式：调用 update_analysis_node_job 更新 code（或直接编辑 script_path 指向的脚本文件）
    后用 run_analysis_node 重新运行；run.sh 是派生产物，不要直接编辑。
 
 7. Usage notes:
  - name 必填，必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA、
    脾脏基因计数_SP_vs_SA差异分析；不要用 node1 / analysis 这类无意义名称。name 同时用作容器资源名
    （中文等非字母数字字符会被规整为短横线）。
- - container_template_id 必填：必须显式传入已存在的容器模板 ID，不会回退到系统默认模板；用户消息里
-   有 @container:<id> 时直接用该 ID，没有时先用 list_container_templates 查看，再用 ask_user 让
-   用户选择，不要猜测、不要省略。
+ - 容器模板固定取当前会话的默认容器模板（无需传入）；要换容器先调用 update_session 的
+   container_template_id，再创建节点。
+ - 本工具适合执行临时长任务：创建后可用 run_analysis_node(async=true) 后台运行。
  - language 可选，默认 shell；取值 shell / R / python。
  - code 是脚本正文（不是 shell 命令片段拼字符串）；路径、样本名、分组等不要硬编码。
  - 该工具会创建分析节点（写库并写出脚本文件），不会触发运行，因此声明 write 授权，
    与其它业务写入类工具共用许可策略。`
 }
 
-// CreateAnalysisNodeAgent 返回一个「创建命令型分析节点」工具。
+// CreateAnalysisNodeJob 返回一个「创建命令型分析任务（Job）节点」工具。
 //
 // 行为：
 //   - 从 RuntimeContext 取当前项目 ID；
-//   - 创建一个命令型 AnalysisNode（Language + ContainerTemplateID），脚本正文写入
-//     main.sh / main.R / main.py，run.sh 由语言派生；ContainerTemplateID 必填；
-//   - 只创建节点并写入脚本，不提交运行；运行统一由 run_analysis_node 负责（支持 async）；
+//   - 容器模板固定取当前会话的默认容器模板（SessionContainerTemplateID），不由模型传入；
+//   - 创建一个命令型 AnalysisNode，脚本正文写入 main.sh / main.R / main.py，run.sh 由语言派生；
+//   - 只创建节点并写入脚本，不提交运行；运行统一由 run_analysis_node 负责
+//     （临时长任务可传 async=true 后台运行）；
 //   - 返回节点 ID / 状态与脚本 / run.sh 路径。
 //
 // 该工具会创建分析节点（写库并写出脚本文件），不会触发运行，因此声明 write 授权，
 // 与其它业务写入类工具共用许可策略。
-func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorders ...sessionResourceTypeRecorder) tool.Tool {
+func CreateAnalysisNodeJob(runner runtimecontext.AgentAnalysisRunner, templateProvider sessionContainerTemplateProvider, recorders ...sessionResourceTypeRecorder) tool.Tool {
 	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
-		CreateAnalysisNodeAgentToolName,
-		createAnalysisNodeAgentDescription(),
-		tool.Schema("创建命令型分析节点的入参", map[string]any{
-			"name":                  tool.StringProperty("节点名称（必填），必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA 或 脾脏基因计数_SP_vs_SA差异分析；同时用作容器资源名。"),
-			"container_template_id": tool.StringProperty("容器模板 ID（整数，字符串以保精度），必填，必须是已存在的容器模板；可直接使用用户消息里的 @container:<id>（冒号后的 ID）。未指定时先 list_container_templates 再用 ask_user 让用户选择，不要留空（不会回退到系统默认模板）。"),
-			"language":              tool.StringProperty("脚本语言，可选，默认 shell；取值 shell / R / python。决定脚本文件名（main.sh / main.R / main.py）与解释器，需与容器模板里的工具链一致。"),
-			"code":                  tool.StringProperty("脚本正文（不是 shell 命令片段拼字符串）。shell 直接执行；R / python 的位置参数依次为 params.json 路径与 output 目录。"),
-		}, "name", "container_template_id", "code"),
-		func(ctx context.Context, in CreateAnalysisNodeAgentInput) (CreateAnalysisNodeAgentOutput, error) {
+		CreateAnalysisNodeJobToolName,
+		createAnalysisNodeJobDescription(),
+		tool.Schema("创建命令型分析任务（Job）节点的入参", map[string]any{
+			"name":     tool.StringProperty("节点名称（必填），必须是能说明本次分析的有意义名称（中文或英文），如 spleen_gene_count_SP_vs_SA 或 脾脏基因计数_SP_vs_SA差异分析；同时用作容器资源名。"),
+			"language": tool.StringProperty("脚本语言，可选，默认 shell；取值 shell / R / python。决定脚本文件名（main.sh / main.R / main.py）与解释器，需与容器模板里的工具链一致。"),
+			"code":     tool.StringProperty("脚本正文（不是 shell 命令片段拼字符串）。shell 直接执行；R / python 的位置参数依次为 params.json 路径与 output 目录。"),
+		}, "name", "code"),
+		func(ctx context.Context, in CreateAnalysisNodeJobInput) (CreateAnalysisNodeJobOutput, error) {
 			projectID := tool.ProjectIDFrom(ctx)
 			if projectID <= 0 {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: project_id is required (no active project in this conversation)")
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: project_id is required (no active project in this conversation)")
+			}
+			agentSessionID := tool.SessionIDFrom(ctx)
+			if agentSessionID <= 0 {
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: session id is required (container template is resolved from the session)")
 			}
 
 			name := strings.TrimSpace(in.Name)
 			if name == "" {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: name is required")
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: name is required")
 			}
-			// container_template_id 必填：模型必须显式指定容器模板，不回退到系统默认模板。
-			if strings.TrimSpace(in.ContainerTemplateID) == "" {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: container_template_id is required (no default container template fallback); use list_container_templates and ask_user to choose one")
+			// 容器模板固定取会话默认模板：需要切换容器时由模型先调用 update_session
+			// 更新 container_template_id，本次调用会实时读取到新值。
+			if templateProvider == nil {
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: container_template_id is required (no default container template in this session)")
 			}
-			containerTemplateID, err := parseContainerTemplateID(in.ContainerTemplateID)
-			if err != nil {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: %w", err)
+			containerTemplateID, resolveErr := templateProvider.SessionContainerTemplateID(ctx, agentSessionID)
+			if resolveErr != nil {
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: resolve session default container template: %w", resolveErr)
 			}
 			if containerTemplateID <= 0 {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: container_template_id must be a positive integer")
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: container_template_id is required (no default container template in this session); use update_session to set the session default container template")
 			}
 			language := types.NormalizeScriptLanguage(in.Language)
 			if language == "" {
 				if strings.TrimSpace(in.Language) != "" {
-					return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: unsupported language %q (supported: shell / R / python)", in.Language)
+					return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: unsupported language %q (supported: shell / R / python)", in.Language)
 				}
 				language = types.ScriptLanguageShell
 			}
 			code := strings.TrimSpace(in.Code)
 			if code == "" {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: code is required")
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: code is required")
 			}
 
 			if runner == nil {
-				return CreateAnalysisNodeAgentOutput{}, fmt.Errorf("create_analysis_node_agent: agent analysis runner is not available in this runtime")
+				return CreateAnalysisNodeJobOutput{}, fmt.Errorf("create_analysis_node_job: agent analysis runner is not available in this runtime")
 			}
 
-			if err := authorizeResourceWrite(ctx, CreateAnalysisNodeAgentToolName, fmt.Sprintf("Create analysis node %s", name), previewCreateAnalysisNodeAgent(ctx, in)); err != nil {
-				return CreateAnalysisNodeAgentOutput{}, err
+			if err := authorizeResourceWrite(ctx, CreateAnalysisNodeJobToolName, fmt.Sprintf("Create analysis node %s", name), previewCreateAnalysisNodeJob(ctx, in)); err != nil {
+				return CreateAnalysisNodeJobOutput{}, err
 			}
 			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeAnalysisNode)
 
@@ -208,7 +211,7 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorder
 				Code:                code,
 			})
 
-			out := CreateAnalysisNodeAgentOutput{
+			out := CreateAnalysisNodeJobOutput{
 				AgentAnalysisID: result.AgentAnalysisID,
 				Language:        string(language),
 				Status:          result.Status,
@@ -224,8 +227,8 @@ func CreateAnalysisNodeAgent(runner runtimecontext.AgentAnalysisRunner, recorder
 	)
 }
 
-// previewCreateAnalysisNodeAgent 生成批准前预览：新节点脚本文件（main.sh / main.R / main.py）的内容。
-func previewCreateAnalysisNodeAgent(_ context.Context, in CreateAnalysisNodeAgentInput) tool.PermissionPreview {
+// previewCreateAnalysisNodeJob 生成批准前预览：新节点脚本文件（main.sh / main.R / main.py）的内容。
+func previewCreateAnalysisNodeJob(_ context.Context, in CreateAnalysisNodeJobInput) tool.PermissionPreview {
 	code := strings.TrimSpace(in.Code)
 	if code == "" {
 		return tool.PermissionPreview{}

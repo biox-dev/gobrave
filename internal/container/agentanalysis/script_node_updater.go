@@ -46,7 +46,7 @@ func (u *analysisNodeUpdater) UpdateScriptAnalysis(ctx context.Context, in runti
 	}
 	nodeType := node.NodeType()
 	if node.ScriptID <= 0 || (nodeType != types.AnalysisNodeCreationSourceScript && nodeType != types.AnalysisNodeCreationSourceScheduler) {
-		return result, fmt.Errorf("update_analysis_node_script: analysis node %d is a %s node; only script / scheduler nodes (with a bound script) can be updated with this tool, use update_analysis_node_agent for agent nodes", node.ID, node.NodeTypeDescription())
+		return result, fmt.Errorf("update_analysis_node_script: analysis node %d is a %s node; only script / scheduler nodes (with a bound script) can be updated with this tool, use update_analysis_node_job for agent nodes", node.ID, node.NodeTypeDescription())
 	}
 
 	// params.json 文件编辑：以磁盘正文为基准编辑，再解析回request_param走统一校验流程。

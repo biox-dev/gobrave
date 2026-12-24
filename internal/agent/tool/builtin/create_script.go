@@ -218,7 +218,7 @@ func normalizeIOSchemaItems(items []map[string]any) []map[string]any {
 
 // parseContainerTemplateID 解析 container_template_id；为空时返回 0。
 //
-// 是否为 0 合法由调用方决定：create_script 与 create_analysis_node_agent 都要求必填（> 0）。
+// 是否为 0 合法由调用方决定：create_script 要求必填（> 0），update_script 等留空表示不修改。
 // 容错处理用户 / 模型可能带上的 "@container:" 前缀（如 "@container:2109711590457610240"）。
 func parseContainerTemplateID(raw string) (int64, error) {
 	idStr := strings.TrimSpace(raw)

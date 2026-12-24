@@ -65,9 +65,9 @@ func All(d Deps) []tool.Tool {
 		ListProjectAnalysisNodes(d.NodeBrowser),
 		GetAnalysisNode(d.NodeBrowser),
 		CreateAnalysisNodeScript(d.NodeCreator, d.SessionResources),
-		CreateAnalysisNodeAgent(d.AgentRunner, d.SessionResources),
+		CreateAnalysisNodeJob(d.AgentRunner, d.SessionContainerTemplate, d.SessionResources),
 		UpdateAnalysisNodeScript(d.NodeUpdater, d.NodeBrowser),
-		UpdateAnalysisNodeAgent(d.NodeUpdater, d.NodeBrowser),
+		UpdateAnalysisNodeJob(d.NodeUpdater, d.NodeBrowser),
 		BuildAnalysisNodeParams(d.ParamsBuilder),
 		RunAnalysisNode(d.Runner),
 

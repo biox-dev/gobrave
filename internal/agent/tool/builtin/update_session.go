@@ -28,7 +28,8 @@ type UpdateSessionInput struct {
 	// 空数组表示清空。
 	Resources *[]agenttypes.SessionResourceType `json:"resources"`
 	// ContainerTemplateID 是会话默认容器模板 ID（支持 "@container:<id>"）；nil 表示不修改。
-	// exec 使用该模板启动 / 复用终端容器：切换容器时先更新它，再调用 exec。
+	// exec 与 create_analysis_node_job 使用该模板：切换容器时先更新它，再调用 exec /
+	// create_analysis_node_job。
 	ContainerTemplateID *string `json:"container_template_id"`
 }
 
@@ -49,7 +50,7 @@ type UpdateSessionOutput struct {
 //   - title 提供时清洗（压缩空白、去掉包裹引号 / 标点）并截断到 255 个字符；
 //   - resources 提供时作为完整列表整体替换（清洗 + 去重，未知类型报错）；
 //   - container_template_id 提供时更新会话默认容器模板（必须是已存在的模板），
-//     后续 exec 即使用新模板启动 / 复用终端容器；
+//     后续 exec / create_analysis_node_job 即使用新模板；
 //   - title / resources / container_template_id 至少提供一个，未提供的字段保持原值；
 //   - 成功后推送事件刷新会话列表 / 会话结果面板；会话归属由实现侧按当前用户校验。
 //
@@ -76,7 +77,7 @@ func UpdateSession(updater runtimecontext.SessionUpdater) tool.Tool {
 					},
 				},
 			},
-			"container_template_id": tool.StringProperty("会话默认容器模板 ID（整数，字符串以保精度；必须是已存在的模板）。省略则默认容器模板保持不变。传入后，后续 exec 会用该模板启动 / 复用终端容器，因此切换容器先改这里再调用 exec。"),
+			"container_template_id": tool.StringProperty("会话默认容器模板 ID（整数，字符串以保精度；必须是已存在的模板）。省略则默认容器模板保持不变。传入后，后续 exec 与 create_analysis_node_job 会用该模板，因此切换容器先改这里再调用 exec / create_analysis_node_job。"),
 		}),
 		func(ctx context.Context, in UpdateSessionInput) (UpdateSessionOutput, error) {
 			sessionID := tool.SessionIDFrom(ctx)

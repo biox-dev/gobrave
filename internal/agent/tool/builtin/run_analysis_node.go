@@ -113,7 +113,7 @@ func runAnalysisNodeDescription() string {
 //
 // 行为：
 //   - 解析必填入参 analysis_node_id；
-//   - agent 命令节点（create_analysis_node_agent 创建、无脚本）：按节点自身的 run.sh 运行；
+//   - 命令型任务节点（create_analysis_node_job 创建、无脚本）：按节点自身的 run.sh 运行；
 //   - script / scheduler 脚本节点（create_analysis_node_script / 前端独立节点 / DAG 调度器）：
 //     使用节点上已保存的 request_param，按脚本最新 io_schema.json 解析并回写节点，
 //     然后重新生成 params.json 再提交运行；

@@ -13,7 +13,7 @@ import (
 
 // createCommandNodeRequest 是「手动创建命令型分析节点」的入参。
 //
-// 与内置工具 create_analysis_node_agent 的建节点部分对应：节点不绑定脚本，容器模板由节点承载，
+// 与内置工具 create_analysis_node_job 的建节点部分对应：节点不绑定脚本，容器模板由节点承载，
 // 脚本正文写到 main.sh / main.R / main.py（由 language 决定）。与工具不同，本接口额外支持
 // run=true 时创建后立即提交执行。
 type createCommandNodeRequest struct {
@@ -26,7 +26,7 @@ type createCommandNodeRequest struct {
 
 // CreateCommandAnalysisNode 手动创建一个命令型 AnalysisNode（无绑定脚本）。
 //
-// 它等价于 Agent 工具 create_analysis_node_agent 的「建节点 + 写节点脚本」，只是由用户在
+// 它等价于 Agent 工具 create_analysis_node_job 的「建节点 + 写节点脚本」，只是由用户在
 // 分析节点列表里主动触发；run.sh 由 Prepare 按语言从脚本生成，节点创建后与普通分析节点
 // 共用运行 / 停止 / 日志链路。
 func (h *AnalysisHandler) CreateCommandAnalysisNode(c *gin.Context) {

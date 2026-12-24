@@ -9,14 +9,14 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 )
 
-// UpdateAnalysisNodeAgentToolName 是「更新命令型分析节点」工具名。
-const UpdateAnalysisNodeAgentToolName = "update_analysis_node_agent"
+// UpdateAnalysisNodeJobToolName 是「更新命令型分析任务（Job）节点」工具名。
+const UpdateAnalysisNodeJobToolName = "update_analysis_node_job"
 
-// UpdateAnalysisNodeAgentInput 是 update_analysis_node_agent 工具的入参。
+// UpdateAnalysisNodeJobInput 是 update_analysis_node_job 工具的入参。
 //
 // AnalysisNodeID 为必填：模型必须显式给出要更新的 command 节点 ID。
 // 其余字段均可选：留空表示不修改对应字段；至少需要给出一个可更新字段。
-type UpdateAnalysisNodeAgentInput struct {
+type UpdateAnalysisNodeJobInput struct {
 	AnalysisNodeID      string  `json:"analysis_node_id"`      // 分析节点 ID（必填，字符串以保精度）
 	Name                string  `json:"name"`                  // 新节点名称，留空表示不修改
 	Code                string  `json:"code"`                  // 新脚本正文（写入 main.sh / main.R / main.py），留空表示不修改
@@ -27,8 +27,8 @@ type UpdateAnalysisNodeAgentInput struct {
 	NewString           string  `json:"new_string"`            // 文本替换后的内容
 }
 
-// UpdateAnalysisNodeAgentOutput 是 update_analysis_node_agent 工具返回给模型的结果。
-type UpdateAnalysisNodeAgentOutput struct {
+// UpdateAnalysisNodeJobOutput 是 update_analysis_node_job 工具返回给模型的结果。
+type UpdateAnalysisNodeJobOutput struct {
 	AnalysisNodeID      int64    `json:"analysis_node_id,string"`
 	Name                string   `json:"name,omitempty"`
 	Code                string   `json:"code,omitempty"`
@@ -41,15 +41,15 @@ type UpdateAnalysisNodeAgentOutput struct {
 	Error               string   `json:"error,omitempty"`
 }
 
-// updateAnalysisNodeAgentDescription 返回 update_analysis_node_agent 的工具描述（Markdown 格式）。
+// updateAnalysisNodeJobDescription 返回 update_analysis_node_job 的工具描述（Markdown 格式）。
 //
-// 描述里写清适用节点类型、可更新字段、「更新后默认运行」，以及 agent 命令节点的
+// 描述里写清适用节点类型、可更新字段、「更新后默认运行」，以及命令型任务节点的
 // 产物如何被系统登记为 get_analysis_node 的 output_files、要新增 / 调整登记产物时
 // 应改 code 后重跑（而不是新建节点）。
-func updateAnalysisNodeAgentDescription() string {
+func updateAnalysisNodeJobDescription() string {
 	return `## 用途
 
-更新 Agent 命令节点（creation_source=agent，无绑定脚本；脚本正文在节点工作目录的 main.sh / main.R / main.py，run.sh 由脚本派生）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true）。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
+更新命令型分析任务（Job）节点（creation_source=agent，无绑定脚本；脚本正文在节点工作目录的 main.sh / main.R / main.py，run.sh 由脚本派生）。本工具只更新，不运行；需要运行请随后调用 run_analysis_node（支持 async=true，临时长任务可后台运行）。仅适用于 get_analysis_node 返回 node_type=agent 的节点；script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 
 ## 入参
 
@@ -69,7 +69,7 @@ run.sh 是系统按节点语言（shell / R / python）从脚本生成的派生�
 
 ## 产物登记（output_files）：让文件出现在 get_analysis_node 的结果里
 
-agent 命令节点没有 output_patterns：系统在节点运行成功、输出校验通过后，只把 output/outputs.json 中列出、且路径真实存在的文件登记到文件表 go_file（file_key 为 outputs.json 的 key，role 固定 DEFAULT）。get_analysis_node 返回的 output_files 就是这些登记记录。
+命令型任务节点（node_type=agent）没有 output_patterns：系统在节点运行成功、输出校验通过后，只把 output/outputs.json 中列出、且路径真实存在的文件登记到文件表 go_file（file_key 为 outputs.json 的 key，role 固定 DEFAULT）。get_analysis_node 返回的 output_files 就是这些登记记录。
 
 要让新增 / 修改后的产物出现在 output_files 中：
 
@@ -81,10 +81,10 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 未登记进 outputs.json 的文件不会出现在 output_files 里，也无法被下游节点 / 数据集直接引用。`
 }
 
-// UpdateAnalysisNodeAgent 返回一个「更新 Agent 命令节点」工具。
+// UpdateAnalysisNodeJob 返回一个「更新命令型分析任务（Job）节点」工具。
 //
 // 适用节点类型：仅 creation_source=agent（get_analysis_node 返回 node_type=agent）的
-// 命令型节点，即 create_analysis_node_agent 创建、无绑定脚本、脚本写在 main.sh /
+// 命令型节点，即 create_analysis_node_job 创建、无绑定脚本、脚本写在 main.sh /
 // main.R / main.py 的节点。script / scheduler 类型（绑定脚本）请改用 update_analysis_node_script。
 //
 // 行为：
@@ -93,14 +93,14 @@ agent 命令节点没有 output_patterns：系统在节点运行成功、输出�
 //   - 只更新给出的字段，未给出的保持原值；
 //   - code 写入节点脚本文件（脚本正文不落库），并重建 env.sh / params.json / run.sh、
 //     清空节点输出目录（output）；
-//   - 只更新不运行；运行由 run_analysis_node 负责（支持 async）。
+//   - 只更新不运行；运行由 run_analysis_node 负责（支持 async，临时长任务可后台运行）。
 //
 // 该工具会修改业务数据并重写运行期文件，不会触发运行，因此声明 write 授权。
-func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
+func UpdateAnalysisNodeJob(updater runtimecontext.AnalysisNodeUpdater, browser runtimecontext.AnalysisNodeBrowser) tool.Tool {
 	return tool.NewFunc(
-		UpdateAnalysisNodeAgentToolName,
-		updateAnalysisNodeAgentDescription(),
-		tool.Schema("更新 agent（命令）节点的入参", map[string]any{
+		UpdateAnalysisNodeJobToolName,
+		updateAnalysisNodeJobDescription(),
+		tool.Schema("更新命令型分析任务（Job）节点的入参", map[string]any{
 			"analysis_node_id": tool.StringProperty("要更新的分析节点 ID（必填，整数，字符串以保精度）。"),
 			"name":             tool.StringProperty("新的节点名称，留空表示不修改。"),
 			"code":             tool.StringProperty("新的脚本正文（整体覆盖 main.sh / main.R / main.py），留空表示不修改。更新后立即生效。"),
@@ -111,15 +111,15 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser
 			"old_string": tool.StringProperty("文本替换模式：要替换的原文，必须在脚本中唯一出现。"),
 			"new_string": tool.StringProperty("文本替换模式：替换后的文本。"),
 		}, "analysis_node_id"),
-		func(ctx context.Context, in UpdateAnalysisNodeAgentInput) (UpdateAnalysisNodeAgentOutput, error) {
-			projectID, err := requireProjectID(ctx, UpdateAnalysisNodeAgentToolName)
+		func(ctx context.Context, in UpdateAnalysisNodeJobInput) (UpdateAnalysisNodeJobOutput, error) {
+			projectID, err := requireProjectID(ctx, UpdateAnalysisNodeJobToolName)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{}, err
+				return UpdateAnalysisNodeJobOutput{}, err
 			}
 
 			nodeID, err := parseAnalysisNodeID(in.AnalysisNodeID)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{}, wrapToolNameError(UpdateAnalysisNodeAgentToolName, err)
+				return UpdateAnalysisNodeJobOutput{}, wrapToolNameError(UpdateAnalysisNodeJobToolName, err)
 			}
 
 			name := strings.TrimSpace(in.Name)
@@ -129,37 +129,37 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser
 			if strings.TrimSpace(in.ContainerTemplateID) != "" {
 				id, err := parseContainerTemplateID(in.ContainerTemplateID)
 				if err != nil {
-					return UpdateAnalysisNodeAgentOutput{}, wrapToolNameError(UpdateAnalysisNodeAgentToolName, err)
+					return UpdateAnalysisNodeJobOutput{}, wrapToolNameError(UpdateAnalysisNodeJobToolName, err)
 				}
 				if id <= 0 {
-					return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: container_template_id must be a positive integer", UpdateAnalysisNodeAgentToolName)
+					return UpdateAnalysisNodeJobOutput{}, fmt.Errorf("%s: container_template_id must be a positive integer", UpdateAnalysisNodeJobToolName)
 				}
 				templateID = &id
 			}
 
-			file, err := parseResourceFile(in.File, UpdateAnalysisNodeAgentToolName, runtimecontext.ResourceFileScript)
+			file, err := parseResourceFile(in.File, UpdateAnalysisNodeJobToolName, runtimecontext.ResourceFileScript)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{}, err
+				return UpdateAnalysisNodeJobOutput{}, err
 			}
-			edit, err := resourceEditFrom(UpdateAnalysisNodeAgentToolName, file, in.Content, in.OldString, in.NewString)
+			edit, err := resourceEditFrom(UpdateAnalysisNodeJobToolName, file, in.Content, in.OldString, in.NewString)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{}, err
+				return UpdateAnalysisNodeJobOutput{}, err
 			}
 
 			if name == "" && code == "" && templateID == nil && edit.IsZero() {
-				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: at least one of name / code / container_template_id / file edit must be provided", UpdateAnalysisNodeAgentToolName)
+				return UpdateAnalysisNodeJobOutput{}, fmt.Errorf("%s: at least one of name / code / container_template_id / file edit must be provided", UpdateAnalysisNodeJobToolName)
 			}
 
 			if updater == nil {
-				return UpdateAnalysisNodeAgentOutput{}, fmt.Errorf("%s: analysis node updater is not available in this runtime", UpdateAnalysisNodeAgentToolName)
+				return UpdateAnalysisNodeJobOutput{}, fmt.Errorf("%s: analysis node updater is not available in this runtime", UpdateAnalysisNodeJobToolName)
 			}
 
-			preview, err := previewUpdateAnalysisNodeAgent(ctx, browser, projectID, nodeID, code, edit)
+			preview, err := previewUpdateAnalysisNodeJob(ctx, browser, projectID, nodeID, code, edit)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{AnalysisNodeID: nodeID, Error: err.Error()}, nil
+				return UpdateAnalysisNodeJobOutput{AnalysisNodeID: nodeID, Error: err.Error()}, nil
 			}
-			if err := authorizeResourceWrite(ctx, UpdateAnalysisNodeAgentToolName, fmt.Sprintf("Update analysis node %d", nodeID), preview); err != nil {
-				return UpdateAnalysisNodeAgentOutput{}, err
+			if err := authorizeResourceWrite(ctx, UpdateAnalysisNodeJobToolName, fmt.Sprintf("Update analysis node %d", nodeID), preview); err != nil {
+				return UpdateAnalysisNodeJobOutput{}, err
 			}
 
 			input := runtimecontext.AgentAnalysisUpdateInput{
@@ -180,13 +180,13 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser
 
 			result, err := updater.UpdateAgentAnalysis(ctx, input)
 			if err != nil {
-				return UpdateAnalysisNodeAgentOutput{
+				return UpdateAnalysisNodeJobOutput{
 					AnalysisNodeID: nodeID,
 					Error:          err.Error(),
 				}, nil
 			}
 
-			return UpdateAnalysisNodeAgentOutput{
+			return UpdateAnalysisNodeJobOutput{
 				AnalysisNodeID:      result.AnalysisNodeID,
 				Name:                result.Name,
 				Code:                result.Code,
@@ -201,10 +201,10 @@ func UpdateAnalysisNodeAgent(updater runtimecontext.AnalysisNodeUpdater, browser
 	)
 }
 
-// previewUpdateAnalysisNodeAgent 生成批准前预览：节点脚本旧内容 → 新内容的 diff。
+// previewUpdateAnalysisNodeJob 生成批准前预览：节点脚本旧内容 → 新内容的 diff。
 //
 // 旧内容通过浏览器直接读取（脚本正文不落库）；读取失败时退化为「新增 / 覆盖脚本」的预览。
-func previewUpdateAnalysisNodeAgent(ctx context.Context, browser runtimecontext.AnalysisNodeBrowser, projectID, nodeID int64, code string, edit runtimecontext.ResourceFileEdit) (tool.PermissionPreview, error) {
+func previewUpdateAnalysisNodeJob(ctx context.Context, browser runtimecontext.AnalysisNodeBrowser, projectID, nodeID int64, code string, edit runtimecontext.ResourceFileEdit) (tool.PermissionPreview, error) {
 	if edit.IsZero() && strings.TrimSpace(code) == "" {
 		return tool.PermissionPreview{}, nil
 	}

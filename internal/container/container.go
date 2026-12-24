@@ -623,7 +623,7 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// dag.node.completed / dag.node.failed 事件，仅保留低频状态轮询兜底。
 	must(container.Provide(agentanalysis.NewNodeRunner))
 	// 命令型分析节点创建器：把「创建命令节点并写入脚本、准备目录」能力暴露给
-	// 内置工具 create_analysis_node_agent（只创建；运行由 run_analysis_node 负责）。
+	// 内置工具 create_analysis_node_job（只创建；运行由 run_analysis_node 负责）。
 	must(container.Provide(agentanalysis.NewAgentAnalysisRunner))
 	// 终端会话注册表：把「模板 → 持久 PTY」的会话收敛到进程内，供 UI / Agent 共用。
 	// 容器创建统一由 ContainerCreateWorker 负责（实例 + runtime.Create + runtime.Start）。
@@ -670,7 +670,7 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// params.json」能力暴露给内置工具 build_analysis_node_params。
 	must(container.Provide(agentanalysis.NewParamsBuilder))
 	// 分析节点更新器：把「更新分析节点名称 / 命令型节点 / 脚本型节点」能力暴露给内置工具
-	// update_analysis_node_agent / update_analysis_node_script。
+	// update_analysis_node_job / update_analysis_node_script。
 	must(container.Provide(agentanalysis.NewNodeUpdater))
 	// 工作流写能力：创建工作流 / 更新工作流（create_workflow / update_workflow）。
 	must(container.Provide(agentworkflow.NewManager))

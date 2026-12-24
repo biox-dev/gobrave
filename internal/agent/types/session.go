@@ -36,9 +36,9 @@ type Session struct {
 	Username string `json:"username,omitempty" gorm:"-"`
 	Provider string `json:"provider" gorm:"column:provider;type:varchar(64)"`
 	Model    string `json:"model" gorm:"column:model;type:varchar(128)"`
-	// ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
-	// container_template_id 时使用它。创建会话时取 container.bash_container_template_id
-	// （未配置时回退 config.DefaultBashContainerTemplateID）。
+	// ContainerTemplateID 是会话默认使用的容器模板 ID：exec 与 create_analysis_node_job
+	// 固定使用它。创建会话时取 container.bash_container_template_id
+	// （未配置时回退 config.DefaultBashContainerTemplateID），之后可由 update_session 更新。
 	ContainerTemplateID int64 `json:"container_template_id,string" gorm:"column:container_template_id;type:bigint"`
 	// ContainerTemplateName 是 ContainerTemplateID 对应的容器模板展示名
 	// （go_container_template_definition.display_name，即 ContainerTemplateDefinition.Name）。
