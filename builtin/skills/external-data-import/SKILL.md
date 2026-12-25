@@ -1,6 +1,6 @@
 ---
 name: external-data-import
-description: 外部数据导入与数据库索引建立规范。当用户要求用表格（CSV / TSV / Excel 清单，如 /data2/.../danjun_ran_seq_meta.csv）里登记的文件跑 RNA-seq 等流程，或流程 / 脚本的输入组件是 DatasetSelect，或需要把表格中的具体文件登记到数据集时使用：必须先 list_dataset + ask_user 让用户选择目标数据集，再 get_dataset 取数据集工作目录，按表格里的真实文件名创建软链接，最后 import_dataset_dir_files 导入并用 list_file 校验。建立参考数据库 / 基因组索引时同样先询问数据集：list_file roles=[DATABASE] 查不到已有索引时，为每个索引在数据集目录下建一个独立的顶级子目录（不与其它索引共用目录），用户未特别说明时用 create_analysis_node_job 建库而不是在宿主机手工跑命令；建好后 import_dataset_dir_files(role=DATABASE) 导入，再用 list_file 查看，前缀式索引（bwa / bowtie2 / samtools 等）用 update_file 补填 prefix，脚本里优先读 prefix_path（空时回退 path）。
+description: 外部数据导入与数据库索引建立规范。当用户要求用表格（CSV / TSV / Excel 清单，如 `seq_meta.csv` 这类型号表）里登记的文件跑 RNA-seq 等流程，或流程 / 脚本的输入组件是 DatasetSelect，或需要把表格中的具体文件登记到数据集时使用：必须先 list_dataset + ask_user 让用户选择目标数据集，再 get_dataset 取数据集工作目录，按表格里的真实文件名创建软链接，最后 import_dataset_dir_files 导入并用 list_file 校验。建立参考数据库 / 基因组索引时同样先询问数据集：list_file roles=[DATABASE] 查不到已有索引时，为每个索引在数据集目录下建一个独立的顶级子目录（不与其它索引共用目录），用户未特别说明时用 create_analysis_node_job 建库而不是在宿主机手工跑命令；建好后 import_dataset_dir_files(role=DATABASE) 导入，再用 list_file 查看，前缀式索引（bwa / bowtie2 / samtools 等）用 update_file 补填 prefix，脚本里优先读 prefix_path（空时回退 path）。
 disable-render: true
 ---
 
@@ -8,7 +8,7 @@ disable-render: true
 
 **适用场景（任一命中即走本技能）**：
 
-- 用户给出一个表格路径（如 `/data2/brave_analysis_workspace/data/36/dataset/2105122068277235712/danjun_ran_seq_meta.csv`），
+- 用户给出一个表格路径（如 `/…/<项目目录>/<数据清单>.csv`），
   要求对表格里登记的数据执行 RNA-seq、WGS、宏基因组等分析；
 - 流程 / 脚本的输入组件是 `DatasetSelect`（需要「一个数据集 + 每列一个通配模式」）；
 - 用户要求把表格里的具体文件（或某个目录）添加到数据集；
@@ -17,6 +17,10 @@ disable-render: true
 **核心原则**：数据必须先「落到数据集工作目录并被 `go_file` 登记」，才能被 `DatasetSelect`、
 `FileSelect` 和脚本使用。**不允许**让脚本直接引用表格里的原始绝对路径绕开数据集，
 也不允许在未询问用户的情况下自行挑一个数据集写入。
+
+> **数据脱敏**：本技能里所有路径 / 文件名 / 数据集 ID 都是占位示例。后续写进 README、io_schema、
+> 脚本或 `save_memory` 的文本一律脱敏（不要写真实样本名、样本数量、真实文件 / 数据集 ID、项目路径、
+> 真实项目名；公共软件名、通配模式与参数默认值保持不变），口径见 `analysis-script-authoring` 开头「数据脱敏」。
 
 ~~~text
 表格 / 原始目录
@@ -51,7 +55,7 @@ DatasetSelect / FileSelect / 脚本使用（脚本索引读 prefix_path）
 5. **建索引前先查重**。调用 `list_file(dataset_id, roles=["DATABASE"])` 检查是否已有可用索引
    （比对 `file_name` / `path` / `prefix`）；已有就直接复用，不要重复建库。
 6. **每个索引独占数据集目录下的一个顶级子目录**。索引目录直接建在数据集根下：
-   `<dataset_dir>/<索引名>/`，如 `<dataset_dir>/S-1-1-assembly.bowtie2/`。
+   `<dataset_dir>/<索引名>/`，如 `<dataset_dir>/<参考名>.bowtie2/`。
    - **不要**把新索引塞进数据集根下已有的公共索引目录（如 `bowtie2_index/`）再嵌套一层；
    - **不要**和别的索引共用同一个 DATABASE 目录 —— 一条 DATABASE 记录只有一个 `prefix`，
      新索引登记到同一目录会覆盖旧索引的前缀，导致旧索引失效。
@@ -110,7 +114,7 @@ IMPORT_DIR="$DATASET_DIR/imported/<表格名去扩展名>"
 mkdir -p "$IMPORT_DIR"
 ```
 
-- 子目录名用表格名或数据主题（如 `imported/danjun_ran_seq_meta`、`rnaseq_2024`），
+- 子目录名用表格名或数据主题（如 `imported/seq_meta`、`rnaseq_2024`），
   不要用 `tmp` / `新建文件夹` 这类无意义名称。
 - 如果该子目录已存在，先 `ls -la` 看清内容；只补缺失链接，不要覆盖用户已有的真实文件。
 
@@ -198,15 +202,15 @@ list_file(dataset_id="<id>", roles=["DATABASE"])  # 指定数据集
 
 ```bash
 DATASET_DIR="<get_dataset 返回的 path>"
-INDEX_DIR="$DATASET_DIR/S-1-1-assembly.bowtie2"    # <基因组/参考名>.<工具>
+INDEX_DIR="$DATASET_DIR/<参考名>.bowtie2"    # <基因组/参考名>.<工具>
 mkdir -p "$INDEX_DIR"
 ```
 
-- **必须建在数据集目录的顶级**，命名 `<参考名>.<工具>`（如 `S-1-1-assembly.bowtie2`、
+- **必须建在数据集目录的顶级**，命名 `<参考名>.<工具>`（如 `<参考名>.bowtie2`、
   `GRCh38.bwa`、`GRCh38_gencode44.star`），一个索引一个目录；
-- 不要嵌套成 `bowtie2_index/S-1-1/` 这种二级结构，也不要复用数据集里已有的公共索引目录
-  （例如数据集里已有 `bowtie2_index/OCF-1-PACBIO-HIFI.*`，新基因组就另建
-  `S-1-1-assembly.bowtie2/`，否则两者共用一个目录会让 DATABASE 记录的 `prefix` 互相覆盖）；
+- 不要嵌套成 `bowtie2_index/<参考名>/` 这种二级结构，也不要复用数据集里已有的公共索引目录
+  （例如数据集里已有 `bowtie2_index/<旧参考名>.*`，新基因组就另建
+  `<参考名>.bowtie2/`，否则两者共用一个目录会让 DATABASE 记录的 `prefix` 互相覆盖）；
 - 索引体积大、耗时长：不要在一次 `exec` 里硬等，也不要在超时后重复启动建库。
 
 ### 2.4 用 `create_analysis_node_job` 建库（默认方式）
@@ -238,7 +242,7 @@ mkdir -p "$INDEX_DIR"
 ### 2.6 前缀式索引：用 `update_file` 补 `prefix`
 
 BWA / samtools / bowtie2 等使用「前缀」而不是单个文件，例如
-`S-1-1-assembly.1.bt2`、`S-1-1-assembly.rev.1.bt2`… 或 `genome.bwt`。
+`<参考名>.1.bt2`、`<参考名>.rev.1.bt2`… 或 `genome.bwt`。
 
 - 让 `go_file.path` 指向**索引所在目录**，`prefix` 指向该目录内的**文件名前缀**
   （不带目录），二者由系统拼接为 `prefix_path = path/prefix`。
@@ -248,7 +252,7 @@ BWA / samtools / bowtie2 等使用「前缀」而不是单个文件，例如
 ```
 update_file(
   file_id: "<list_file 返回的索引目录行 file_id>",
-  prefix: "<前缀，如 S-1-1-assembly 或 GRCh38.fa>",
+  prefix: "<前缀，如 <参考名> 或 GRCh38.fa>",
   role: "DATABASE"
 )
 ```

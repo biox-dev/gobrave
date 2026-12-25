@@ -1,6 +1,6 @@
 ---
 name: analysis-script-authoring
-description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_job 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
+description: 脚本创建与修改规范总入口：从 create_script 建脚本、确认 io_schema.json 契约、写脚本主体、写 README.md（request_param 规范）、到 create_analysis_node_script 建节点、build_analysis_node_params 组参数、run_analysis_node 跑通并迭代的固定流程；包含 io_schema.json 生成规则（inputs 组件类型、outputs 的 role、FileSelect 输入输出写法、request_param 与 params.json 的对应）、README.md 的固定模板与 request_param 写法要求（可直接复制的参数示例、扁平键、FileSelect 对象形态、产物登记、常见报错）、在已创建节点里写 / 改脚本代码的约定（最简写法、可复用解析器优先而非手工切分（GFF 用 rtracklayer、表格用 readr）、tidyverse 读表与 left_join/pivot_longer、列名归一化与列表列压平、knitr::kable 打印、按 outputs 写 outputs.json、脚本入口固定读当前目录 params.json 不用 sys.argv 且 output_dir 取 params.json）、软件安装规范（脚本里直接使用 R 包 / Python 包 / 生信软件、不提前探测安装，只有运行报错提示包或软件不存在时才用 exec 检查并尝试装到系统指定的包目录；生信软件如 prokka 优先用 mamba 安装、装进以软件名命名的 conda 环境，调用一律用 mamba run -n <env> / conda run -n <env> 命令而不写死安装 bin 绝对路径；容器基础镜像里没有 rscript / python / conda 命令时不要安装而是告知用户、网络与系统库问题先反馈用户）、生物分组不明确时必须先 ask_user、参考数据库（注释库 / 基因组索引）下载与登记规范（先用 list_dataset 定位参考数据库所在数据集，再用 list_file(dataset_id, roles=DATABASE) 查已登记库；不存在时才下载，用户未指定下载位置必须 ask_user 选 dataset，在 dataset 下建独立库目录并在目录内写 wget -c 下载脚本后执行该脚本，下载完成用 add_file_to_dataset 以 role=DATABASE 登记（基因组索引例外：建在数据集目录的顶级独立目录、优先用 create_analysis_node_job 建库、建好 import_dataset_dir_files(role=DATABASE) 导入、再用 list_file 查看并以 update_file 补 prefix），path 可为目录 / 单文件 / 索引前缀，一个库只登记一个 file，脚本内不写下载逻辑，网络失败立即反馈用户）、数据脱敏规范（README / io_schema / 脚本正文 / 参数示例一律用脱敏占位值，不暴露真实样本名、样本数量、文件 ID、数据集 ID、项目路径、真实项目名等真实数据信息，公共软件名与参数默认值等无关信息保持不变）、失败迭代与重复性错误写入 memory。用户要求新建分析脚本 / 分析节点、修改脚本、补充输出、写代码、写 R 代码、写 README、安装脚本依赖或运行节点时使用。
 ---
 
 ## 脚本创建与修改规范（总入口）
@@ -24,6 +24,40 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 
 > `inputs[]` 的逐字段细则（十种控件类型、FileSelect 完整字段表、后端解析后 params.json 的结构）
 > 见 `analysis-io-schema-spec` 技能；本技能只保留流程中必须立刻用到的要点。
+
+---
+
+## 数据脱敏：README / io_schema / 参数示例 / 脚本不能暴露真实项目数据
+
+README.md、io_schema.json、脚本正文、参数示例、节点 / 分析名示例、提交说明与 `save_memory` 都是**会长期留存、可能被复制或被发布到 store / 远程仓库**的文本。用真实数据撰写脚本或流程时，**先脱敏再落笔**：文档里只保留「分析方法 + 数据结构 + 参数类型」，不保留某个具体项目的真实数据信息。
+
+**必须脱敏（写成占位 / 泛化值）**：
+
+| 类别 | 不能写 | 写成 |
+| --- | --- | --- |
+| 文件 / 数据集 ID | 某次真实文件的 ID（`@file:` 后面那串长数字）、真实 `dataset` ID | `"<文件ID>"` / `"<数据集ID>"`（类型仍与控件一致，FileSelect 的 `file` 仍是字符串） |
+| 文件 / 目录路径 | 真实机器路径（如 `/data/.../count.tsv`、`/…/<项目目录>`） | `<项目目录>` / `<上游输出路径>` / `/…/count.tsv` |
+| 样本名 / 真实列名 / 分组名 | 真实样本名（如 `Ctrl_1` / 某项目的缩写样本号）、真实表头里带样本名的列 | `["SAMPLE_1","SAMPLE_2"]`、`["GROUP_A_1","GROUP_A_2"]`；列名用通用语义名（`gene_id` / `sample_id` / `group`） |
+| 样本数量 / 数据规模 | 「共 N 个样本」「N 个处理组」「N 行特征」这类本次数据的实际数量 | 只写结构要求（「每个样本一列」「每组至少 2 个样本」），不写本次数据的实际数量 |
+| 项目 / 分析 / 节点名 | 真实项目名、真实分析名（含真实组织 / 分组缩写的名称） | 泛化名（如 `分组差异分析_组A_vs_组B`、`example_gene_count`） |
+| 数据库 / 索引登记路径、凭据 | 真实库路径、索引前缀、内网地址、token | `<参考数据库路径>` / `<索引前缀>` |
+| 物种 / 菌株 / 参考基因组名 | 真实测序菌株、真实基因组 accession / 参考序列名 | `<参考基因组>` / `<菌株名>` / `<参考名>` |
+
+**无需变动（保留）**：公共软件与工具名（`prokka`、`quast`、`checkm2`、`bwa`、`bowtie2`、`mamba run -n prokka`）、命令与参数默认值（`min_contig: 500`、`threads: 8`、`kingdom: "Bacteria"`）、文件格式与扩展名（`*.tsv`、`*_R1.fq.gz`）、通用列语义、方法与阈值（`BH`、`padj`、`0.05`）、公共数据库名称（eggNOG / GTDB / CheckM2）。
+
+**做法（三步）**：
+
+1. 读真实数据（`get_file` / 读既有 README / 读脚本）时，只提炼「需要哪些列、什么格式、有哪些参数」这类结构信息，不把真实值抄进文档；
+2. 写 README / io_schema / 脚本示例时，把真实值替换成上表右侧的占位写法，但**必须保留类型与层级**（对象 / 数组 / 字符串 / 数字 / 布尔要写对），让人能看出参数怎么填；
+3. 收尾前自查一遍：对 README、io_schema.json、脚本正文 grep 真实文件 ID、数据集 ID、样本名、项目路径、项目 / 分析名，命中就改（校验清单里已有这一条）。
+
+补充约定：
+
+- 参数示例的「可直接复制」指**结构完整、键齐全、类型正确**，不是照抄某次真实数据；占位值写成明显待替换的形式（`"<文件ID>"`、`SAMPLE_1`、`GROUP_A_1`），并在参数表注明「按当前输入数据的真实列名 / 文件 ID 替换」；
+- 与用户本人的对话（`ask_user` 里列真实候选列名 / 取值、运行报告里引用本次结果的真实样本与数字）不受此限——那是在和用户交流；但写进脚本、README、io_schema、节点名示例、`save_memory` 的文本一律脱敏；
+- 真实输入路径只在运行期通过 `params.json` 传入（脚本读 `params$<name>$path`），**绝不写进脚本正文或 README**；
+- 从既有脚本 / README 迁移或补写时，若发现历史文本里混入了真实数据信息，顺手脱敏后再保存，不要原样复制到新脚本 / 新流程的 README；
+- 数据库路径 / 版本等确需写进文档时，只写占位路径与库名 + 版本（如 `<参考数据库路径>/eggnog-mapper-5.0.2/`），不写某台机器上的真实绝对路径。
 
 ---
 
@@ -95,14 +129,14 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
 6) **写 README.md（创建与修改脚本时都必须做）**：用 `update_script`（`file=readme`）写入脚本目录的
    README.md，按第三节「README.md：request_param 规范」的固定模板写：脚本用途 → 输入数据要求 →
    参数说明表（request_param 键 / 类型 / 说明）→ **可直接复制的 request_param 示例** → 输出产物 →
-   注意事项。
+   注意事项；示例里的文件 ID / 样本名 / 路径 / 项目名一律按「数据脱敏」写成占位值，不抄真实数据。
    - `create_script` 时也可以直接传 `readme` 一次写好；后续脚本有改动（新增 / 改名参数、改输出、改数据要求）
      **必须同步更新 README**，并在写完代码、建节点之前完成，不要留到最后补。
    - README 必须反映**当前**的 io_schema 与脚本实际读取的 `params$` 键，包括未声明的扁平键；
      这是后续 agent 走 `data-file-analysis` 技能时唯一依赖的「使用方法」。
 
 7) **建节点 = `create_analysis_node_script`（只创建，不运行）**，然后 `run_analysis_node` 运行：
-   - 传入 `script_id` + `name`（必填，必须有意义、能说明本次分析，中文或英文，如 `脾脏基因计数_SP_vs_SA差异分析`）+ **完整的 request_param**（= 第 3 步摸到的全部键，含未声明的扁平键）；
+   - 传入 `script_id` + `name`（必填，必须有意义、能说明本次分析，中文或英文，如 `分组差异分析_组A_vs_B组`）+ **完整的 request_param**（= 第 3 步摸到的全部键，含未声明的扁平键）；
    - `create_analysis_node_script` 只创建节点、写入参数与 params.json，不触发运行；返回 `analysis_node_id`、
      `workspace_dir` / `params_path` / `script_file_path` / `io_schema_path`，直接拿来用，不必再去磁盘找路径；
    - 随后调用 `run_analysis_node(analysis_node_id=<analysis_node_id>)` 运行并拿到 status / success / log / log_path；
@@ -119,9 +153,10 @@ description: 脚本创建与修改规范总入口：从 create_script 建脚本�
    直到返回 success=true 才算完成本次任务。若日志显示缺少 R 包 / Python 包 / conda 软件，回到第六节
    判断“容器里有没有对应运行时”，而不是无限重试。
 
-10) **收尾前做 README 一致性检查**：脚本最终能跑通后，核对 README 的参数表 / 示例 request_param /
-   产物清单与最终 io_schema、脚本实际读取的键、outputs.json 键名是否完全一致；不一致就再改 README。
-   README 里必须能直接复制出一份**真的能跑通**的 request_param 示例。
+10) **收尾前做 README 一致性 + 脱敏检查**：脚本最终能跑通后，核对 README 的参数表 / 示例 request_param /
+    产物清单与最终 io_schema、脚本实际读取的键、outputs.json 键名是否完全一致；不一致就再改 README。
+    README 里必须能直接复制出一份**结构完整、键齐全、类型正确**的 request_param 示例，
+    且其中的文件 ID / 数据集 ID / 样本名 / 路径 / 项目名是脱敏占位值（不暴露真实数据）。
 
 ### 流程约束
 
@@ -422,10 +457,11 @@ README.md 是脚本的「使用方法」文档，存在脚本目录下（`get_sc
 `readme_content` 就是它的正文）。后续 agent 在 `data-file-analysis` 技能里**优先只读这份 README**
 就组织 request_param 调 `create_analysis_node_script`，因此它必须满足：
 
-- 读完就能写出**完整、可直接复制运行**的 request_param；
+- 读完就能写出**完整、可直接复制运行**的 request_param（结构 / 键 / 类型齐备，真实值按当前数据替换）；
 - 参数表覆盖 io_schema 的全部 inputs **以及脚本额外读取的扁平键**；
 - 输入数据要求写清「必须是哪类表格、必须有哪些列」，让 agent 一眼判断当前数据能不能用；
-- 产物清单与 `outputs[].name` 一一对应，下游按 role 引用时才不会选错。
+- 产物清单与 `outputs[].name` 一一对应，下游按 role 引用时才不会选错；
+- **全文脱敏**：不出现真实文件 ID、数据集 ID、样本名、样本数量、项目路径、项目 / 分析名（见开头的「数据脱敏」）。
 
 ### 何时必须写 / 更新 README
 
@@ -451,10 +487,10 @@ README.md 是脚本的「使用方法」文档，存在脚本目录下（`get_sc
 | `<输入参数名>`（表达矩阵） | TSV / XLS 表格，首行表头 | 必须含**基因标识列**（如 `gene_id`）与**每个样本一列**的原始 count；样本列名即 `control` / `treatment` 要填的值。 |
 | `<可选输入参数名>` | TSV | 说明用途与缺省行为（不提供时结果如何）。 |
 
-示例（本项目 <文件名> 前几列）：
+示例（脱敏后的列结构，样本名用占位值，不要抄真实表头 / 真实样本数）：
 
 ```
-gene_id   SP1    SP2   ...  gene_name  ...
+gene_id   SAMPLE_1   SAMPLE_2   ...  gene_name  ...
 ```
 
 ## 二、参数说明
@@ -463,17 +499,17 @@ gene_id   SP1    SP2   ...  gene_name  ...
 | --- | --- | --- |
 | `count.file` | 字符串 | 表达矩阵的**文件 ID**（不是路径），填 `@file:<id>` 冒号后的数字；脚本从 `params$count$path` 读路径。 |
 | `count.feature` | 字符串 | count 表里作为基因标识的真实列名（如 `gene_id` / `gene_name`）。 |
-| `count.control` | 字符串数组 | 对照组样本名，必须是 count 表里的真实列名。 |
+| `count.control` | 字符串数组 | 对照组样本名，必须是 count 表里的真实列名（示例用占位名，按当前数据替换）。 |
 
-### 参数示例（可直接复制运行）
+### 参数示例（可直接复制，值按当前数据替换）
 
 ```json
 {
   "count": {
-    "file": "2121084345698488320",
-    "feature": "gene_name",
-    "control": ["SA1", "SA2", "SA3"],
-    "treatment": ["CF1", "CF2", "CF3"]
+    "file": "<文件ID>",
+    "feature": "gene_id",
+    "control": ["GROUP_A_1", "GROUP_A_2"],
+    "treatment": ["GROUP_B_1", "GROUP_B_2"]
   },
   "gene_sig_type": "padj",
   "gene_sig_threshold": 0.05
@@ -505,7 +541,7 @@ gene_id   SP1    SP2   ...  gene_name  ...
 ```
 create_analysis_node_script(
   script_id: "<脚本 ID>",
-  name: "<有意义的中文或英文节点名，如 脾脏基因计数_SP_vs_SA差异分析>",
+  name: "<有意义的中文或英文节点名，如 分组差异分析_组A_vs_组B>",
   request_param: <上面的参数示例>
 )
 run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
@@ -521,31 +557,34 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 
 ### README 中 request_param 的书写规则
 
-参数示例是 README 里最重要的一段，必须按以下规则写，示例要能被直接复制：
+参数示例是 README 里最重要的一段，必须按以下规则写，示例要能被直接复制（**示例值一律脱敏**）：
 
 1. **键名 = io_schema `inputs[].name`**，再叠加脚本实际读取但 io_schema 未声明的扁平键
    （如 `gene_sig_type`），一个都不要漏；`Divider` 不产生参数，不要写进示例。
    **`analysis_name` 由系统自动注入 `params.json`，不要写进 request_param 或示例。**
-2. **示例必须是完整的一份**：所有必填项都给真实值，不要写 `<待填>` 之类占位符；
+2. **示例必须是完整的一份**：所有必填项都给**类型正确、完整可替换**的脱敏值（如 `"<文件ID>"`、
+   `["GROUP_A_1","GROUP_A_2"]`），不要漏键、不要只写一半，也不要留 `"<待填>"` 这种看不出类型的空壳；
+   「可直接复制」指结构可直接照抄、值按当前数据替换；
    可选输入（如 `anno`）在说明里写「不提供则如何」，在示例里可以整段省略。
-3. **FileSelect 输入写对象**，`file` 填文件 ID 字符串，其余键为列名：
+3. **FileSelect 输入写对象**，`file` 填**占位**文件 ID 字符串（不是真实 ID），其余键为列名：
 
    ~~~json
-   { "count": { "file": "2121084345698488320", "feature": "gene_name",
-                "control": ["SA1", "SA2"], "treatment": ["CF1", "CF2"] } }
+   { "count": { "file": "<文件ID>", "feature": "gene_id",
+                "control": ["GROUP_A_1", "GROUP_A_2"], "treatment": ["GROUP_B_1", "GROUP_B_2"] } }
    ~~~
 
    并在参数表里写明「脚本从 `params$count$path` 读路径」，避免 agent 误传文件路径。
 4. **类型必须与控件一致**：`BaseInputNumber` 给 JSON 数字（`0.05`，不是 `"0.05"`）、
    `BaseSwitch` 给布尔、`BaseTextAreaNum` 给逗号分隔字符串、`BaseSelect` 填 `value` 而非 `label`。
-5. **样本 / 分组类参数要在示例里给出真实列名形式**（如 `["SA1","SA2","SA3"]`），
-   并在参数表说明「必须是输入表里的真实列名，区分大小写与空格」。
+5. **样本 / 分组类参数用脱敏占位名**（如 `["GROUP_A_1","GROUP_A_2"]`），**不抄真实样本名 / 真实列名 /
+   真实样本数量**；并在参数表说明「必须是输入表里的真实列名，区分大小写与空格」（真实列名由运行时数据决定）。
 6. **`analysis_name` 是系统自动注入的运行期字段**：在注意事项里说明产物文件名使用 `params$analysis_name`
    作前缀、并建议去除空格；不要把它当 request_param 参数写进参数表 / 示例。其它命名类参数仍要写明非空要求。
 7. **参数表逐行对应 io_schema**：类型一列写「字符串 / 数字 / 布尔 / 字符串数组 / 对象（FileSelect）」，
    说明里写清默认值、取值范围、与表单 label 的对应关系（方便人类用户按表单填写）。
-8. **不要在 README 里写死某次分析的样本名 / 文件 ID 作为唯一取值**：示例可以给真实值便于复制，
-   但参数表必须说明这些值要按当前数据替换。
+8. **不要在 README 里出现任何真实数据信息**：真实文件 / 数据集 ID、真实样本名与列名、样本数量、
+   项目路径、真实项目 / 分析名、物种 / 菌株名都要脱敏成占位值；参数表必须说明「这些值按当前输入数据替换」。
+   公共软件名、参数默认值、格式与阈值等公共信息照常保留（完整清单见开头「数据脱敏」）。
 
 ### 校验：README 与契约一致
 
@@ -555,7 +594,9 @@ run_analysis_node(analysis_node_id: "<上一步返回的 analysis_node_id>")
 - README 参数表里的每个键，脚本里确实有对应的 `params$<key>` 读取（或说明为表单布局键）；
 - README 参数示例能通过 `build_analysis_node_params` 且无 `not declared in script io_schema inputs` /
   `missing required io_schema input(s)` 之外的新增 warning；
-- README 产物契约名与 io_schema `outputs[].name`、脚本写出的 outputs.json 键名完全一致。
+- README 产物契约名与 io_schema `outputs[].name`、脚本写出的 outputs.json 键名完全一致；
+- README / io_schema.json / 脚本 grep 不到真实文件 ID、数据集 ID、真实样本名、项目真实路径、项目 / 分析名
+  （脱敏检查，见开头「数据脱敏」）。
 
 ---
 
@@ -855,7 +896,7 @@ jsonlite::write_json(outputs, file.path(params$output_dir, "outputs.json"), auto
 
   - 有 mamba 用 `mamba run -n <env> <cmd>`；没有则用 `conda run -n <env> --no-capture-output <cmd>`
     （加 `--no-capture-output` 才能把软件日志实时打出来）；
-  - **禁止**写 `export PATH=.../envs/prokka/bin:$PATH`、`/data2/.../package/conda-<id>/prokka/bin/prokka`
+  - **禁止**写 `export PATH=.../envs/prokka/bin:$PATH`、`/…/package/conda-<id>/prokka/bin/prokka`
     这类绝对路径：换容器 / 换项目就失效，也违反「不硬编码路径」的约定；
   - 软件装在 `-p` 前缀目录（历史遗留）时同理用
     `conda run -p "$CONDA_PACKAGE_DIR/<软件名>" --no-capture-output <cmd>`，仍不写 bin 绝对路径。
@@ -912,7 +953,7 @@ mamba run -n bwa bwa 2>&1 | head -n 1   # 无 mamba 时用 conda run -n bwa --no
 
 ~~~bash
 # 对：走 mamba run / conda run，脚本可移植
-mamba run -n prokka prokka --outdir "$OD" --prefix demo --kingdom Bacteria --genus Ligilactobacillus "$IN"
+mamba run -n prokka prokka --outdir "$OD" --prefix demo --kingdom Bacteria --genus ExampleGenus "$IN"
 
 # 错：写死环境里的 bin 路径，换容器 / 换项目即失效
 export PATH="/…/package/conda-<id>/prokka/bin:$PATH"
@@ -1006,7 +1047,7 @@ add_file_to_dataset(dataset_id="<目标 dataset>", path="<库路径>", role="DAT
 | --- | --- | --- |
 | 目录型（一个库 = 一个目录，多数注释库） | 目录绝对路径 | 目录本身会被登记为一个 file（`is_dir=true`），不要逐个文件登记 |
 | 单文件型（如一个 `.hmm` / 一个 `.dmnd` / 一个 `.tar.gz`） | 文件绝对路径 | 普通文件登记 |
-| 基因组索引（多扩展名同一前缀，如 `genome.fa{,.fai,.amb,.ann,.bwt,.pac,.sa}` / `S-1-1-assembly.{1,2,rev.1,rev.2}.bt2`） | 索引所在**独立目录**的绝对路径 | 目录名用 `<参考名>.<工具>`（如 `S-1-1-assembly.bowtie2`），一个索引一个顶级目录 |
+| 基因组索引（多扩展名同一前缀，如 `genome.fa{,.fai,.amb,.ann,.bwt,.pac,.sa}` / `<参考名>.{1,2,rev.1,rev.2}.bt2`） | 索引所在**独立目录**的绝对路径 | 目录名用 `<参考名>.<工具>`（如 `<参考名>.bowtie2`），一个索引一个顶级目录 |
 
 **基因组索引的专用流程（与普通注释库不同，优先按这套走）**：
 
@@ -1074,7 +1115,7 @@ add_file_to_dataset(dataset_id="<目标 dataset>", path="<库路径>", role="DAT
 
 注意：
 
-- 只记录**可复用的规律**，不要把一次性的临时值（具体文件 ID、随机路径、某次的数据列名）写进记忆；
+- 只记录**可复用的规律**，不要把一次性的临时值（具体文件 ID、随机路径、真实样本名、样本数量、某次的数据列名）写进记忆；
 - 同一条注意事项再次出现时，用 `save_memory` 传 `memory_id` 更新原记忆，不要重复新建
   （可从系统提示词的「相关记忆」块中拿到已有记忆的 ID 与内容）；
 - 记忆里写的是「避免错误的方法」，不要写与本次任务无关的对话摘要；

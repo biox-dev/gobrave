@@ -1,6 +1,6 @@
 ---
 name: analysis-io-schema-spec
-description: 生成 / 修改脚本 io_schema.json（get_script 返回的 io_schema_path）的输入契约规范：只允许 BaseInput、BaseTextArea、BaseTextAreaNum、BaseInputNumber、BaseSwitch、BaseColorPicker、ThreeColorPicker、Divider、BaseSelect、FileSelect 十种基础控件类型；逐项说明字段写法、request_param 取值与后端解析后的 params.json 结构；其中 FileSelect 给出完整字段表、UI 渲染与 request_param 形态、后端合并文件记录的解析规则、脚本读取方式与常见错误。编写、校验 io_schema.json 或推算 params.json 时使用。
+description: 生成 / 修改脚本 io_schema.json（get_script 返回的 io_schema_path）的输入契约规范：只允许 BaseInput、BaseTextArea、BaseTextAreaNum、BaseInputNumber、BaseSwitch、BaseColorPicker、ThreeColorPicker、Divider、BaseSelect、FileSelect 十种基础控件类型；逐项说明字段写法、request_param 取值与后端解析后的 params.json 结构；其中 FileSelect 给出完整字段表、UI 渲染与 request_param 形态、后端合并文件记录的解析规则、脚本读取方式与常见错误；并约定 io_schema 里的 label / description / 枚举 / 示例值一律脱敏（不写真实样本名、样本数量、文件与数据集 ID、项目路径）。编写、校验 io_schema.json 或推算 params.json 时使用。
 disable-render: true
 ---
 
@@ -28,6 +28,10 @@ disable-render: true
 > 本技能只覆盖 `inputs`（表单输入）。`outputs` / `params` / `ui` / `scatter` / `workflow`
 > 等其余顶层键沿用 `analysis-script-authoring` 技能的约定，不要在这里发明新结构。
 > **不要在 io_schema 里写 `resources`**：运行资源由具体分析节点决定，写死容易误导。
+>
+> **数据脱敏**：io_schema 的 `label` / `description` / 枚举 `data` / `initialValue` 与本文档里的
+> 示例值一律脱敏：不写真实样本名与样本数量、真实文件 / 数据集 ID、项目路径、真实项目名；
+> 通用列名、公共软件名、参数默认值保留（口径与完整清单见 `analysis-script-authoring` 开头「数据脱敏」）。
 
 ---
 
@@ -197,8 +201,8 @@ disable-render: true
   "count": {
     "file": "123",
     "feature": "gene_id",
-    "control": ["S1", "S2"],
-    "treatment": ["S3", "S4"]
+    "control": ["SAMPLE_1", "SAMPLE_2"],
+    "treatment": ["SAMPLE_3", "SAMPLE_4"]
   }
 }
 ~~~
@@ -228,7 +232,8 @@ disable-render: true
 
 ### 4.5 解析后的 params.json（可直接推算）
 
-以上面的 `count` 为例，`params.json` 中会出现：
+以上面的 `count` 为例，`params.json` 中会出现（路径 / 样本名均为**脱敏占位**：
+在 io_schema、README、脚本示例里不要写真实文件 ID、真实样本名、真实项目路径）：
 
 ~~~json
 {
@@ -239,7 +244,7 @@ disable-render: true
     "file_name": "count.tsv",
     "component_id": "",
     "file_type": "tsv",
-    "path": "/data2/brave_analysis_workspace/data/36/.../count.tsv",
+    "path": "/…/project/.../count.tsv",
     "format": "tsv",
     "size": 20480,
     "md5": "…",
@@ -247,14 +252,14 @@ disable-render: true
     "description": "",
     "file": "123",
     "feature": "gene_id",
-    "control": ["S1", "S2"],
-    "treatment": ["S3", "S4"],
+    "control": ["SAMPLE_1", "SAMPLE_2"],
+    "treatment": ["SAMPLE_3", "SAMPLE_4"],
     "form_type": "FileSelect",
     "groups": ["feature", "control", "treatment"]
   },
   "analysis_name": "本次分析名称",
   "output_dir": "/…/output",
-  "project_dir": "/…/data/36",
+  "project_dir": "/…/project",
   "node_cached_dir": "/…/cached"
 }
 ~~~

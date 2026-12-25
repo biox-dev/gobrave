@@ -1,6 +1,6 @@
 ---
 name: workflow-authoring
-description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。创建前必须先用 list_project_scripts 盘点当前项目脚本，已有满足需求的脚本直接复用其 script_id（不要重复新建），只有项目里确实没有可用脚本时才按 analysis-script-authoring 新建。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、README.md 固定模板与 request_param 写法规则（顶层输入节点键 + nodes.<node_id> 节点级参数、可直接复制的完整参数示例、产物登记、运行方式、校验清单）、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）、修改 DAG 或写工作流 README 时使用。
+description: 创建 / 更新 gobrave 分析工作流的规范入口。工作流由两类节点组成：输入节点（node_type=input，声明工作流级参数 input 与输出端口 outputs）和脚本节点（node_type=script，引用 script_id），二者由 edges 连接。创建前必须先用 list_project_scripts 盘点当前项目脚本，已有满足需求的脚本直接复用其 script_id（不要重复新建），只有项目里确实没有可用脚本时才按 analysis-script-authoring 新建。本技能说明 dag_definition 的 nodes / edges 结构、node_id 与 script_id 来源、输入节点的 input/outputs 与参数包装规则（FileSelect 按 port_name 包成端口键 map、DatasetSelect 按 columns 展开）、节点参数按 node_id 隔离（request_param.nodes.<node_id>.<name>，不同节点同名输入互不冲突）、edges 的句柄契约、Scatter（脚本节点写 scatter="each"，展开源由入边推导）与 Gather（field + mode=list）的用法、DatasetSelect/FileSelect 与 request_param 的对应关系、典型组合、完整最小示例、README.md 固定模板与 request_param 写法规则（顶层输入节点键 + nodes.<node_id> 节点级参数、可直接复制的完整参数示例、产物登记、运行方式、校验清单）、数据脱敏规范（README / dag_definition / 参数示例只用脱敏占位值，不暴露真实样本名、样本数量、文件与数据集 ID、真实路径、真实项目名，公共软件名与参数默认值保持不变）、常见错误与排查清单。用户要求新建工作流、编排脚本节点、按样本并行（scatter）、合并多样本结果（gather）、修改 DAG 或写工作流 README 时使用。
 disable-render: true
 ---
 
@@ -19,6 +19,44 @@ disable-render: true
 > 输入节点是 `dag_definition` 的真实结构，不再有顶层 `inputs[]`。表单来自两处：
 > 输入节点的 `input` 配置，以及脚本自身 `io_schema.inputs` 中**未被 `edges` 连接**的
 > 输入（后端自动补进表单）。
+
+---
+
+## 数据脱敏：README / dag_definition / 参数示例不能暴露真实项目数据
+
+工作流 README.md、`dag_definition.json` 里的 `name` / `label` / 示例值、参数示例、提交说明与
+`save_memory` 都是**会长期留存、可能被复制或被发布到 store / 远程仓库**的文本。用真实数据编排流程时
+**先脱敏再落笔**：文档里只保留「分析方法 + 数据结构 + 参数类型」，不保留某个具体项目的真实数据信息。
+
+**必须脱敏（写成占位 / 泛化值）**：
+
+| 类别 | 不能写 | 写成 |
+| --- | --- | --- |
+| 文件 / 数据集 ID | 某次真实文件的 ID（`@file:` 后的长数字）、真实 `dataset` ID | `"<文件ID>"` / `"<数据集ID>"` |
+| 样本名 / 真实列名 / 分组名 | 真实样本名（如 `Ctrl_1` / 某项目的缩写样本号）、真实表头里带样本名的列 | `SAMPLE_1` / `SAMPLE_2`、`GROUP_A_1`；列名用通用语义名 |
+| 样本数量 / 数据规模 | 「共 N 个样本」「N 个处理组」「N 条记录」这类本次数据的实际数量 | 只写结构要求（「每个样本一对 reads」「每组至少 2 个样本」） |
+| 真实路径 | 真实项目 / 输出 / 数据库路径（`/data/.../xxx`） | `<项目目录>` / `<上游输出路径>` / `<参考数据库路径>` |
+| 脚本 UUID / 节点命名 | 真实 `script_id` UUID、真实项目 / 分析名 | `<script_id>_1`、泛化分析名（如 `分组差异分析_组A_vs_组B`） |
+| 物种 / 菌株 / 参考基因组名 | 真实测序菌株、真实基因组 accession / 参考名 | `<参考基因组>` / `<菌株名>` / `<参考名>` |
+| 凭据 / 内网地址 | token、内网 IP / 域名 | `<token>` / `<内网地址>` |
+
+**无需变动（保留）**：公共软件与工具名（`prokka`、`quast`、`checkm2`、`panaroo`、`bwa`、`bowtie2`）、
+命令与参数默认值（`min_contig: 500`、`threads: 8`、`kingdom: "Bacteria"`、`gcode: 11`）、
+文件格式与通配模式（`*_R1.fq.gz`）、通用列语义、阈值与方法名、公共数据库名称（eggNOG / GTDB / CheckM2）。
+
+补充约定：
+
+- 参数示例的「可直接复制」指**结构完整、键齐全、类型正确**，不是照抄某次真实数据；占位值写成明显
+  待替换的形式（`"<文件ID>"`、`SAMPLE_1`），参数表里注明「按当前输入数据的真实列名 / 文件 ID 替换」；
+- `node_id` 必须是本工作流 `dag_definition.json` 里的实际值（这项不脱敏，否则 `nodes.<node_id>` 无法映射），
+  但**示例模板 / 技能文档里的 `script_id` UUID、项目名、分析名要脱敏**；
+- 与用户本人的对话（`ask_user`、运行报告里引用本次结果的真实样本与数字）不受此限；写进 README /
+  `dag_definition` 示例 / `save_memory` 的文本一律脱敏；
+- 收尾前对 README 与 `dag_definition.json` grep 真实文件 ID、数据集 ID、样本名、项目路径、项目 / 分析名，
+  命中就改（校验清单里已有这一条）；
+- 脚本侧 README / io_schema 的脱敏规则见 `analysis-script-authoring` 技能开头的「数据脱敏」一节，口径一致。
+
+---
 
 先记住五条硬约束：
 
@@ -61,24 +99,24 @@ disable-render: true
       }
     },
     {
-      "node_id": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1_1",
+      "node_id": "<script_id_a>_1",
       "node_type": "script",
-      "script_id": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1",
+      "script_id": "<script_id_a>",
       "position": { "x": -153.41, "y": -196.57 },
       "scatter": "each"
     },
     {
-      "node_id": "216eb164-2d34-4770-a9e2-a6c34ee21fc6_1",
+      "node_id": "<script_id_b>_1",
       "node_type": "script",
-      "script_id": "216eb164-2d34-4770-a9e2-a6c34ee21fc6",
+      "script_id": "<script_id_b>",
       "position": { "x": 265.11, "y": -138.35 }
     }
   ],
   "edges": [
-    { "source": "input-reads", "sourceHandle": "reads1", "target": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1_1", "targetHandle": "reads1" },
-    { "source": "input-reads", "sourceHandle": "reads2", "target": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1_1", "targetHandle": "reads2" },
-    { "source": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1_1", "sourceHandle": "clean_r1", "target": "216eb164-2d34-4770-a9e2-a6c34ee21fc6_1", "targetHandle": "reads1" },
-    { "source": "fdab7fc9-5ade-49f2-ab91-62beca52c9e1_1", "sourceHandle": "clean_r2", "target": "216eb164-2d34-4770-a9e2-a6c34ee21fc6_1", "targetHandle": "reads2" }
+    { "source": "input-reads", "sourceHandle": "reads1", "target": "<script_id_a>_1", "targetHandle": "reads1" },
+    { "source": "input-reads", "sourceHandle": "reads2", "target": "<script_id_a>_1", "targetHandle": "reads2" },
+    { "source": "<script_id_a>_1", "sourceHandle": "clean_r1", "target": "<script_id_b>_1", "targetHandle": "reads1" },
+    { "source": "<script_id_a>_1", "sourceHandle": "clean_r2", "target": "<script_id_b>_1", "targetHandle": "reads2" }
   ]
 }
 ```
@@ -196,7 +234,7 @@ disable-render: true
 ```json
 {
   "reads": {
-    "dataset": "2105122068277235712",
+    "dataset": "<数据集ID>",
     "reads1": "*_R1.fq.gz",
     "reads2": "*_R2.fq.gz"
   }
@@ -208,8 +246,8 @@ disable-render: true
 ```json
 {
   "reads": [
-    { "node_name": "S1", "reads1": { "path": ".../S1_R1.fq.gz" }, "reads2": { "path": ".../S1_R2.fq.gz" } },
-    { "node_name": "S2", "reads1": { "path": ".../S2_R1.fq.gz" }, "reads2": { "path": ".../S2_R2.fq.gz" } }
+    { "node_name": "SAMPLE_1", "reads1": { "path": ".../SAMPLE_1_R1.fq.gz" }, "reads2": { "path": ".../SAMPLE_1_R2.fq.gz" } },
+    { "node_name": "SAMPLE_2", "reads1": { "path": ".../SAMPLE_2_R1.fq.gz" }, "reads2": { "path": ".../SAMPLE_2_R2.fq.gz" } }
   ]
 }
 ```
@@ -456,7 +494,7 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 > 的项）；没有未连接输入的节点不用出现在 `nodes` 里。`node_id` 必须与 dag_definition.json
 > 中的键逐字一致（含 UUID 与 `_1` 后缀）。
 
-### 参数示例（可直接复制运行）
+### 参数示例（可直接复制，值按当前数据替换）
 
 ```json
 {
@@ -464,8 +502,8 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
   "nodes": {
     "quast_1": { "min_contig": 500, "threads": 8 },
     "checkm2_1": { "checkm2_db": { "file": "<CheckM2 库文件 ID>" }, "threads": 8 },
-    "prokka_1": { "kingdom": "Bacteria", "genus": "Ligilactobacillus", "species": "murinus", "gcode": 11, "locustag": "LM", "cpus": 8 },
-    "c86706f0-145c-4e96-a5ce-c29aa1fdd642_1": { "frag_len": 3000, "kmer_size": 16, "min_fraction": 0.2, "threads": 4 }
+    "prokka_1": { "kingdom": "Bacteria", "genus": "<属名>", "species": "<种名>", "gcode": 11, "locustag": "EX", "cpus": 8 },
+    "<script_id>_1": { "frag_len": 3000, "kmer_size": 16, "min_fraction": 0.2, "threads": 4 }
   }
 }
 ```
@@ -480,7 +518,7 @@ DatasetSelect 的 `reads1/reads2` 可以连到脚本的 `reads1/reads2`，也可
 | 节点 | 产物句柄 | 文件 / 内容 |
 | --- | --- | --- |
 | `quast_1` | `quast_summary` | `quast_summary.tsv` ... |
-| `a616..._1` | `checkm2_summary` | gather 汇总表 + 图 ... |
+| `checkm2_1` | `checkm2_summary` | gather 汇总表 + 图 ... |
 
 ## 五、运行方式
 
@@ -528,7 +566,8 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
 3. **只写未被边连接的输入**：`io_schema.inputs` 中出现在某条入边 `targetHandle` 的输入
    （含 gather 句柄）由上游自动提供，**不要**写进参数表或示例；没有未连接输入的节点
    整体省略 `nodes.<node_id>` 即可。
-4. **示例必须是完整的一份**：所有必填项给真实值（真实文件 ID 形式），不要写 `<待填>`；
+4. **示例必须是完整的一份**：所有必填项给**类型正确、完整可替换的脱敏值**（如 `"<文件ID>"`、`<script_id>_1`），
+   不要漏键，也不要留看不出类型的空壳；「可直接复制」指结构可直接照抄、值按当前数据替换；
    有 `initialValue` 默认可用的可选输入可在表里写明默认值、示例里省略。可选输入写明
    「不提供则如何」。
 5. **类型与控件一致**：
@@ -546,8 +585,10 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
    `request_param` / `nodes.<node_id>`）。脚本可用它作产物文件名前缀，文件名建议把空格替换为 `_`。
 8. **参数表按「工作流级 / 节点级」两张表分开列**：节点级表要写清 `node_id` 与完整键路径
    （`nodes.<node_id>.<input_name>`），方便 agent 直接映射，不靠猜。
-9. **不写死某次数据的样本名 / 文件 ID 作为唯一取值**：示例给真实形式便于复制，但参数表
-   必须说明这些值按当前数据替换；分组 / 样本名要写「必须是输入里的真实列名 / 文件名」。
+9. **示例里不出现真实数据信息**：真实文件 / 数据集 ID、真实样本名与列名、样本数量、真实路径、
+   真实项目 / 分析名、物种 / 菌株名一律脱敏成占位值（如 `"<文件ID>"`、`SAMPLE_1`、`GROUP_A_1`），
+   参数表必须说明这些值按当前数据替换；分组 / 样本名要写「必须是输入里的真实列名 / 文件名」。
+   公共软件名、参数默认值与格式通配保持原样（详见开头「数据脱敏」）。
 10. **产物清单与节点对应**：写清哪个 `node_id` 产出哪些 `outputs` 句柄与文件名（含 gather
     汇总节点），便于运行后汇报与下游引用。
 
@@ -560,7 +601,9 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
 - 每个 `nodes.<node_id>.<name>` 都在该节点脚本 `io_schema.inputs` 里，且**不在**该节点的
   入边 `targetHandle` 里（未被边连接）；
 - 示例里的必填项齐全，能被 `create_analysis_workflow` 接受（无 missing input / 解析错误）；
-- 产物契约名与脚本 `io_schema.outputs`、`outputs.json` 键名一致。
+- 产物契约名与脚本 `io_schema.outputs`、`outputs.json` 键名一致；
+- README / `dag_definition.json` grep 不到真实文件 ID、数据集 ID、真实样本名、项目真实路径、项目 / 分析名
+  （脱敏检查，见开头「数据脱敏」）。
 
 ---
 
@@ -637,4 +680,6 @@ run_analysis_workflow(analysis_id: "<上一步返回的 analysis_id>")
       `request_param` 示例（顶层键 = 输入节点 `input.name`，节点级在 `nodes.<node_id>`）、
       产物清单、运行方式；
 - [ ] README 的 `nodes` 键与 `dag_definition.json` 的 `node_id` 逐字一致，且只包含未被边连接的输入；
+- [ ] README / `dag_definition.json` 已完成脱敏：无真实文件 ID、数据集 ID、真实样本名与样本数量、
+      项目真实路径、真实项目 / 分析名（公共软件名与参数默认值保持不变）；
 - [ ] DAG 有变化时 README 已同步更新（`update_workflow(file="readme")`）。

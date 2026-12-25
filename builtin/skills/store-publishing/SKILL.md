@@ -12,6 +12,10 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 固定顺序：
 
 1. 查询并确认目标组件（`get_workflow` / `get_script`），同时记住返回的 `remote_url`；
+   **发布前先做数据脱敏检查**：脚本 / 工作流的 README、`io_schema.json`、`dag_definition.json`、脚本正文里
+   若残留真实样本名、样本数量、文件 / 数据集 ID、项目路径、真实项目 / 分析名、菌株 / 参考基因组名，
+   先用 `update_script` / `update_workflow` 改成占位值（如 `"<文件ID>"`、`SAMPLE_1`）再发布；公共软件名、
+   参数默认值、格式与阈值等无关信息不用改（完整清单见 `analysis-script-authoring` 开头「数据脱敏」）；
 2. 发布到本地 store（`publish_workflow` / `publish_script`），拿到 `store_id`；
 3. 看 `remote_url`：
    - 非空：该组件已绑定远程源，**直接沿用这个地址**，不需要再生成候选或让用户选择；
@@ -155,6 +159,8 @@ description: 发布脚本 / 工作流到组件仓库（store）并推送到远�
 ## 约束清单
 
 - 必须先 `get_workflow` / `get_script` 查询确认组件（并拿到 `remote_url`），再 `publish_*` 发布到 store；
+- 发布前必须完成数据脱敏：README / io_schema / dag_definition / 脚本正文里不得残留真实样本名、样本数量、
+  真实文件或数据集 ID、项目路径、真实项目 / 分析名；有残留先改再发布（公共软件名与参数默认值不用改）；
 - 必须先 `publish_*` 拿到 `store_id`，才能 `publish_store_remote`；
 - `remote_url` 非空且用户未要求更换地址时直接沿用该地址调用 `publish_store_remote`，不要重复让用户选择；
 - `remote_url` 为空，或用户明确要求根据当前流程 / 脚本重新生成合适的远程仓库名称时，以
