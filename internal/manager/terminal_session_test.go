@@ -100,6 +100,9 @@ type fakeOpener struct {
 	// templateDisplayName / templateName 供新建会话生成展示名时使用。
 	templateDisplayName string
 	templateName        string
+
+	// lastOptions 记录最近一次 Start / Attach 传入的终端选项（工作目录等）。
+	lastOptions containerruntime.TerminalOptions
 }
 
 // currentShell 返回当前 shell；每次 Start 都换一个新的（真实容器每会话一个 shell）。
@@ -112,9 +115,10 @@ func (o *fakeOpener) currentShell() *fakeShell {
 	return o.shell
 }
 
-func (o *fakeOpener) StartTerminalRuntime(_ context.Context, _, _, _, sessionID int64, _ containerruntime.TerminalOptions) (*TerminalRuntimeHandle, error) {
+func (o *fakeOpener) StartTerminalRuntime(_ context.Context, _, _, _, sessionID int64, opts containerruntime.TerminalOptions) (*TerminalRuntimeHandle, error) {
 	o.mu.Lock()
 	o.calls++
+	o.lastOptions = opts
 	// 一个容器对应一个独立 shell：上一次会话关闭后不能复用它的 shell。
 	shell := newFakeShell()
 	o.shell = shell
@@ -134,9 +138,10 @@ func (o *fakeOpener) StartTerminalRuntime(_ context.Context, _, _, _, sessionID 
 	}, nil
 }
 
-func (o *fakeOpener) AttachTerminalRuntime(_ context.Context, instance *types.ContainerInstance, _ containerruntime.TerminalOptions) (*TerminalRuntimeHandle, error) {
+func (o *fakeOpener) AttachTerminalRuntime(_ context.Context, instance *types.ContainerInstance, opts containerruntime.TerminalOptions) (*TerminalRuntimeHandle, error) {
 	o.mu.Lock()
 	o.attaches++
+	o.lastOptions = opts
 	shell := o.shell
 	o.mu.Unlock()
 	runtimeID := ""
@@ -1059,6 +1064,60 @@ func TestTerminalSessionRegistryCreateAssignsPositiveID(t *testing.T) {
 	}
 	if registry.LookupByID(id) != session {
 		t.Fatalf("session must be addressable by its record id")
+	}
+}
+
+// 按分析节点创建终端会话：记录关联 AnalysisNodeID、工作目录写入 WorkspacePath，
+// 且终端初始工作目录使用节点目录。
+func TestTerminalSessionRegistryCreateByAnalysisNode(t *testing.T) {
+	opener := &fakeOpener{shell: newFakeShell()}
+	store := newFakeTerminalStore()
+	instances := newFakeInstanceStore()
+	attachInstanceStore(opener, instances)
+	registry := newTerminalSessionRegistry(opener, nil, store, instances, TerminalRegistryOptions{
+		ReadyWait:   2 * time.Second,
+		BufferBytes: 64 * 1024,
+		SessionTTL:  time.Hour,
+	})
+
+	nodeDir := "/data2/brave_analysis_workspace/data/36/analysis_node/2134931953244180480/2135198286103973888"
+	session, rec, err := registry.CreateForTemplateWithOptions(context.Background(), 7, 36, 88, 30, 120, TerminalSessionCreateOptions{
+		Name:           "node-terminal",
+		AnalysisNodeID: 2135198286103973888,
+		WorkspacePath:  nodeDir,
+		WorkingDir:     nodeDir,
+	})
+	if err != nil {
+		t.Fatalf("CreateForTemplateWithOptions: %v", err)
+	}
+	defer registry.CloseSession(session.Key())
+
+	if rec == nil {
+		t.Fatalf("expected persisted record")
+	}
+	if rec.AnalysisNodeID != 2135198286103973888 {
+		t.Fatalf("expected analysis_node_id 2135198286103973888, got %d", rec.AnalysisNodeID)
+	}
+	if rec.WorkspacePath != nodeDir {
+		t.Fatalf("expected workspace path %q, got %q", nodeDir, rec.WorkspacePath)
+	}
+	if rec.Name != "node-terminal" {
+		t.Fatalf("expected explicit name, got %q", rec.Name)
+	}
+
+	stored, err := store.GetByID(context.Background(), rec.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("expected stored record, got %+v err=%v", stored, err)
+	}
+	if stored.AnalysisNodeID != rec.AnalysisNodeID || stored.WorkspacePath != nodeDir {
+		t.Fatalf("stored record must keep analysis node id and workspace path: %+v", stored)
+	}
+
+	opener.mu.Lock()
+	gotWorkingDir := opener.lastOptions.WorkingDir
+	opener.mu.Unlock()
+	if want := containerruntime.ToContainerPath(nodeDir); gotWorkingDir != want {
+		t.Fatalf("expected terminal working dir %q, got %q", want, gotWorkingDir)
 	}
 }
 

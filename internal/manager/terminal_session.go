@@ -115,6 +115,22 @@ func (k TerminalSessionKey) ReplaceID(id int64) TerminalSessionKey {
 	return k
 }
 
+// TerminalSessionCreateOptions 是「按模板新建终端会话」的可选项（见 CreateForTemplateWithOptions）。
+//
+// 零值表示普通的 UI 手动会话：不关联分析节点，工作目录沿用容器默认目录，
+// 展示名按模板生成。
+type TerminalSessionCreateOptions struct {
+	// Name 是会话展示名；为空时按模板生成默认名（模板展示名 → 模板名 → 模板 ID）。
+	Name string
+	// AnalysisNodeID 是关联的分析节点主键，写入 AppSession.AnalysisNodeID；0 表示不关联。
+	AnalysisNodeID int64
+	// WorkspacePath 是会话工作目录（宿主路径），写入 AppSession.WorkspacePath。
+	// 容器创建时也会按它注入 WORKSPACE_PATH 等运行时变量（节点会话由节点目录覆盖）。
+	WorkspacePath string
+	// WorkingDir 是终端初始工作目录（宿主路径）；为空时使用 WorkspacePath。
+	WorkingDir string
+}
+
 // terminalCreateOptions 是「创建（或认领）会话」的参数。
 type terminalCreateOptions struct {
 	// persistent 为 true 时新建的会话是持久会话（只能被空闲 TTL 或显式关闭回收）。
@@ -124,6 +140,11 @@ type terminalCreateOptions struct {
 	// workingDir 是终端的工作目录（宿主路径）：创建时换算成容器路径直接交给运行时
 	// （容器 WorkDir / exec WorkingDir），而不是给每条命令拼 cd。空串沿用容器默认目录。
 	workingDir string
+	// 以下字段只用于「新建」会话记录（AppSession）：
+	// analysisNodeID 关联分析节点；workspacePath 是会话工作目录；name 覆盖默认展示名。
+	analysisNodeID int64
+	workspacePath  string
+	name           string
 }
 
 const (
@@ -558,10 +579,27 @@ func firstNonEmptyString(values ...string) string {
 // 一个模板可以有多条这样的会话（每次点「新建」都新建一条），彼此独立。
 // 持久会话（只能由空闲 TTL 或显式关闭回收）；展示名由 persistRecord 按模板生成。
 func (r *TerminalSessionRegistry) CreateForTemplate(ctx context.Context, userID, projectID, templateID int64, rows, cols uint16) (*ManagedTerminalSession, *types.AppSession, error) {
+	return r.CreateForTemplateWithOptions(ctx, userID, projectID, templateID, rows, cols, TerminalSessionCreateOptions{})
+}
+
+// CreateForTemplateWithOptions 与 CreateForTemplate 相同，但可以指定展示名、关联的分析节点与工作目录。
+//
+// 用于「按分析节点新建终端会话」：opts.AnalysisNodeID 写入 AppSession.AnalysisNodeID，
+// opts.WorkspacePath / opts.WorkingDir 作为 AppSession.WorkspacePath 与终端初始工作目录（节点目录）。
+func (r *TerminalSessionRegistry) CreateForTemplateWithOptions(ctx context.Context, userID, projectID, templateID int64, rows, cols uint16, opts TerminalSessionCreateOptions) (*ManagedTerminalSession, *types.AppSession, error) {
 	key := NewUIKey(userID, projectID, templateID)
+	workspacePath := strings.TrimSpace(opts.WorkspacePath)
+	workingDir := strings.TrimSpace(opts.WorkingDir)
+	if workingDir == "" {
+		workingDir = workspacePath
+	}
 	sess, rec, _, err := r.ensure(ctx, key, terminalCreateOptions{
-		persistent: true,
-		size:       terminalSize{rows: rows, cols: cols},
+		persistent:     true,
+		size:           terminalSize{rows: rows, cols: cols},
+		workingDir:     workingDir,
+		analysisNodeID: opts.AnalysisNodeID,
+		workspacePath:  workspacePath,
+		name:           strings.TrimSpace(opts.Name),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -815,8 +853,15 @@ func (r *TerminalSessionRegistry) createOrAdopt(_ context.Context, key TerminalS
 
 	rec := r.loadRecord(createCtx, key)
 
+	// 工作目录优先用调用方传入的值；认领 / 重建已有会话时回退到记录里的 WorkspacePath
+	// （分析节点终端会话创建时把节点目录写入了 AppSession.WorkspacePath）。
+	workingDir := strings.TrimSpace(opts.workingDir)
+	if workingDir == "" && rec != nil {
+		workingDir = strings.TrimSpace(rec.WorkspacePath)
+	}
+
 	// 1) 先尝试认领原容器：进程重启后容器还在，就在同一个容器上重新 exec shell。
-	adopted, err := r.adoptSession(createCtx, key, rec, resolved, opts.workingDir)
+	adopted, err := r.adoptSession(createCtx, key, rec, resolved, workingDir)
 	if err == nil && adopted != nil {
 		if opts.persistent {
 			adopted.setPersistent(true)
@@ -840,7 +885,7 @@ func (r *TerminalSessionRegistry) createOrAdopt(_ context.Context, key TerminalS
 		// if err := r.checkQuota(createCtx, key.UserID); err != nil {
 		// 	return nil, nil, false, err
 		// }
-		rec = r.createRecord(createCtx, key, opts.persistent)
+		rec = r.createRecord(createCtx, key, opts)
 		if rec == nil {
 			if r.store != nil {
 				return nil, nil, false, fmt.Errorf("persist terminal session failed")
@@ -850,9 +895,12 @@ func (r *TerminalSessionRegistry) createOrAdopt(_ context.Context, key TerminalS
 				ID:                  newTerminalSessionPlaceholderID(),
 				UserID:              key.UserID,
 				ProjectID:           key.ProjectID,
+				AnalysisNodeID:      opts.analysisNodeID,
 				ContainerTemplateID: key.TemplateID,
 				AgentSessionID:      key.AgentSessionID,
+				Name:                firstNonEmptyString(opts.name, r.defaultSessionName(createCtx, key.TemplateID)),
 				Status:              types.AppSessionStatusCreating,
+				WorkspacePath:       strings.TrimSpace(opts.workspacePath),
 				Persistent:          opts.persistent,
 				SessionKind:         types.AppSessionKindTerminal,
 				LastAccessAt:        &now,
@@ -862,7 +910,7 @@ func (r *TerminalSessionRegistry) createOrAdopt(_ context.Context, key TerminalS
 	key = key.ReplaceID(rec.ID)
 
 	// 3) 同步创建（或按 owner 重建）容器并打开 shell。
-	handle, err := r.opener.StartTerminalRuntime(createCtx, key.UserID, key.ProjectID, key.TemplateID, rec.ID, terminalOptions(resolved, opts.workingDir))
+	handle, err := r.opener.StartTerminalRuntime(createCtx, key.UserID, key.ProjectID, key.TemplateID, rec.ID, terminalOptions(resolved, workingDir))
 	if err != nil {
 		// 容器没起来：会话记录也一并清掉，避免留下永远打不开的会话。
 		r.dropRecord(createCtx, rec)
@@ -996,20 +1044,22 @@ func (r *TerminalSessionRegistry) initSession(ctx context.Context, key TerminalS
 
 // createRecord 新建并落库一条终端会话（= AppSession），返回带主键的记录。
 //
-// 展示名（name）只在这里生成一次：模板展示名 → 模板名 → 模板 ID。
+// 展示名（name）只在这里生成一次：显式传入的 name → 模板展示名 → 模板名 → 模板 ID。
 // 之后任何运行态更新都不会回写 name —— DB 是 name 的唯一真相。
-func (r *TerminalSessionRegistry) createRecord(ctx context.Context, key TerminalSessionKey, persistent bool) *types.AppSession {
+func (r *TerminalSessionRegistry) createRecord(ctx context.Context, key TerminalSessionKey, opts terminalCreateOptions) *types.AppSession {
 	if r.store == nil {
 		return nil
 	}
 	rec := &types.AppSession{
 		UserID:              key.UserID,
 		ProjectID:           key.ProjectID,
+		AnalysisNodeID:      opts.analysisNodeID,
 		ContainerTemplateID: key.TemplateID,
 		AgentSessionID:      key.AgentSessionID,
-		Name:                r.defaultSessionName(ctx, key.TemplateID),
+		Name:                firstNonEmptyString(opts.name, r.defaultSessionName(ctx, key.TemplateID)),
 		Status:              types.AppSessionStatusCreating,
-		Persistent:          persistent,
+		WorkspacePath:       strings.TrimSpace(opts.workspacePath),
+		Persistent:          opts.persistent,
 		// 终端会话：容器以 keep-alive 命令常驻，交互式 shell 由运行时 exec 打开。
 		SessionKind: types.AppSessionKindTerminal,
 	}

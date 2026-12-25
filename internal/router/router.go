@@ -236,6 +236,9 @@ func RegisterContainerRoutes(r *gin.RouterGroup, handler *handler.ContainerHandl
 	//   - {id}/terminal/exec / {id}/status / {id}：命令投递 / 状态 / 关闭；
 	//   - list：当前用户（当前激活项目）的会话列表。
 	r.POST("/container/terminal/session/create", handler.ContainerTerminalSessionCreate)
+	// 按分析节点新建终端会话：自动推导项目 / 容器模板 / 节点目录，
+	// 会话的 AppSession.AnalysisNodeID 指向该节点，终端工作目录为节点目录。
+	r.POST("/container/terminal/session/create-by-analysis-node", handler.ContainerTerminalSessionCreateByAnalysisNode)
 	// 终端会话列表复用「应用会话」分页接口（/container/app-session/list-by-page）：
 	// 终端会话就是 AppSession，不再单独提供列表接口。
 	r.GET("/container/terminal/session/:id/terminal", handler.ContainerTemplateTerminal)

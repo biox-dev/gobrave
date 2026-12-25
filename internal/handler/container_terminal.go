@@ -26,6 +26,8 @@ import (
 //
 //   - POST /container/terminal/session/create：按容器模板新建一条终端会话，
 //     创建时即拉起容器与 shell，返回会话 ID（= AppSession.ID）；
+//   - POST /container/terminal/session/create-by-analysis-node：按分析节点新建终端会话，
+//     自动推导项目 / 容器模板 / 节点目录，AppSession.AnalysisNodeID 指向该节点；
 //   - GET  /container/terminal/session/{id}/terminal：用会话 ID attach 到该 PTY
 //     （只建立 WebSocket，不再按模板创建容器）；
 //   - POST /container/terminal/session/{id}/terminal/exec：向该会话写命令；
@@ -107,6 +109,136 @@ func (h *ContainerHandler) ContainerTerminalSessionCreate(c *gin.Context) {
 	status := h.terminalRegistry.Status(session.Key())
 	// 展示名由服务端在落库时自动生成（模板展示名 → 模板名 → 模板 ID），
 	// 这里直接从持久化记录（AppSession）里带回去，前端不用再取一次列表 / 自己拼。
+	if rec != nil {
+		status.Name = strings.TrimSpace(rec.Name)
+	}
+	c.JSON(http.StatusOK, status)
+}
+
+// ContainerTerminalSessionCreateByAnalysisNodeRequest 是「按分析节点新建终端会话」的入参。
+type ContainerTerminalSessionCreateByAnalysisNodeRequest struct {
+	// AnalysisNodeID 是必填的分析节点 ID。
+	AnalysisNodeID int64 `json:"analysis_node_id,string" binding:"required"`
+	// Rows / Cols 是前端 xterm 的尺寸；为 0 时使用默认 24x80。
+	Rows uint16 `json:"rows"`
+	Cols uint16 `json:"cols"`
+	// Name 是会话展示名；为空时按分析节点名称 / 模板生成。
+	Name string `json:"name"`
+}
+
+// ContainerTerminalSessionCreateByAnalysisNode 依据分析节点新建一条终端会话并立即启动容器。
+//
+// 与 CreateAppSessionByAnalysisNode 同源：按 analysis_node_id 查询节点，自动推导 ProjectID、
+// 容器模板（节点级模板优先，否则取绑定脚本的模板）与工作目录（AnalysisNode.Dir()），
+// 创建一条关联该节点的终端会话：AppSession.AnalysisNodeID = 节点主键，
+// 终端初始工作目录与 AppSession.WorkspacePath 都是节点目录。
+//
+// @Summary      按分析节点新建容器终端会话
+// @Description  依据 analysis_node_id 创建终端会话（创建时即启动容器与 shell），返回会话 ID。
+// @Tags         容器管理
+// @Accept       json
+// @Produce      json
+// @Param        request  body  handler.ContainerTerminalSessionCreateByAnalysisNodeRequest  true  "创建参数"
+// @Success      200  {object}  manager.TerminalSessionStatus
+// @Failure      400  {object}  errors.AppError
+// @Failure      401  {object}  errors.AppError
+// @Failure      404  {object}  errors.AppError
+// @Failure      409  {object}  errors.AppError
+// @Failure      500  {object}  errors.AppError
+// @Security     Bearer
+// @Router       /container/terminal/session/create-by-analysis-node [post]
+func (h *ContainerHandler) ContainerTerminalSessionCreateByAnalysisNode(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+	if h.terminalRegistry == nil {
+		c.Error(apperrors.NewInternalServerError("container terminal registry is not configured"))
+		return
+	}
+
+	var req ContainerTerminalSessionCreateByAnalysisNodeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.Error(apperrors.NewValidationError("invalid request body").WithDetails(err.Error()))
+		return
+	}
+	if req.AnalysisNodeID <= 0 {
+		c.Error(apperrors.NewValidationError("analysis_node_id is required"))
+		return
+	}
+
+	analysisNode, err := h.analysisService.GetAnalysisNodeByID(c.Request.Context(), req.AnalysisNodeID)
+	if err != nil {
+		handleDataError(c, err, "failed to get analysis node")
+		return
+	}
+	if analysisNode == nil {
+		c.Error(apperrors.NewNotFoundError("analysis node not found"))
+		return
+	}
+
+	projectID := analysisNode.ProjectID
+	if projectID == 0 {
+		analysisItem, err := h.analysisService.GetAnalysisByID(c.Request.Context(), analysisNode.AnalysisID)
+		if err != nil {
+			handleDataError(c, err, "failed to get analysis")
+			return
+		}
+		projectID = analysisItem.ProjectID
+	}
+	if projectID == 0 {
+		c.Error(apperrors.NewValidationError("analysis node project_id is required"))
+		return
+	}
+
+	containerTemplateID := analysisNode.ContainerTemplateID
+	if containerTemplateID <= 0 {
+		if analysisNode.ScriptID <= 0 {
+			c.Error(apperrors.NewValidationError("analysis node requires script_id or container_template_id"))
+			return
+		}
+		scriptItem, err := h.workflowService.GetScriptByID(c.Request.Context(), analysisNode.ScriptID)
+		if err != nil {
+			handleDataError(c, err, "failed to get script")
+			return
+		}
+		if scriptItem.ContainerTemplateID == 0 {
+			c.Error(apperrors.NewValidationError("script container_template_id is required"))
+			return
+		}
+		containerTemplateID = scriptItem.ContainerTemplateID
+	}
+
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = strings.TrimSpace(analysisNode.Name)
+	}
+
+	session, rec, err := h.terminalRegistry.CreateForTemplateWithOptions(
+		c.Request.Context(),
+		userID,
+		projectID,
+		containerTemplateID,
+		req.Rows,
+		req.Cols,
+		manager.TerminalSessionCreateOptions{
+			Name:           name,
+			AnalysisNodeID: analysisNode.ID,
+			WorkspacePath:  analysisNode.Dir(),
+			WorkingDir:     analysisNode.Dir(),
+		},
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, manager.ErrTerminalSessionQuotaExceeded):
+			c.Error(apperrors.NewConflictError("terminal session quota exceeded").WithDetails(err.Error()))
+		default:
+			c.Error(apperrors.NewInternalServerError("failed to create terminal session").WithDetails(err.Error()))
+		}
+		return
+	}
+
+	status := h.terminalRegistry.Status(session.Key())
 	if rec != nil {
 		status.Name = strings.TrimSpace(rec.Name)
 	}
