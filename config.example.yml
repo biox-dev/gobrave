@@ -99,6 +99,12 @@ realtime:
   # websocket ACK 超时后的重试次数
   ack_max_retries: 3
 
+scheduler:
+  # 新建分析未显式指定调度器时使用的默认调度器。
+  # 可选：dag / dynamic / dynamic2 / dataflow。默认 dynamic2
+  # （internal/dag/scheduler/dynamic2）。留空或非法值回退 dynamic2。
+  default: dynamic2
+
 log:
   # 日志级别：trace / debug / info / warn / error / fatal / panic，默认 info。
   # 需要调试时改为 debug。

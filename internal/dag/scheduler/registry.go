@@ -63,7 +63,8 @@ func (r *Registry) Get(name string) interfaces.DagOrchestrator {
 // are still advanced by the scheduler recorded when they were created.
 //
 // 注意：这是「按已持久化的 mode 解析」，不是「新建分析的默认调度器」。
-// 创建入口未显式指定 scheduler 时应使用 types.DefaultSchedulerMode（dynamic）。
+// 创建入口未显式指定 scheduler 时应使用 config.ResolveDefaultSchedulerMode
+// （config.yml 的 scheduler.default，默认 dynamic2）。
 func (r *Registry) Resolve(mode string) interfaces.DagOrchestrator {
 	return r.Get(mode)
 }

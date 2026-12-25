@@ -11,6 +11,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/analysisform"
+	"github.com/biox-dev/gobrave/internal/config"
 	dagruntime "github.com/biox-dev/gobrave/internal/dag"
 	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/dag/scheduler"
@@ -45,6 +46,8 @@ type analysisManager struct {
 	nodeRunner runtimecontext.AnalysisNodeRunner
 	// containerRepo 用于把节点对应的容器实例附到任务状态中（可为 nil）。
 	containerRepo interfaces.ContainerRepository
+	// cfg 用于解析统一配置的默认调度器（scheduler.default），可为 nil。
+	cfg *config.Config
 }
 
 // 分析运行管理器同时实现统一任务查询端口（get_task / wait_task）。
@@ -62,6 +65,7 @@ func NewManager(
 	schedulers *scheduler.Registry,
 	nodeRunner runtimecontext.AnalysisNodeRunner,
 	containerRepo interfaces.ContainerRepository,
+	cfg *config.Config,
 ) runtimecontext.AnalysisRunner {
 	return &analysisManager{
 		analysisSvc:   analysisSvc,
@@ -71,6 +75,7 @@ func NewManager(
 		schedulers:    schedulers,
 		nodeRunner:    nodeRunner,
 		containerRepo: containerRepo,
+		cfg:           cfg,
 	}
 }
 

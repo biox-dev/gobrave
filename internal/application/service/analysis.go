@@ -192,6 +192,12 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				return err
 			}
 		} else {
+			// 未显式声明时使用统一配置的默认调度器（scheduler.default，默认 dynamic2），
+			// 保证新建分析的调度器归属确定且可配置。
+			schedulerMode := strings.TrimSpace(input.SchedulerMode)
+			if schedulerMode == "" {
+				schedulerMode = config.ResolveDefaultSchedulerMode(s.cfg)
+			}
 			newAnalysis := &types.AnalysisWorkflow{
 				ID:         analysisID,
 				ProjectID:  input.Project.ID,
@@ -199,12 +205,11 @@ func (s *analysisService) SaveAnalysisController(ctx context.Context, input *typ
 				AnalysisID: uuid.NewString(),
 				WorkflowID: workflowID,
 				// AnalysisType:    analysisType,
-				Name:         analysisName,
-				RequestParam: string(requestParamJSON),
-				JobStatus:    "created",
-				CacheType:    cacheType,
-				// 未显式声明时落为 legacy，保证恢复入口能确定归属。
-				SchedulerMode: types.NormalizeSchedulerMode(input.SchedulerMode),
+				Name:          analysisName,
+				RequestParam:  string(requestParamJSON),
+				JobStatus:     "created",
+				CacheType:     cacheType,
+				SchedulerMode: types.NormalizeSchedulerMode(schedulerMode),
 			}
 			if err := tx.CreateAnalysis(ctx, newAnalysis); err != nil {
 				return err

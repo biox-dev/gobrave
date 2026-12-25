@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/logger"
+	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 	"github.com/goccy/go-yaml"
 )
@@ -103,9 +104,62 @@ type Config struct {
 	Agent       *AgentConfig     `yaml:"agent" json:"agent"`
 	MCP         *MCPConfig       `yaml:"mcp" json:"mcp"`
 	Container   *ContainerConfig `yaml:"container" json:"container"`
+	Scheduler   *SchedulerConfig `yaml:"scheduler" json:"scheduler"`
 	DebugConfig *DebugConfig     `yaml:"debug" json:"debug"`
 	User        *UserConfig      `yaml:"user"  json:"user"`
 	Log         *LogConfig       `yaml:"log"   json:"log"`
+}
+
+// SchedulerConfig 是 DAG 调度器的统一配置。
+type SchedulerConfig struct {
+	// Default 是新建分析未显式指定调度器时使用的默认调度器。
+	// 合法取值：dag / dynamic / dynamic2 / dataflow。
+	// 空值或非法值回退 DefaultSchedulerMode（dynamic2，即
+	// internal/dag/scheduler/dynamic2）。
+	Default string `yaml:"default" json:"default"`
+}
+
+// DefaultSchedulerMode 是 scheduler.default 未配置时的默认调度器。
+// 指向 internal/dag/scheduler/dynamic2。
+const DefaultSchedulerMode = types.SchedulerModeDynamic2
+
+// DefaultSchedulerConfig 返回 scheduler 段在代码中的默认配置。
+func DefaultSchedulerConfig() *SchedulerConfig {
+	return &SchedulerConfig{Default: DefaultSchedulerMode}
+}
+
+// NormalizeDefaultSchedulerMode 归一化 scheduler.default 的取值。
+//
+// 与 types.NormalizeSchedulerMode 共用 types.ParseSchedulerMode 的同一张名称表，
+// 但两者用途和兜底语义不同：
+//   - 这里用于「配置项校验」：空值回退 DefaultSchedulerMode（新建分析的默认调度器），
+//     非法值返回错误；且只接受规范名，不接受历史别名，避免默认值被意外配给旧调度器。
+//   - types.NormalizeSchedulerMode 用于「已持久化行的归属判定」：空值/未知值回退静态图调度器。
+func NormalizeDefaultSchedulerMode(mode string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(mode))
+	if v == "" {
+		return DefaultSchedulerMode, nil
+	}
+	canonical, ok := types.ParseSchedulerMode(v)
+	// canonical != v 说明输入是历史别名（如 dynamic_v2 → dynamic），配置项不接受。
+	if !ok || canonical != v {
+		return "", fmt.Errorf("unsupported scheduler.default %q, expected one of %s, %s, %s, %s",
+			mode, types.SchedulerModeDag, types.SchedulerModeDynamic, types.SchedulerModeDynamic2, types.SchedulerModeDataflow)
+	}
+	return canonical, nil
+}
+
+// ResolveDefaultSchedulerMode 返回新建分析使用的默认调度器：
+// scheduler.default 优先；未配置或非法值时回退 DefaultSchedulerMode（dynamic2）。
+func ResolveDefaultSchedulerMode(cfg *Config) string {
+	if cfg == nil || cfg.Scheduler == nil {
+		return DefaultSchedulerMode
+	}
+	mode, err := NormalizeDefaultSchedulerMode(cfg.Scheduler.Default)
+	if err != nil {
+		return DefaultSchedulerMode
+	}
+	return mode
 }
 
 // DebugConfig 调试开关。
@@ -947,6 +1001,7 @@ func defaultConfig(opts LoadOptions) *Config {
 		},
 		MCP:       DefaultMCPConfig(),
 		Container: container,
+		Scheduler: DefaultSchedulerConfig(),
 		DebugConfig: &DebugConfig{
 			EnableDagOrchestrator: false,
 		},
@@ -1078,6 +1133,16 @@ func LoadConfigWith(opts LoadOptions) (*Config, error) {
 	}
 	if cfg.Realtime.AckMaxRetries < 0 {
 		cfg.Realtime.AckMaxRetries = 3
+	}
+	if cfg.Scheduler == nil {
+		cfg.Scheduler = DefaultSchedulerConfig()
+	}
+	// 默认调度器：空值回退默认；非法值告警后同样回退，避免配置笔误导致启动失败。
+	if mode, err := NormalizeDefaultSchedulerMode(cfg.Scheduler.Default); err != nil {
+		logger.Warnf(context.Background(), "[Config] %v; falling back to %s", err, DefaultSchedulerMode)
+		cfg.Scheduler.Default = DefaultSchedulerMode
+	} else {
+		cfg.Scheduler.Default = mode
 	}
 	if cfg.DebugConfig == nil {
 		cfg.DebugConfig = &DebugConfig{}

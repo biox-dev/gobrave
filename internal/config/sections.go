@@ -48,6 +48,17 @@ var sections = []*Section{
 		normalizeContainerConfig,
 	),
 	newSection(
+		"scheduler",
+		"调度器",
+		func(c *Config) *SchedulerConfig {
+			if c.Scheduler == nil {
+				c.Scheduler = DefaultSchedulerConfig()
+			}
+			return c.Scheduler
+		},
+		normalizeSchedulerConfig,
+	),
+	newSection(
 		"agent",
 		"AI Agent",
 		func(c *Config) *AgentConfig {
@@ -116,6 +127,20 @@ func newSection[T any](key, label string, target func(*Config) *T, normalize fun
 			return nil
 		},
 	}
+}
+
+// normalizeSchedulerConfig 归一化调度器配置。
+// 与 LoadConfig 中的处理保持一致，避免「UI 保存」与「文件加载」产生不同结果。
+func normalizeSchedulerConfig(s *SchedulerConfig) error {
+	if s == nil {
+		return fmt.Errorf("scheduler config is required")
+	}
+	mode, err := NormalizeDefaultSchedulerMode(s.Default)
+	if err != nil {
+		return err
+	}
+	s.Default = mode
+	return nil
 }
 
 // normalizeDatabaseConfig 清理数据库配置中的空白并补全驱动默认值。

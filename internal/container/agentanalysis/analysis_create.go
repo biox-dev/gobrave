@@ -7,6 +7,7 @@ import (
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	agenttool "github.com/biox-dev/gobrave/internal/agent/tool"
+	gobraveconfig "github.com/biox-dev/gobrave/internal/config"
 	"github.com/biox-dev/gobrave/internal/dag/compiler"
 	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -22,8 +23,8 @@ import (
 //  3. analysisService.SaveAnalysisController 写库并把 params.json 落到分析目录，
 //     新建行 job_status=created。
 //
-// 新建的分析归属默认调度器（types.DefaultSchedulerMode，当前为 dynamic），之后用
-// run_analysis_workflow 提交运行即可。
+// 新建的分析归属统一配置的默认调度器（config.ResolveDefaultSchedulerMode，
+// 默认 dynamic2），之后用 run_analysis_workflow 提交运行即可。
 func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.AnalysisCreateInput) (runtimecontext.AnalysisCreateResult, error) {
 	const toolName = "create_analysis_workflow"
 
@@ -70,11 +71,12 @@ func (m *analysisManager) CreateAnalysis(ctx context.Context, in runtimecontext.
 		requestParam = map[string]any{}
 	}
 
-	// 新建的分析归属默认调度器（types.DefaultSchedulerMode，当前为 dynamic），
+	// 新建的分析归属统一配置的默认调度器（scheduler.default，默认 dynamic2），
 	// 之后用 run_analysis_workflow 提交运行即可。
-	orchestrator := m.schedulers.Resolve(types.DefaultSchedulerMode)
+	defaultSchedulerMode := gobraveconfig.ResolveDefaultSchedulerMode(m.cfg)
+	orchestrator := m.schedulers.Resolve(defaultSchedulerMode)
 	if orchestrator == nil {
-		return runtimecontext.AnalysisCreateResult{}, fmt.Errorf("%s: scheduler %q is not registered", toolName, types.DefaultSchedulerMode)
+		return runtimecontext.AnalysisCreateResult{}, fmt.Errorf("%s: scheduler %q is not registered", toolName, defaultSchedulerMode)
 	}
 
 	project, err := m.projectRepo.GetProjectByID(ctx, in.ProjectID)

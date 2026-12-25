@@ -310,13 +310,6 @@ const (
 	SchedulerModeDataflow = "dataflow"
 )
 
-// DefaultSchedulerMode 是「创建分析时未显式指定 scheduler」使用的默认调度器。
-//
-// 只作用于新建分析（UI 保存 / Agent 工具），与 NormalizeSchedulerMode 的
-// 历史数据兜底是两个不同的问题：后者的空值仍折叠为静态图调度器，保证存量
-// analysis 行在停止 / 恢复时仍交回当初推进它的调度器。
-const DefaultSchedulerMode = SchedulerModeDynamic
-
 // DefaultAnalysisQueueSize 是流程队列的默认上限：单个分析同时处于
 // submitted/running 的节点数。
 const DefaultAnalysisQueueSize = 10
@@ -329,22 +322,40 @@ func (t *AnalysisWorkflow) EffectiveQueueSize() int {
 	return t.QueueSize
 }
 
+// ParseSchedulerMode 把调度器名称解析为规范名，并报告是否为已知取值。
+//
+// 这是调度器名称的唯一名称表：现行规范名与历史别名
+// （dag_v1 / node_v1 → dag，dynamic_v2 → dynamic，dataflow_v3 → dataflow）
+// 都在此处折叠；空值与未知值返回 ("", false)，由调用方决定如何兜底。
+func ParseSchedulerMode(mode string) (string, bool) {
+	switch strings.TrimSpace(strings.ToLower(mode)) {
+	case SchedulerModeDag, "dag_v1", "node_v1":
+		return SchedulerModeDag, true
+	case SchedulerModeDynamic, "dynamic_v2":
+		return SchedulerModeDynamic, true
+	case SchedulerModeDynamic2:
+		return SchedulerModeDynamic2, true
+	case SchedulerModeDataflow, "dataflow_v3":
+		return SchedulerModeDataflow, true
+	default:
+		return "", false
+	}
+}
+
 // NormalizeSchedulerMode 把持久化的 scheduler_mode 归一化为当前规范名。
 //
 // 历史值（空值 / dag_v1 / dynamic_v2 / dataflow_v3 / node_v1）会被折叠到当前
 // 名称，保证旧数据仍能解析到正确的调度器；未知值一律回退到默认的静态图调度器。
+//
+// 该函数服务于「已持久化的 analysis.scheduler_mode 行」的归属判定；
+// 新建分析的默认调度器配置（scheduler.default）走 config.ResolveDefaultSchedulerMode，
+// 两者共用 ParseSchedulerMode 的同一张名称表，但兜底语义不同。
 func NormalizeSchedulerMode(mode string) string {
-	switch strings.TrimSpace(strings.ToLower(mode)) {
-	case SchedulerModeDynamic, "dynamic_v2":
-		return SchedulerModeDynamic
-	case SchedulerModeDynamic2:
-		return SchedulerModeDynamic2
-	case SchedulerModeDataflow, "dataflow_v3":
-		return SchedulerModeDataflow
-	default:
-		// 空值、dag、dag_v1、node_v1 以及任何未知值都视为默认静态图调度器。
-		return SchedulerModeDag
+	if canonical, ok := ParseSchedulerMode(mode); ok {
+		return canonical
 	}
+	// 空值以及任何未知值都视为默认静态图调度器。
+	return SchedulerModeDynamic2
 }
 
 func (AnalysisWorkflow) TableName() string {
@@ -783,6 +794,7 @@ type AnalysisControllerSaveInput struct {
 	// CacheType 是缓存策略，落库到 nextflow.cache_type。
 	CacheType int
 	// SchedulerMode 由各控制入口显式声明，标识谁来推进这次分析。
-	// 为空时保持库中原值不变（更新路径）或按 legacy 处理（新建路径）。
+	// 为空时保持库中原值不变（更新路径）或按统一配置的默认调度器处理
+	// （新建路径，见 config.ResolveDefaultSchedulerMode）。
 	SchedulerMode string
 }

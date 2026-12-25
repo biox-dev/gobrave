@@ -215,7 +215,7 @@ type analysisControllerRequest struct {
 	CacheType int `json:"cache_type"`
 	// Scheduler selects which registered orchestrator advances this analysis. It
 	// is persisted as analysis.scheduler_mode; empty falls back to
-	// types.DefaultSchedulerMode (dynamic).
+	// config.ResolveDefaultSchedulerMode (scheduler.default, default dynamic2).
 	Scheduler string `json:"scheduler"`
 	Save      bool   `json:"save"`
 	IsSubmit  bool   `json:"is_submit"`
@@ -372,10 +372,10 @@ func (h *AnalysisHandler) SaveAnalysisController(c *gin.Context) {
 		return
 	}
 
-	// 未显式指定 scheduler 时使用默认调度器（dynamic，见 types.DefaultSchedulerMode）。
+	// 未显式指定 scheduler 时使用默认调度器（scheduler.default，默认 dynamic2）。
 	schedulerMode := strings.TrimSpace(req.Scheduler)
 	if schedulerMode == "" {
-		schedulerMode = types.DefaultSchedulerMode
+		schedulerMode = config.ResolveDefaultSchedulerMode(h.config)
 	}
 	orchestrator := h.schedulers.Resolve(schedulerMode)
 	if orchestrator == nil {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/biox-dev/gobrave/internal/types"
 	"github.com/biox-dev/gobrave/internal/utils"
 )
 
@@ -107,6 +108,41 @@ func TestApplyConfigDataBlankFileKeepsDefaults(t *testing.T) {
 		if cfg.Container.DefaultRuntime != "docker" {
 			t.Errorf("data %q changed container defaults: %+v", data, *cfg.Container)
 		}
+	}
+}
+
+// TestSchedulerConfigDefaults 校验 scheduler 段的统一默认配置：
+// 代码默认指向 dynamic2，可由 config.yml 显式覆盖，非法值回退默认。
+func TestSchedulerConfigDefaults(t *testing.T) {
+	cfg := defaultConfig(LoadOptions{})
+	if cfg.Scheduler == nil {
+		t.Fatal("defaultConfig().Scheduler is nil")
+	}
+	if cfg.Scheduler.Default != DefaultSchedulerMode || DefaultSchedulerMode != types.SchedulerModeDynamic2 {
+		t.Fatalf("scheduler default = %q, want %q (dynamic2)", cfg.Scheduler.Default, DefaultSchedulerMode)
+	}
+	if got := ResolveDefaultSchedulerMode(cfg); got != types.SchedulerModeDynamic2 {
+		t.Fatalf("ResolveDefaultSchedulerMode = %q, want dynamic2", got)
+	}
+
+	// 显式配置应覆盖默认值。
+	writeConfig(t, "scheduler:\n  default: dataflow\n")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := ResolveDefaultSchedulerMode(cfg); got != types.SchedulerModeDataflow {
+		t.Fatalf("ResolveDefaultSchedulerMode = %q, want dataflow", got)
+	}
+
+	// 非法值回退默认 dynamic2，避免启动失败。
+	writeConfig(t, "scheduler:\n  default: not-a-scheduler\n")
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := ResolveDefaultSchedulerMode(cfg); got != types.SchedulerModeDynamic2 {
+		t.Fatalf("ResolveDefaultSchedulerMode = %q, want dynamic2", got)
 	}
 }
 
