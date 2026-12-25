@@ -446,6 +446,23 @@ definitions:
       total:
         type: integer
     type: object
+  handler.ContainerTerminalSessionCreateByAnalysisNodeRequest:
+    properties:
+      analysis_node_id:
+        description: AnalysisNodeID 是必填的分析节点 ID。
+        example: "0"
+        type: string
+      cols:
+        type: integer
+      name:
+        description: Name 是会话展示名；为空时按分析节点名称 / 模板生成。
+        type: string
+      rows:
+        description: Rows / Cols 是前端 xterm 的尺寸；为 0 时使用默认 24x80。
+        type: integer
+    required:
+    - analysis_node_id
+    type: object
   handler.ContainerTerminalSessionCreateRequest:
     properties:
       cols:
@@ -519,14 +536,20 @@ definitions:
         example: "0"
         type: string
     type: object
-  handler.RuntimeContextInfo:
+  handler.ProfileContextInfo:
     properties:
+      model:
+        description: Model 是本 Profile 指定的模型名（对应 config.agent.providers 的 key）。
+        type: string
       profile_id:
-        description: 用于渲染系统提示词的 Profile ID
+        description: ProfileID 是用于渲染系统提示词的 Profile ID。
         example: "0"
         type: string
       profile_name:
-        description: 用于渲染系统提示词的 Profile 名称
+        description: ProfileName 是用于渲染系统提示词的 Profile 展示名。
+        type: string
+      provider:
+        description: Provider 是本 Profile 指定的 Agent（Provider）名称。
         type: string
       skills:
         description: |-
@@ -537,13 +560,11 @@ definitions:
           type: string
         type: array
       system_prompt:
-        description: |-
-          Label        string         `json:"label"`                       // 人类可读的名称（当前激活项目名）
-          WorkingDir   string         `json:"working_dir"`                 // 工作目录
+        description: SystemPrompt 是用当前 Profile 模板渲染后的真实系统提示词。
         type: string
       vars:
         additionalProperties: {}
-        description: 渲染系统提示词模板所用的变量
+        description: Vars 是渲染系统提示词模板所用的变量。
         type: object
     type: object
   handler.VisualizationNodeFileResponse:
@@ -2352,9 +2373,9 @@ definitions:
           该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
       container_template_id:
         description: |-
-          ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
-          container_template_id 时使用它。创建会话时取 container.bash_container_template_id
-          （未配置时回退 config.DefaultBashContainerTemplateID）。
+          ContainerTemplateID 是会话默认使用的容器模板 ID：exec 与 create_analysis_node_job
+          固定使用它。创建会话时取 container.bash_container_template_id
+          （未配置时回退 config.DefaultBashContainerTemplateID），之后可由 update_session 更新。
         example: "0"
         type: string
       container_template_name:
@@ -4065,9 +4086,9 @@ definitions:
           该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
       container_template_id:
         description: |-
-          ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入
-          container_template_id 时使用它。创建会话时取 container.bash_container_template_id
-          （未配置时回退 config.DefaultBashContainerTemplateID）。
+          ContainerTemplateID 是会话默认使用的容器模板 ID：exec 与 create_analysis_node_job
+          固定使用它。创建会话时取 container.bash_container_template_id
+          （未配置时回退 config.DefaultBashContainerTemplateID），之后可由 update_session 更新。
         example: "0"
         type: string
       container_template_name:
@@ -4594,35 +4615,6 @@ paths:
       summary: 多轮对话
       tags:
       - Agent
-  /agent/env/describe:
-    post:
-      consumes:
-      - application/json
-      description: 返回当前激活项目的默认工作目录与按 Profile 渲染后的系统提示词，供前端展示当前对话环境
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/handler.RuntimeContextInfo'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/errors.AppError'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/errors.AppError'
-      security:
-      - Bearer: []
-      summary: 解析当前对话的上下文
-      tags:
-      - Agent
   /agent/memory/delete:
     post:
       consumes:
@@ -4891,6 +4883,35 @@ paths:
       security:
       - Bearer: []
       summary: 分页查询权限请求
+      tags:
+      - Agent
+  /agent/profile/context:
+    post:
+      consumes:
+      - application/json
+      description: 返回当前用户选中的 Profile 渲染后的系统提示词、模型 / Provider 与启用的技能，供前端展示当前对话环境
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.ProfileContextInfo'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 获取当前对话的 Profile 上下文
       tags:
       - Agent
   /agent/profile/delete:
@@ -8957,6 +8978,50 @@ paths:
       security:
       - Bearer: []
       summary: 新建容器终端会话
+      tags:
+      - 容器管理
+  /container/terminal/session/create-by-analysis-node:
+    post:
+      consumes:
+      - application/json
+      description: 依据 analysis_node_id 创建终端会话（创建时即启动容器与 shell），返回会话 ID。
+      parameters:
+      - description: 创建参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.ContainerTerminalSessionCreateByAnalysisNodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/manager.TerminalSessionStatus'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/errors.AppError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      summary: 按分析节点新建容器终端会话
       tags:
       - 容器管理
   /data/dataset-file/add-file:

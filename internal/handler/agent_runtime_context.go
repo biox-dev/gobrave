@@ -54,24 +54,31 @@ func outputMarkdownPath(dir string) string {
 	return utils.GetProjectReportOutputFile(dir)
 }
 
-type RuntimeContextInfo struct {
-	// Label        string         `json:"label"`                       // 人类可读的名称（当前激活项目名）
-	// WorkingDir   string         `json:"working_dir"`                 // 工作目录
-	SystemPrompt string         `json:"system_prompt,omitempty"`     // 用当前用户 Profile 模板渲染后的真实系统提示词
-	Vars         map[string]any `json:"vars,omitempty"`              // 渲染系统提示词模板所用的变量
-	ProfileName  string         `json:"profile_name,omitempty"`      // 用于渲染系统提示词的 Profile 名称
-	ProfileID    int64          `json:"profile_id,omitempty,string"` // 用于渲染系统提示词的 Profile ID
+// ProfileContextInfo 是当前用户 Profile 的运行时上下文快照，供前端展示当前对话环境。
+type ProfileContextInfo struct {
+	// SystemPrompt 是用当前 Profile 模板渲染后的真实系统提示词。
+	SystemPrompt string `json:"system_prompt,omitempty"`
+	// Vars 是渲染系统提示词模板所用的变量。
+	Vars map[string]any `json:"vars,omitempty"`
+	// ProfileName 是用于渲染系统提示词的 Profile 展示名。
+	ProfileName string `json:"profile_name,omitempty"`
+	// ProfileID 是用于渲染系统提示词的 Profile ID。
+	ProfileID int64 `json:"profile_id,omitempty,string"`
+	// Provider 是本 Profile 指定的 Agent（Provider）名称。
+	Provider string `json:"provider,omitempty"`
+	// Model 是本 Profile 指定的模型名（对应 config.agent.providers 的 key）。
+	Model string `json:"model,omitempty"`
 	// Skills 是 Profile 启用的技能名列表（见 Profile.Skills）。
 	// 不加 omitempty：空数组表示「不限制技能」（Profile 未配置技能时使用全部技能），
 	// 与「没有 Profile」区分开，前端据此展示 Skills 区域。
 	Skills []string `json:"skills"`
 }
 
-// Describe 返回用于前端展示的上下文描述（工作目录 + 渲染后的系统提示词）。
+// GetProfileContext 返回当前用户 Profile 的上下文（渲染后的系统提示词、模型 / Provider、技能）。
 //
 // 业务上下文（env）已移除：工作目录固定为当前激活项目的默认目录；
-// 系统提示词仍按当前用户选中的 Profile（profileID）模板 + 工作目录变量渲染。
-func (r *RuntimeContextResolver) Describe(ctx context.Context, userID int64, profileID int64) (*RuntimeContextInfo, error) {
+// 系统提示词与模型信息仍按当前用户选中的 Profile（profileID）解析。
+func (r *RuntimeContextResolver) GetProfileContext(ctx context.Context, userID int64, profileID int64) (*ProfileContextInfo, error) {
 	if r.projectSvc == nil {
 		return nil, fmt.Errorf("project service is not initialized")
 	}
@@ -89,9 +96,7 @@ func (r *RuntimeContextResolver) Describe(ctx context.Context, userID int64, pro
 		"workspace_directory": "workspace_directory", // 由 Provider 在工具执行期注入（builtin 工具可读取）
 	}
 
-	info := &RuntimeContextInfo{
-		// Label:      label,
-		// WorkingDir: workingDir,
+	info := &ProfileContextInfo{
 		Vars: vars,
 	}
 
@@ -107,6 +112,8 @@ func (r *RuntimeContextResolver) Describe(ctx context.Context, userID int64, pro
 	if profile != nil {
 		info.ProfileName = profile.Name
 		info.ProfileID = profile.ID
+		info.Provider = profile.Provider
+		info.Model = profile.Model
 		// Profile.Skills 为 nil/空表示不限制技能（本轮使用全部技能）。
 		info.Skills = profile.Skills
 		if info.Skills == nil {

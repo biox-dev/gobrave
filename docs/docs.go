@@ -82,52 +82,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/agent/env/describe": {
-            "post": {
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ],
-                "description": "返回当前激活项目的默认工作目录与按 Profile 渲染后的系统提示词，供前端展示当前对话环境",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Agent"
-                ],
-                "summary": "解析当前对话的上下文",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/handler.RuntimeContextInfo"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/errors.AppError"
-                        }
-                    }
-                }
-            }
-        },
         "/agent/memory/delete": {
             "post": {
                 "security": [
@@ -552,6 +506,52 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent/profile/context": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "返回当前用户选中的 Profile 渲染后的系统提示词、模型 / Provider 与启用的技能，供前端展示当前对话环境",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "获取当前对话的 Profile 上下文",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.ProfileContextInfo"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/errors.AppError"
                         }
@@ -6589,6 +6589,75 @@ const docTemplate = `{
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/handler.ContainerTerminalSessionCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/manager.TerminalSessionStatus"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/container/terminal/session/create-by-analysis-node": {
+            "post": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "依据 analysis_node_id 创建终端会话（创建时即启动容器与 shell），返回会话 ID。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "容器管理"
+                ],
+                "summary": "按分析节点新建容器终端会话",
+                "parameters": [
+                    {
+                        "description": "创建参数",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.ContainerTerminalSessionCreateByAnalysisNodeRequest"
                         }
                     }
                 ],
@@ -13479,6 +13548,30 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.ContainerTerminalSessionCreateByAnalysisNodeRequest": {
+            "type": "object",
+            "required": [
+                "analysis_node_id"
+            ],
+            "properties": {
+                "analysis_node_id": {
+                    "description": "AnalysisNodeID 是必填的分析节点 ID。",
+                    "type": "string",
+                    "example": "0"
+                },
+                "cols": {
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name 是会话展示名；为空时按分析节点名称 / 模板生成。",
+                    "type": "string"
+                },
+                "rows": {
+                    "description": "Rows / Cols 是前端 xterm 的尺寸；为 0 时使用默认 24x80。",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.ContainerTerminalSessionCreateRequest": {
             "type": "object",
             "required": [
@@ -13578,16 +13671,24 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.RuntimeContextInfo": {
+        "handler.ProfileContextInfo": {
             "type": "object",
             "properties": {
+                "model": {
+                    "description": "Model 是本 Profile 指定的模型名（对应 config.agent.providers 的 key）。",
+                    "type": "string"
+                },
                 "profile_id": {
-                    "description": "用于渲染系统提示词的 Profile ID",
+                    "description": "ProfileID 是用于渲染系统提示词的 Profile ID。",
                     "type": "string",
                     "example": "0"
                 },
                 "profile_name": {
-                    "description": "用于渲染系统提示词的 Profile 名称",
+                    "description": "ProfileName 是用于渲染系统提示词的 Profile 展示名。",
+                    "type": "string"
+                },
+                "provider": {
+                    "description": "Provider 是本 Profile 指定的 Agent（Provider）名称。",
                     "type": "string"
                 },
                 "skills": {
@@ -13598,11 +13699,11 @@ const docTemplate = `{
                     }
                 },
                 "system_prompt": {
-                    "description": "Label        string         ` + "`" + `json:\"label\"` + "`" + `                       // 人类可读的名称（当前激活项目名）\nWorkingDir   string         ` + "`" + `json:\"working_dir\"` + "`" + `                 // 工作目录",
+                    "description": "SystemPrompt 是用当前 Profile 模板渲染后的真实系统提示词。",
                     "type": "string"
                 },
                 "vars": {
-                    "description": "渲染系统提示词模板所用的变量",
+                    "description": "Vars 是渲染系统提示词模板所用的变量。",
                     "type": "object",
                     "additionalProperties": {}
                 }
@@ -16098,7 +16199,7 @@ const docTemplate = `{
                     ]
                 },
                 "container_template_id": {
-                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入\ncontainer_template_id 时使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID）。",
+                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：exec 与 create_analysis_node_job\n固定使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID），之后可由 update_session 更新。",
                     "type": "string",
                     "example": "0"
                 },
@@ -18266,7 +18367,7 @@ const docTemplate = `{
                     ]
                 },
                 "container_template_id": {
-                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：terminal_exec 未显式传入\ncontainer_template_id 时使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID）。",
+                    "description": "ContainerTemplateID 是会话默认使用的容器模板 ID：exec 与 create_analysis_node_job\n固定使用它。创建会话时取 container.bash_container_template_id\n（未配置时回退 config.DefaultBashContainerTemplateID），之后可由 update_session 更新。",
                     "type": "string",
                     "example": "0"
                 },

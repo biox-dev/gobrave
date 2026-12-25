@@ -303,7 +303,7 @@ func (s *aiSummaryService) DeleteAISummary(ctx context.Context, id int64) error 
 
 // GetAISummaryInput 按摘要 ID 解析生成该摘要时交给 LLM 的输入信息。
 //
-// 与 DescribeEnv 类似：先取摘要记录，按所属对象（Analysis / AnalysisNode）解析出
+// 与 GetProfileContext 类似：先取摘要记录，按所属对象（Analysis / AnalysisNode）解析出
 // 系统提示词模板变量，再按该摘要使用的 Agent Profile（取自摘要记录 ProfileID，为 0 回退
 // 内置 agenttypes.BuiltinSummaryProfileID）渲染出真正的系统提示词。
 func (s *aiSummaryService) GetAISummaryInput(ctx context.Context, id int64) (*types.AISummaryInput, error) {

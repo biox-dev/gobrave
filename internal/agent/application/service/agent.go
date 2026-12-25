@@ -773,7 +773,7 @@ func (s *AgentService) DeleteProfile(ctx context.Context, id int64) error {
 }
 
 // RenderSystemPrompt 按 Profile ID 解析 Profile，并用 vars 渲染其系统提示词模板，
-// 返回真正的系统提示词（供 DescribeEnv 等前端展示 / 调试场景使用）。
+// 返回真正的系统提示词（供 GetProfileContext 等前端展示 / 调试场景使用）。
 //
 // vars 是模板变量（通常为 RuntimeContext.SystemPromptVars），必须透传给
 // buildSystemPrompt，否则模板里的 {{...}} 变量会渲染成空值。

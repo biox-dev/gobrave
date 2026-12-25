@@ -366,19 +366,19 @@ func (h *AgentHandler) Chat(c *gin.Context) {
 	})
 }
 
-// DescribeEnv godoc
-// @Summary      解析当前对话的上下文
-// @Description  返回当前激活项目的默认工作目录与按 Profile 渲染后的系统提示词，供前端展示当前对话环境
+// GetProfileContext godoc
+// @Summary      获取当前对话的 Profile 上下文
+// @Description  返回当前用户选中的 Profile 渲染后的系统提示词、模型 / Provider 与启用的技能，供前端展示当前对话环境
 // @Tags         Agent
 // @Accept       json
 // @Produce      json
-// @Success      200      {object}  RuntimeContextInfo
+// @Success      200      {object}  ProfileContextInfo
 // @Failure      400      {object}  errors.AppError
 // @Failure      401      {object}  errors.AppError
 // @Failure      500      {object}  errors.AppError
 // @Security     Bearer
-// @Router       /agent/env/describe [post]
-func (h *AgentHandler) DescribeEnv(c *gin.Context) {
+// @Router       /agent/profile/context [post]
+func (h *AgentHandler) GetProfileContext(c *gin.Context) {
 	user, ok := getCurrentUser(c)
 	if !ok {
 		return
@@ -394,8 +394,8 @@ func (h *AgentHandler) DescribeEnv(c *gin.Context) {
 	if profileID == 0 {
 		profileID = agenttypes.BuiltinDefaultProfileID
 	}
-	// 工作目录固定为当前激活项目的默认目录；系统提示词按当前 Profile 渲染。
-	info, err := h.runtimeCtx.Describe(c.Request.Context(), user.ID, profileID)
+	// 系统提示词、模型 / Provider 与技能按当前 Profile 解析。
+	info, err := h.runtimeCtx.GetProfileContext(c.Request.Context(), user.ID, profileID)
 	if err != nil {
 		handleAgentError(c, err, "failed to describe runtime context")
 		return

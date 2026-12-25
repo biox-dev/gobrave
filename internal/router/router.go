@@ -441,7 +441,7 @@ func RegisterAISummaryRoutes(r *gin.RouterGroup, handler *handler.AISummaryHandl
 
 func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler) {
 	r.POST("/agent/chat", handler.Chat)
-	r.POST("/agent/env/describe", handler.DescribeEnv)
+	r.POST("/agent/profile/context", handler.GetProfileContext)
 	r.POST("/agent/task/create", handler.CreateTask)
 	r.GET("/agent/task/get", handler.GetTask)
 	r.GET("/agent/task/timeline", handler.GetTaskTimeline)
