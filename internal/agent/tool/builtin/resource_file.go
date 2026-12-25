@@ -55,35 +55,24 @@ func authorizeResourceWrite(ctx context.Context, toolName, description string, p
 	})
 }
 
-// previewNewFiles 为「新建文件」生成合并 diff 预览。
+// previewFilePlans 把写入计划里的文件拼成一段合并 diff 预览（授权前展示给用户）。
 //
-// paths 按有序的 名称 → 正文 映射（如 "io_schema.json" → 内容）；多个非空文件会拼接成
-// 一段 diff，FilePath 取第一个文件，便于前端至少能定位到一个真实路径。
-func previewNewFiles(files []newFilePreview) tool.PermissionPreview {
+// 每个文件按 Before → After 生成 unified diff（Before 为空即新建文件，After 为空即删除文件）；
+// FilePath 取第一个文件的真实路径，便于前端至少能定位到一个可落盘的目标。
+func previewFilePlans(files []runtimecontext.FileWritePlan) tool.PermissionPreview {
 	previews := make([]string, 0, len(files))
 	primaryPath := ""
 	for _, file := range files {
-		if strings.TrimSpace(file.Content) == "" {
+		if file.FilePath == "" && file.Before == "" && file.After == "" {
 			continue
 		}
 		if primaryPath == "" {
-			primaryPath = file.Path
+			primaryPath = file.FilePath
 		}
-		text, _, _ := diff.GenerateDiff("", file.Content, file.Path)
+		text, _, _ := diff.GenerateDiff(file.Before, file.After, file.FilePath)
 		previews = append(previews, text)
 	}
 	return tool.PermissionPreview{FilePath: primaryPath, Diff: strings.Join(previews, "\n")}
-}
-
-// newFilePreview 描述一个待新建文件。
-type newFilePreview struct {
-	Path    string
-	Content string
-}
-
-// previewFileEdit 生成「before → after」的 unified diff 预览。
-func previewFileEdit(path, before, after string) tool.PermissionPreview {
-	return textDiffPreview(path, before, after)
 }
 
 // resourceFilesSchema 构造 get 工具的 files 参数 schema（数组枚举）。

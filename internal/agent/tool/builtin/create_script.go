@@ -41,41 +41,26 @@ type CreateScriptInput struct {
 
 // CreateScriptOutput 是 create_script 工具返回给模型的结果。
 //
-// 除 ID 之外，把新脚本在磁盘上的关键路径一并返回，模型可直接读写：
-//   - ScriptFilePath：脚本主文件（如 main.R），由 types.Script.Files 推导；
-//   - IOSchemaPath：脚本目录下的 io_schema.json，同样取自 types.Script.Files。
-//
-// 需要运行脚本时，再用 create_analysis_node_script 建节点（节点 ID / 工作目录 / params.json
-// 路径由该工具返回）。
+// 直接内嵌 runtimecontext.ScriptWriteResult（脚本 ID / 目录名 / 主文件与 io_schema 路径 /
+// 容器模板 / changed），只额外补 error。
 type CreateScriptOutput struct {
-	ScriptID       int64  `json:"script_id,string"`
-	ScriptKey      string `json:"script_key,omitempty"`
-	ScriptName     string `json:"script_name,omitempty"`
-	ScriptFilePath string `json:"script_file_path,omitempty"`
-	IOSchemaPath   string `json:"io_schema_path,omitempty"`
-	// ScriptType 是实际生效的脚本类型（未传时为 qmd）。
-	ScriptType string `json:"script_type,omitempty"`
-
-	// ContainerTemplateID / ContainerTemplateName 是脚本使用的容器模板。
-	ContainerTemplateID   int64  `json:"container_template_id,string,omitempty"`
-	ContainerTemplateName string `json:"container_template_name,omitempty"`
-
+	runtimecontext.ScriptWriteResult
 	Error string `json:"error,omitempty"`
 }
 
 // CreateScript 返回一个「创建脚本」工具（只建脚本，不建分析节点）。
 //
-// 行为：
+// 行为（PlanCreate → 授权 → Apply）：
 //   - 从 RuntimeContext 取当前项目 ID（缺失时直接报错，避免写到错误项目）；
 //   - script_type 为空时按 DefaultScriptType（qmd）处理；
 //   - container_template_id 必填（> 0），不再回退到系统默认模板；
-//   - inputs / outputs 非空时写入脚本目录的 io_schema.json（这是脚本的参数契约，
-//     之后 create_analysis_node_script 会按它初始化节点的 inputs_patterns / output_patterns）；
-//   - 通过注入的 ScriptCreator 落库 Script 并初始化脚本目录（主文件、io_schema.json）；
+//   - 计划阶段（PlanCreate）校验入参、分配脚本目录名、算好主文件 / io_schema.json /
+//     README.md 的最终正文与真实路径，工具据此在授权前展示 diff；
+//   - 授权通过后（Apply）落库 Script 并写出脚本目录内文件；
 //   - 把新脚本主文件路径与 io_schema.json 路径回传给模型。
 //
 // 该工具会创建业务数据（写库 + 写盘），因此声明 write 授权：上层在执行前会先走权限门禁。
-func CreateScript(creator runtimecontext.ScriptCreator, recorders ...sessionResourceTypeRecorder) tool.Tool {
+func CreateScript(writer runtimecontext.ScriptWriter, recorders ...sessionResourceTypeRecorder) tool.Tool {
 	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateScriptToolName,
@@ -111,21 +96,12 @@ func CreateScript(creator runtimecontext.ScriptCreator, recorders ...sessionReso
 				return CreateScriptOutput{}, err
 			}
 
-			if creator == nil {
-				return CreateScriptOutput{}, fmt.Errorf("create_script: script creator is not available in this runtime")
+			if writer == nil {
+				return CreateScriptOutput{}, fmt.Errorf("create_script: script writer is not available in this runtime")
 			}
 
-			preview := previewNewFiles([]newFilePreview{
-				{Path: "script_file", Content: in.ScriptContent},
-				{Path: "io_schema.json", Content: in.IOSchema},
-				{Path: "README.md", Content: in.Readme},
-			})
-			if err := authorizeResourceWrite(ctx, CreateScriptToolName, fmt.Sprintf("Create script %s", name), preview); err != nil {
-				return CreateScriptOutput{}, err
-			}
-			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeScript)
-
-			result, err := creator.CreateScript(ctx, runtimecontext.ScriptCreateInput{
+			// 先算计划：校验入参并算好目标文件（真实路径 + 正文），供授权前展示 diff。
+			plan, err := writer.PlanCreate(ctx, runtimecontext.ScriptCreateInput{
 				ProjectID:           projectID,
 				Name:                name,
 				Description:         strings.TrimSpace(in.Description),
@@ -141,17 +117,16 @@ func CreateScript(creator runtimecontext.ScriptCreator, recorders ...sessionReso
 				return CreateScriptOutput{Error: err.Error()}, nil
 			}
 
-			out := CreateScriptOutput{
-				ScriptID:              result.ScriptID,
-				ScriptKey:             result.ScriptKey,
-				ScriptName:            result.ScriptName,
-				ScriptFilePath:        result.ScriptFilePath,
-				IOSchemaPath:          result.IOSchemaPath,
-				ScriptType:            scriptType,
-				ContainerTemplateID:   result.ContainerTemplateID,
-				ContainerTemplateName: result.ContainerTemplateName,
+			if err := authorizeResourceWrite(ctx, CreateScriptToolName, fmt.Sprintf("Create script %s", plan.Name), previewFilePlans(plan.Files)); err != nil {
+				return CreateScriptOutput{}, err
 			}
-			return out, nil
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeScript)
+
+			result, err := writer.Apply(ctx, plan)
+			if err != nil {
+				return CreateScriptOutput{Error: err.Error()}, nil
+			}
+			return CreateScriptOutput{ScriptWriteResult: result}, nil
 		},
 	)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
@@ -17,7 +16,7 @@ const CreateWorkflowToolName = "create_workflow"
 // JSONText 是「既接受 JSON 字符串、也接受 JSON 对象 / 数组字面量」的入参类型。
 //
 // 模型经常把 dag_definition 直接写成对象，也可能写成转义后的字符串；
-// 两种写法都归一化成 JSON 文本，交给上层按 utils.WriteWorkflowDagDefinition
+// 两种写法都归一化成 JSON 文本，交给上层按 utils.RenderDagDefinition
 // 的落盘口径校验与格式化。
 type JSONText string
 
@@ -60,10 +59,10 @@ type CreateWorkflowInput struct {
 
 // CreateWorkflowOutput 是 create_workflow 工具返回给模型的结果。
 //
-// 内嵌 runtimecontext.WorkflowCreateResult（工作流摘要 + 目录内文件路径 + warnings），
-// 只额外补 error。
+// 直接内嵌 runtimecontext.WorkflowWriteResult（工作流摘要 + 目录内文件路径 + changed +
+// warnings），只额外补 error。
 type CreateWorkflowOutput struct {
-	runtimecontext.WorkflowCreateResult
+	runtimecontext.WorkflowWriteResult
 	Error string `json:"error,omitempty"`
 }
 
@@ -101,12 +100,15 @@ Gather（把多个样本实例的输出收成一个列表）：
 
 // CreateWorkflow 返回一个「创建工作流」工具。
 //
-// 行为：在当前激活项目下新建一行工作流（pipeline_components_relation）并生成 relation_id，
-// 同时把 dag_definition / README 写入工作流目录，重新生成 workflow.json。
+// 行为（PlanCreate → 授权 → Apply）：在当前激活项目下新建一行工作流
+// （pipeline_components_relation）并生成 relation_id，同时把 dag_definition / README
+// 写入工作流目录，重新生成 workflow.json。
+// 计划阶段（PlanCreate）就分配目录名并按落盘口径算好 dag_definition.json 正文，
+// 因此授权前展示的 diff 与真正落盘的内容一致。
 // 只落盘、不提交 git：「提交版本」仍由用户在 UI 侧触发。
 //
 // 该工具会写入业务数据，因此声明 write 授权：上层在执行前会先走权限门禁。
-func CreateWorkflow(creator runtimecontext.WorkflowCreator, recorders ...sessionResourceTypeRecorder) tool.Tool {
+func CreateWorkflow(writer runtimecontext.WorkflowWriter, recorders ...sessionResourceTypeRecorder) tool.Tool {
 	recorder := firstRecorder(recorders)
 	return tool.NewFunc(
 		CreateWorkflowToolName,
@@ -126,20 +128,12 @@ func CreateWorkflow(creator runtimecontext.WorkflowCreator, recorders ...session
 			if err != nil {
 				return CreateWorkflowOutput{}, err
 			}
-			if creator == nil {
-				return CreateWorkflowOutput{}, fmt.Errorf("%s: workflow creator is not available in this runtime", CreateWorkflowToolName)
+			if writer == nil {
+				return CreateWorkflowOutput{}, fmt.Errorf("%s: workflow writer is not available in this runtime", CreateWorkflowToolName)
 			}
 
-			preview := previewNewFiles([]newFilePreview{
-				{Path: "dag_definition.json", Content: formattedJSONContent(in.DagDefinition.value())},
-				{Path: "README.md", Content: in.Readme},
-			})
-			if err := authorizeResourceWrite(ctx, CreateWorkflowToolName, fmt.Sprintf("Create workflow %s", strings.TrimSpace(in.Name)), preview); err != nil {
-				return CreateWorkflowOutput{}, err
-			}
-			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeWorkflow)
-
-			result, createErr := creator.CreateWorkflow(ctx, runtimecontext.WorkflowCreateInput{
+			// 先算计划：校验入参、分配目录名、算好 dag_definition.json / README.md 的最终正文。
+			plan, err := writer.PlanCreate(ctx, runtimecontext.WorkflowCreateInput{
 				ProjectID:     projectID,
 				Name:          in.Name,
 				Description:   in.Description,
@@ -147,12 +141,20 @@ func CreateWorkflow(creator runtimecontext.WorkflowCreator, recorders ...session
 				DagDefinition: in.DagDefinition.value(),
 				Readme:        in.Readme,
 			})
-
-			out := CreateWorkflowOutput{WorkflowCreateResult: result}
-			if createErr != nil {
-				out.Error = createErr.Error()
+			if err != nil {
+				return CreateWorkflowOutput{Error: err.Error()}, nil
 			}
-			return out, nil
+
+			if err := authorizeResourceWrite(ctx, CreateWorkflowToolName, fmt.Sprintf("Create workflow %s", plan.Name), previewFilePlans(plan.Files)); err != nil {
+				return CreateWorkflowOutput{}, err
+			}
+			recordSessionResourceType(ctx, recorder, agenttypes.SessionResourceTypeWorkflow)
+
+			result, err := writer.Apply(ctx, plan)
+			if err != nil {
+				return CreateWorkflowOutput{Error: err.Error()}, nil
+			}
+			return CreateWorkflowOutput{WorkflowWriteResult: result}, nil
 		},
 	)
 }

@@ -73,20 +73,39 @@ func TestJSONTextUnmarshal(t *testing.T) {
 	}
 }
 
-// fakeWorkflowCreator 记录入参并回显，用于验证工具层的入参归一化。
-type fakeWorkflowCreator struct {
-	input runtimecontext.WorkflowCreateInput
+// fakeWorkflowWriter 记录计划入参并回显，用于验证工具层的入参归一化与计划 / 写入流程。
+type fakeWorkflowWriter struct {
+	input   runtimecontext.WorkflowCreateInput
+	applied bool
 }
 
-func (f *fakeWorkflowCreator) CreateWorkflow(_ context.Context, in runtimecontext.WorkflowCreateInput) (runtimecontext.WorkflowCreateResult, error) {
+func (f *fakeWorkflowWriter) PlanCreate(_ context.Context, in runtimecontext.WorkflowCreateInput) (runtimecontext.WorkflowWritePlan, error) {
 	f.input = in
-	return runtimecontext.WorkflowCreateResult{
-		WorkflowBrief: runtimecontext.WorkflowBrief{WorkflowID: 7, WorkflowKey: "wf-key", Name: in.Name},
+	return runtimecontext.WorkflowWritePlan{
+		ProjectID:   in.ProjectID,
+		WorkflowKey: "wf-key",
+		Name:        in.Name,
+		Create:      true,
+	}, nil
+}
+
+func (f *fakeWorkflowWriter) PlanEdit(_ context.Context, in runtimecontext.WorkflowUpdateInput) (runtimecontext.WorkflowWritePlan, error) {
+	return runtimecontext.WorkflowWritePlan{ProjectID: in.ProjectID, WorkflowID: in.WorkflowID}, nil
+}
+
+func (f *fakeWorkflowWriter) PlanUpdate(_ context.Context, in runtimecontext.WorkflowUpdateInput) (runtimecontext.WorkflowWritePlan, error) {
+	return runtimecontext.WorkflowWritePlan{ProjectID: in.ProjectID, WorkflowID: in.WorkflowID}, nil
+}
+
+func (f *fakeWorkflowWriter) Apply(_ context.Context, plan runtimecontext.WorkflowWritePlan) (runtimecontext.WorkflowWriteResult, error) {
+	f.applied = true
+	return runtimecontext.WorkflowWriteResult{
+		WorkflowBrief: runtimecontext.WorkflowBrief{WorkflowID: 7, WorkflowKey: plan.WorkflowKey, Name: plan.Name},
 	}, nil
 }
 
 func TestCreateWorkflowToolNormalizesInput(t *testing.T) {
-	fake := &fakeWorkflowCreator{}
+	fake := &fakeWorkflowWriter{}
 	tl := CreateWorkflow(fake)
 	ctx := tool.WithTaskFacts(context.Background(), types.TaskFacts{ProjectID: 9})
 

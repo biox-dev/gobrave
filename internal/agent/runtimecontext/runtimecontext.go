@@ -428,24 +428,72 @@ type FileReadResult struct {
 	DatasetID int64 `json:"dataset_id,string,omitempty"`
 }
 
-// ScriptCreator 抽象「创建脚本」的业务能力（create_script）。
+// ScriptWriter 抽象「创建 / 更新脚本」的写能力，供 create_script / update_script 使用。
 //
-// 职责刻意与节点创建拆开（脚本与节点是两个独立资源）：
-//   - CreateScript 只落库 Script（pipeline_components）并初始化脚本目录
-//     （主文件 / io_schema.json），不创建任何分析节点；
-//   - 为脚本创建节点由 AnalysisNodeCreator 负责（见 create_analysis_node_script）。
+// 与 ProjectReportWriter 同构：PlanCreate / PlanEdit / PlanUpdate 只校验入参并计算
+// 「写入计划」（不写库、不落盘），供工具在授权前把每个目标文件的真实路径与
+// before → after diff 展示给用户；Apply 在授权通过后按计划写库（pipeline_components）
+// 并落盘脚本目录内文件。
 //
-// 这样模型可以先把脚本与 io_schema.json 写好，再决定要建几个节点；不需要节点的
-// 场景（只写脚本）也不必凭空造一个节点。这些细节收敛在上层实现（见 container），
-// tool 包只负责把能力暴露给模型。
+// 三个 Plan 方法对应三种写法：
+//   - PlanCreate：新建脚本（计划阶段分配脚本目录名，预览里就是真实路径）；
+//   - PlanEdit：按 old_string → new_string 做一次唯一文本替换（可同时改元数据）；
+//   - PlanUpdate：按结构化字段覆盖（元数据 + file/content 整体覆盖）。
 //
-// 与 AnalysisNodeRunner / FileReader 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
-type ScriptCreator interface {
-	// CreateScript 创建脚本并初始化脚本目录，返回脚本 ID 与主文件 / io_schema.json 路径。
-	//
-	// projectID 取自 RuntimeContext.ProjectID（当前用户激活项目），必须为正数。
-	// input.ContainerTemplateID 必填（> 0）；为 0 时实现返回错误。
-	CreateScript(ctx context.Context, input ScriptCreateInput) (ScriptCreateResult, error)
+// 由 container 的 agentscript 实现，并在构造 builtin.Deps 时注入。
+type ScriptWriter interface {
+	// PlanCreate 校验入参并计算新建脚本的写入计划（不写库、不落盘）。
+	PlanCreate(ctx context.Context, in ScriptCreateInput) (ScriptWritePlan, error)
+	// PlanEdit 计算一次唯一文本替换的写入计划（不落盘）。
+	PlanEdit(ctx context.Context, in ScriptUpdateInput) (ScriptWritePlan, error)
+	// PlanUpdate 按结构化字段（元数据 + content 整体覆盖）计算写入计划（不落盘）。
+	PlanUpdate(ctx context.Context, in ScriptUpdateInput) (ScriptWritePlan, error)
+	// Apply 按计划写库并落盘脚本目录内文件，返回保存后的脚本信息。
+	Apply(ctx context.Context, plan ScriptWritePlan) (ScriptWriteResult, error)
+}
+
+// ScriptWritePlan 是一次脚本写入的计划，工具据此生成授权前的 diff 预览。
+type ScriptWritePlan struct {
+	// ProjectID 是脚本所属项目（取自 RuntimeContext.ProjectID）。
+	ProjectID int64
+	// ScriptID 是既有脚本主键（pipeline_components.id）；创建时为 0，由 Apply 落库后回填。
+	ScriptID int64
+	// ScriptKey 是脚本目录名（component_id UUID）：创建在计划阶段预分配、Apply 沿用；
+	// 更新时沿用库中原值。
+	ScriptKey string
+	// 以下为写入后的脚本字段。
+	Name        string
+	Description string
+	ScriptType  string
+	// ContainerTemplateID 是脚本绑定的容器模板；ContainerTemplateName 是其展示名（仅用于回传）。
+	ContainerTemplateID   int64
+	ContainerTemplateName string
+	// Create 为 true 表示本次是新建脚本。
+	Create bool
+	// Changed 列出本次实际被修改的字段（含 file:<名称> 形式），Apply 原样回传。
+	Changed []string
+	// Files 是本次要落盘的脚本文件（真实绝对路径 + before / after）。
+	Files []FileWritePlan
+}
+
+// ScriptWriteResult 是「创建 / 更新脚本」统一的结果（回传给模型）。
+type ScriptWriteResult struct {
+	ScriptID  int64  `json:"script_id,string"`
+	ScriptKey string `json:"script_key,omitempty"`
+	// ScriptName / Description / ScriptType 是写入后的脚本基本信息。
+	ScriptName  string `json:"script_name,omitempty"`
+	Description string `json:"description,omitempty"`
+	ScriptType  string `json:"script_type,omitempty"`
+	// ScriptFilePath / IOSchemaPath 是脚本主文件与 io_schema.json 的绝对路径，便于模型继续读写。
+	ScriptFilePath string `json:"script_file_path,omitempty"`
+	IOSchemaPath   string `json:"io_schema_path,omitempty"`
+	// ContainerTemplateID / ContainerTemplateName 是脚本当前绑定的容器模板。
+	ContainerTemplateID   int64  `json:"container_template_id,string,omitempty"`
+	ContainerTemplateName string `json:"container_template_name,omitempty"`
+	// Changed 列出本次实际被修改的字段（name / description / container_template_id / script_type / file:<名称>）。
+	Changed []string `json:"changed,omitempty"`
+	// Created 为 true 表示本次是新建脚本。
+	Created bool `json:"created,omitempty"`
 }
 
 // AnalysisNodeCreateInput 是「为已有脚本创建分析节点」的入参。
@@ -487,7 +535,7 @@ type AnalysisNodeCreateResult struct {
 // 它属于分析节点域（而非脚本域）：脚本必须已存在且 io_schema.json 已写好，
 // 创建时落地节点的 inputs_patterns / output_patterns 并准备好工作目录。
 //
-// 与 ScriptCreator 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
+// 与 ScriptWriter 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 type AnalysisNodeCreator interface {
 	// CreateAnalysisNode 为已有脚本创建一个独立分析节点。
 	//
@@ -499,27 +547,7 @@ type AnalysisNodeCreator interface {
 	CreateAnalysisNode(ctx context.Context, input AnalysisNodeCreateInput) (AnalysisNodeCreateResult, error)
 }
 
-// ScriptUpdater 抽象「更新已有脚本基本信息（name / description / 容器模板 / 脚本类型）」的业务能力。
-//
-// 它覆盖脚本的名称、描述、绑定的容器模板与脚本类型这些元数据字段，不触碰脚本内容
-// （脚本主文件由模型直接读写）与 io_schema，因此实现必须是「读改写」：先按 script_id
-// 读出完整 Script 记录，只覆盖请求中给出的字段，再整体回写，避免把未提交的字段写成零值
-// （workflowRepository.UpdateScript 是整体替换语义）。
-//
-// 与 ScriptCreator 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
-type ScriptUpdater interface {
-	// UpdateScriptInfo 更新脚本的 name / description / container_template_id / script_type，返回更新后的关键信息。
-	//
-	// projectID 取自 RuntimeContext.ProjectID（当前用户激活项目）：脚本必须属于该项目，
-	// 否则返回错误（避免模型改到别的项目的脚本）。
-	// scriptID 是 Script 主键（int64），必须为正数。
-	// name / description / containerTemplateID / scriptType 为指针：nil 表示「不修改该字段」，非 nil 时按值覆盖
-	// （description 允许被显式置为空字符串以清空描述；container_template_id 必须为正数；
-	// script_type 必须是 r / python / shell / jupyter / qmd 之一）。
-	UpdateScriptInfo(ctx context.Context, input ScriptUpdateInput) (ScriptUpdateResult, error)
-}
-
-// ScriptUpdateInput 是「更新脚本基本信息」的入参。
+// ScriptUpdateInput 是「更新脚本」的入参（元数据 + 文件编辑）。
 type ScriptUpdateInput struct {
 	// ProjectID 是脚本所属项目（取自 RuntimeContext.ProjectID）。
 	ProjectID int64 `json:"project_id,string"`
@@ -549,23 +577,6 @@ func (in ScriptUpdateInput) ResourceFileEdit() ResourceFileEdit {
 	return ResourceFileEdit{File: in.File, Content: in.Content, OldString: in.OldString, NewString: in.NewString}
 }
 
-// ScriptUpdateResult 是「更新脚本基本信息」的结果（回传给模型）。
-type ScriptUpdateResult struct {
-	ScriptID       int64  `json:"script_id,string"`
-	ScriptName     string `json:"script_name"`
-	Description    string `json:"description,omitempty"`
-	ScriptType     string `json:"script_type,omitempty"`
-	ScriptFilePath string `json:"script_file_path,omitempty"`
-	IOSchemaPath   string `json:"io_schema_path,omitempty"`
-	// ContainerTemplateID / ContainerTemplateName 是脚本更新后绑定的容器模板
-	// （ID 为 go_container_template_definition 主键；未显式修改时回传当前绑定值）。
-	ContainerTemplateID   int64  `json:"container_template_id,string,omitempty"`
-	ContainerTemplateName string `json:"container_template_name,omitempty"`
-	// Changed 列出本次实际被修改的字段名（name / description / container_template_id / script_type），
-	// 便于模型确认。
-	Changed []string `json:"changed,omitempty"`
-}
-
 // AnalysisNodeUpdater 抽象「更新已有分析节点」的业务能力。
 //
 // 按节点类型拆成两个入口（节点类型取自 analysis_nodes.creation_source，只有三种）：
@@ -575,7 +586,7 @@ type ScriptUpdateResult struct {
 // 实现是「读改写」：先按 analysis_node_id 读出节点，只覆盖请求中给出的字段再回写；
 // 命令 / 参数的变更还会重新生成 run.sh / params.json 等运行期文件。
 //
-// 与 ScriptUpdater 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
+// 与 ScriptWriter 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 type AnalysisNodeUpdater interface {
 	// UpdateAgentAnalysis 更新 agent 节点（命令节点，无脚本）。
 	//
@@ -796,27 +807,55 @@ type WorkflowBrowser interface {
 	ReadWorkflowFile(ctx context.Context, projectID int64, workflowID int64, file ResourceFile) (ResourceFileContent, error)
 }
 
-// WorkflowCreator 抽象「创建工作流」的业务能力（create_workflow）。
+// WorkflowWriter 抽象「创建 / 更新工作流」的写能力，供 create_workflow / update_workflow 使用。
 //
-// 与 ScriptCreator 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
-type WorkflowCreator interface {
-	// CreateWorkflow 新建一个工作流：落库 pipeline_components_relation 行，并初始化工作流目录
-	// （dag_definition.json / README.md 中实际给出的那几份）。
-	//
-	// projectID 取自执行事实（当前激活项目），必须为正数。
-	CreateWorkflow(ctx context.Context, input WorkflowCreateInput) (WorkflowCreateResult, error)
+// 与 ScriptWriter 同构：PlanCreate / PlanEdit / PlanUpdate 只校验入参并计算
+// 「写入计划」（不写库、不落盘），供工具在授权前把工作流目录内文件的真实路径与
+// before → after diff 展示给用户；Apply 在授权通过后按计划写库（pipeline_components_relation）
+// 并落盘 dag_definition.json / README.md，再重新生成 workflow.json。
+//
+// 由 container 的 agentworkflow 实现，并在构造 builtin.Deps 时注入。
+type WorkflowWriter interface {
+	// PlanCreate 校验入参并计算新建工作流的写入计划（不写库、不落盘）。
+	PlanCreate(ctx context.Context, in WorkflowCreateInput) (WorkflowWritePlan, error)
+	// PlanEdit 计算一次唯一文本替换的写入计划（不落盘）。
+	PlanEdit(ctx context.Context, in WorkflowUpdateInput) (WorkflowWritePlan, error)
+	// PlanUpdate 按结构化字段（元数据 + dag_definition / file+content 整体覆盖）计算写入计划（不落盘）。
+	PlanUpdate(ctx context.Context, in WorkflowUpdateInput) (WorkflowWritePlan, error)
+	// Apply 按计划写库并落盘，返回保存后的工作流信息。
+	Apply(ctx context.Context, plan WorkflowWritePlan) (WorkflowWriteResult, error)
 }
 
-// WorkflowUpdater 抽象「更新工作流」的业务能力（update_workflow）。
-//
-// 实现是「读改写」：先按 workflow_id 读出完整记录，只覆盖请求中给出的字段再整体回写
-// （workflowRepository.UpdateWorkflow 是整体替换语义）。
-type WorkflowUpdater interface {
-	// UpdateWorkflow 更新工作流的元数据与 DAG 定义。
-	//
-	// 指针 / 非空字符串表示「修改该字段」，nil / 空串表示「保持原值」。
-	// 工作流必须属于 projectID，否则返回错误。
-	UpdateWorkflow(ctx context.Context, input WorkflowUpdateInput) (WorkflowUpdateResult, error)
+// WorkflowWritePlan 是一次工作流写入的计划，工具据此生成授权前的 diff 预览。
+type WorkflowWritePlan struct {
+	// ProjectID 是工作流所属项目（取自 RuntimeContext.ProjectID）。
+	ProjectID int64
+	// WorkflowID 是既有工作流主键（pipeline_components_relation.id）；创建时为 0。
+	WorkflowID int64
+	// WorkflowKey 是工作流目录名（relation_id UUID）：创建在计划阶段预分配、Apply 沿用；
+	// 更新时沿用库中原值。
+	WorkflowKey string
+	// 以下为写入后的工作流元数据。
+	Name        string
+	Description string
+	Category    string
+	// Create 为 true 表示本次是新建工作流。
+	Create bool
+	// Changed 列出本次实际被修改的字段（含 file:<名称> 形式），Apply 原样回传。
+	Changed []string
+	// Files 是本次要落盘的工作流文件（真实绝对路径 + before / after）。
+	Files []FileWritePlan
+}
+
+// WorkflowWriteResult 是「创建 / 更新工作流」统一的结果（回传给模型）。
+type WorkflowWriteResult struct {
+	WorkflowBrief
+	// Changed 列出本次实际被修改的字段。
+	Changed []string `json:"changed,omitempty"`
+	// Warnings 是 workflow.json 重新生成失败等非致命提示。
+	Warnings []string `json:"warnings,omitempty"`
+	// Created 为 true 表示本次是新建工作流。
+	Created bool `json:"created,omitempty"`
 }
 
 // AnalysisBrowser 抽象「浏览分析运行」的只读能力
@@ -960,12 +999,6 @@ type WorkflowCreateInput struct {
 	Readme        string `json:"readme,omitempty"`
 }
 
-// WorkflowCreateResult 是「创建工作流」的结果（回传给模型）。
-type WorkflowCreateResult struct {
-	WorkflowBrief
-	Warnings []string `json:"warnings,omitempty"`
-}
-
 // WorkflowUpdateInput 是「更新工作流」的入参。
 //
 // 所有可选字段用指针表示：nil 表示不修改。DagDefinition 非 nil 时
@@ -986,13 +1019,6 @@ type WorkflowUpdateInput struct {
 	Content   *string      `json:"content,omitempty"`
 	OldString string       `json:"old_string,omitempty"`
 	NewString string       `json:"new_string,omitempty"`
-}
-
-// WorkflowUpdateResult 是「更新工作流」的结果（回传给模型）。
-type WorkflowUpdateResult struct {
-	WorkflowBrief
-	Changed  []string `json:"changed,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AnalysisBrief 是一次分析运行（nextflow 行）的只读摘要。
@@ -1678,25 +1704,6 @@ type ScriptCreateInput struct {
 	Readme string `json:"readme,omitempty"`
 }
 
-// ScriptCreateResult 是「创建脚本」的结果（回传给模型）。
-//
-// 只包含脚本自身的产物路径：模型据此直接编辑脚本主文件与 io_schema.json，
-// 之后再按需调用 create_analysis_node_script 创建节点。
-type ScriptCreateResult struct {
-	ScriptID int64 `json:"script_id,string"`
-	// ScriptKey 是 Script.ScriptID（组件业务 ID，脚本目录名）。
-	ScriptKey      string `json:"script_key"`
-	ScriptName     string `json:"script_name"`
-	ScriptFilePath string `json:"script_file_path"`
-	IOSchemaPath   string `json:"io_schema_path"`
-	// ScriptType 是实际生效的脚本类型（未传时为默认类型）。
-	ScriptType string `json:"script_type,omitempty"`
-
-	// ContainerTemplateID 是脚本使用的容器模板 ID。
-	ContainerTemplateID   int64  `json:"container_template_id,string"`
-	ContainerTemplateName string `json:"container_template_name,omitempty"`
-}
-
 // AnalysisNodeParamsBuilder 抽象「按脚本 io_schema 解析请求参数 → 落库并生成 params.json」
 // 的业务能力。
 //
@@ -1706,7 +1713,7 @@ type ScriptCreateResult struct {
 // request_param，再通过 NodeRuntimePreparer.Prepare 把配方写成节点 params.json /
 // run.sh / env.sh，使 run_analysis_node 能直接以这份参数运行脚本。
 //
-// 与 AnalysisNodeRunner / ScriptCreator 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
+// 与 AnalysisNodeRunner / ScriptWriter 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 type AnalysisNodeParamsBuilder interface {
 	// BuildAnalysisNodeParams 为指定分析节点生成运行期参数文件并落库。
 	//
@@ -1750,7 +1757,7 @@ type AnalysisNodeParamsResult struct {
 // tool 包只负责把能力暴露给模型：模型在遭遇可复现的错误后，把「下次如何绕开」的注意事项
 // 写入记忆，后续调用会随背景注入出现在系统提示词里。
 //
-// 与 AnalysisNodeRunner / ScriptCreator 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
+// 与 AnalysisNodeRunner / ScriptWriter 一样，它是进程级静态依赖，由 builtin.Deps 在构造工具时注入。
 type MemorySaver interface {
 	// SaveMemory 创建或更新一条记忆。
 	//

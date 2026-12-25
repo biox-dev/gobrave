@@ -58,8 +58,8 @@ func All(d Deps) []tool.Tool {
 		// 脚本：列出 / 查看 / 创建 / 更新。
 		ListProjectScripts(d.ScriptBrowser),
 		GetScript(d.ScriptBrowser),
-		CreateScript(d.ScriptCreator, d.SessionResources),
-		UpdateScript(d.scriptUpdater(), d.ScriptBrowser),
+		CreateScript(d.ScriptWriter, d.SessionResources),
+		UpdateScript(d.ScriptWriter),
 
 		// 分析节点：列出 / 查看（含系统登记产物）/ 创建 / 更新 / 参数 / 运行。
 		ListProjectAnalysisNodes(d.NodeBrowser),
@@ -74,8 +74,8 @@ func All(d Deps) []tool.Tool {
 		// 工作流：列出 / 查看 / 创建 / 更新。
 		ListProjectWorkflows(d.WorkflowBrowser),
 		GetWorkflow(d.WorkflowBrowser),
-		CreateWorkflow(d.WorkflowCreator, d.SessionResources),
-		UpdateWorkflow(d.workflowUpdater(), d.WorkflowBrowser),
+		CreateWorkflow(d.WorkflowWriter, d.SessionResources),
+		UpdateWorkflow(d.WorkflowWriter),
 
 		// 分析运行：列出 / 创建 / 查看 / 更新 / 提交。
 		ListProjectAnalysesWorkflow(d.AnalysisBrowser),

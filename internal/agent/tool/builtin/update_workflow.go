@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
@@ -31,8 +32,11 @@ type UpdateWorkflowInput struct {
 }
 
 // UpdateWorkflowOutput 是 update_workflow 工具返回给模型的结果。
+//
+// 直接内嵌 runtimecontext.WorkflowWriteResult（工作流摘要 + 目录内文件路径 + changed +
+// warnings），只额外补 error。
 type UpdateWorkflowOutput struct {
-	runtimecontext.WorkflowUpdateResult
+	runtimecontext.WorkflowWriteResult
 	Error string `json:"error,omitempty"`
 }
 
@@ -63,14 +67,17 @@ Scatter / Gather：
 
 // UpdateWorkflow 返回一个「更新工作流」工具。
 //
-// 行为：
+// 行为（PlanEdit / PlanUpdate → 授权 → Apply）：
 //   - workflow_id 必填，工作流必须属于当前激活项目；
 //   - 只覆盖本次给出的字段，未给出的字段保持原值（读改写）；
+//   - 给出 old_string / new_string 时走文本替换计划（PlanEdit），否则走字段覆盖计划（PlanUpdate）；
 //   - dag_definition 给出时整体替换磁盘文件，并重新生成 workflow.json；
+//   - 计划阶段就算好目标文件的真实路径与 before → after（dag_definition 已按落盘口径清洗 / 格式化），
+//     授权通过后再按计划落库落盘；
 //   - 空串视为不修改，避免模型用空值误清空 DAG / schema（要删节点请显式提交新的完整 DAG）。
 //
 // 该工具会写库并重写工作流目录内文件，因此声明 write 授权。
-func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimecontext.WorkflowBrowser) tool.Tool {
+func UpdateWorkflow(writer runtimecontext.WorkflowWriter) tool.Tool {
 	return tool.NewFunc(
 		UpdateWorkflowToolName,
 		updateWorkflowDescription,
@@ -97,8 +104,8 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 			if err != nil {
 				return UpdateWorkflowOutput{}, wrapToolNameError(UpdateWorkflowToolName, err)
 			}
-			if updater == nil {
-				return UpdateWorkflowOutput{}, fmt.Errorf("%s: workflow updater is not available in this runtime", UpdateWorkflowToolName)
+			if writer == nil {
+				return UpdateWorkflowOutput{}, fmt.Errorf("%s: workflow writer is not available in this runtime", UpdateWorkflowToolName)
 			}
 
 			file, err := parseResourceFile(in.File, UpdateWorkflowToolName,
@@ -139,44 +146,32 @@ func UpdateWorkflow(updater runtimecontext.WorkflowUpdater, browser runtimeconte
 				input.DagDefinition = &dag
 			}
 
-			preview, err := updateWorkflowPreview(ctx, browser, projectID, workflowID, edit)
+			// 两种写法走不同的计划入口：文本替换（PlanEdit）与字段覆盖（PlanUpdate）。
+			planEdit := strings.TrimSpace(in.OldString) != "" || strings.TrimSpace(in.NewString) != ""
+			var plan runtimecontext.WorkflowWritePlan
+			if planEdit {
+				plan, err = writer.PlanEdit(ctx, input)
+			} else {
+				plan, err = writer.PlanUpdate(ctx, input)
+			}
 			if err != nil {
 				return UpdateWorkflowOutput{Error: err.Error()}, nil
 			}
-			if err := authorizeResourceWrite(ctx, UpdateWorkflowToolName, fmt.Sprintf("Update workflow %d", workflowID), preview); err != nil {
+
+			// 授权描述带上工作流名（「名称 (ID)」比纯 ID 易辨认）。
+			workflowLabel := strconv.FormatInt(workflowID, 10)
+			if labelName := strings.TrimSpace(plan.Name); labelName != "" {
+				workflowLabel = fmt.Sprintf("%s (%d)", labelName, workflowID)
+			}
+			if err := authorizeResourceWrite(ctx, UpdateWorkflowToolName, fmt.Sprintf("Update workflow %s", workflowLabel), previewFilePlans(plan.Files)); err != nil {
 				return UpdateWorkflowOutput{}, err
 			}
 
-			result, updateErr := updater.UpdateWorkflow(ctx, input)
-			out := UpdateWorkflowOutput{WorkflowUpdateResult: result}
-			if updateErr != nil {
-				out.Error = updateErr.Error()
+			result, err := writer.Apply(ctx, plan)
+			if err != nil {
+				return UpdateWorkflowOutput{Error: err.Error()}, nil
 			}
-			return out, nil
+			return UpdateWorkflowOutput{WorkflowWriteResult: result}, nil
 		},
 	)
-}
-
-// updateWorkflowPreview 生成批准前预览：优先展示 file 编辑的 before → after diff；
-// 未指定 file 但给出 dag_definition 时，退化为 DAG 文件覆盖预览。
-func updateWorkflowPreview(ctx context.Context, browser runtimecontext.WorkflowBrowser, projectID, workflowID int64, edit runtimecontext.ResourceFileEdit) (tool.PermissionPreview, error) {
-	if edit.IsZero() {
-		return tool.PermissionPreview{}, nil
-	}
-	if browser == nil {
-		// 无浏览器时退化为「无旧值」的预览，不影响授权与写入本身。
-		if edit.Content != nil {
-			return tool.PermissionPreview{FilePath: string(edit.File), Diff: formattedJSONContent(*edit.Content)}, nil
-		}
-		return tool.PermissionPreview{}, nil
-	}
-	current, err := browser.ReadWorkflowFile(ctx, projectID, workflowID, edit.File)
-	if err != nil {
-		return tool.PermissionPreview{}, err
-	}
-	after, err := edit.Apply(current.Content)
-	if err != nil {
-		return tool.PermissionPreview{}, err
-	}
-	return previewFileEdit(current.Path, current.Content, after), nil
 }

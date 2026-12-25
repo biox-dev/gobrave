@@ -29,16 +29,17 @@ type Deps struct {
 	// FileBrowser 按项目 / 数据集列出文件、按项目列出数据集（list_file / list_dataset）。
 	FileBrowser runtimecontext.DatasetBrowser
 	// FileUpdater 更新项目下文件元数据（update_file）。
-	FileUpdater   runtimecontext.FileUpdater // ScriptCreator 创建脚本（create_script）；同时实现 ScriptUpdater 时也用于 update_script。
-	ScriptCreator runtimecontext.ScriptCreator
+	FileUpdater runtimecontext.FileUpdater
+	// ScriptWriter 创建 / 更新脚本（create_script / update_script）。
+	ScriptWriter runtimecontext.ScriptWriter
 	// NodeCreator 为已有脚本创建分析节点（create_analysis_node_script）。
 	NodeCreator runtimecontext.AnalysisNodeCreator
 	// ParamsBuilder 按 io_schema 生成节点参数（build_analysis_node_params）。
 	ParamsBuilder runtimecontext.AnalysisNodeParamsBuilder
 	// NodeUpdater 更新分析节点（update_analysis_node_job / update_analysis_node_script）。
 	NodeUpdater runtimecontext.AnalysisNodeUpdater
-	// WorkflowCreator 创建工作流（create_workflow）；同时实现 WorkflowUpdater 时也用于 update_workflow。
-	WorkflowCreator runtimecontext.WorkflowCreator
+	// WorkflowWriter 创建 / 更新工作流（create_workflow / update_workflow）。
+	WorkflowWriter runtimecontext.WorkflowWriter
 	// AnalysisRunner 提交分析运行（run_analysis_workflow）；同时实现 AnalysisUpdater 时也用于
 	// update_analysis_workflow（只更新，不运行），实现 AnalysisCreator 时也用于
 	// create_analysis_workflow（只创建，不运行）。
@@ -104,28 +105,6 @@ type Deps struct {
 	// 进程级服务（会话 + 消息服务）由 container 装配成该端口；agent 工具的其余
 	// 请求级依赖（LLM 客户端工厂 / Runtime）在执行期从工具 ctx 读取。
 	SubAgentSessions native.SubAgentSessionStore
-}
-
-// scriptUpdater 返回「更新脚本基本信息」能力。
-//
-// 容器侧的脚本业务实现通常同时实现 ScriptCreator 与 ScriptUpdater（同一份读改写逻辑），
-// 因此 Deps 只暴露 ScriptCreator，这里按需断言，避免调用方重复装配两个字段。
-func (d Deps) scriptUpdater() runtimecontext.ScriptUpdater {
-	if updater, ok := d.ScriptCreator.(runtimecontext.ScriptUpdater); ok {
-		return updater
-	}
-	return nil
-}
-
-// workflowUpdater 返回「更新工作流」能力。
-//
-// 容器侧的工作流实现同时实现 WorkflowCreator 与 WorkflowUpdater（同一份读改写逻辑），
-// 因此 Deps 只暴露 WorkflowCreator，这里按需断言。
-func (d Deps) workflowUpdater() runtimecontext.WorkflowUpdater {
-	if updater, ok := d.WorkflowCreator.(runtimecontext.WorkflowUpdater); ok {
-		return updater
-	}
-	return nil
 }
 
 // analysisUpdater 返回「更新分析运行」能力。

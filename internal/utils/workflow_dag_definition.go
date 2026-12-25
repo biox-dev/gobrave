@@ -42,6 +42,25 @@ func ReadWorkflowDagDefinition(baseDir string, projectID int64, workflowID strin
 // 这类节点/边只用于画布展示，不属于 dag_definition 的持久化结构。
 const WorkflowInputNodePrefix = "__workflow_input__"
 
+// RenderDagDefinition 按落盘口径返回 dag_definition.json 的最终正文（不写盘）。
+//
+// 与 writeDagDefinitionFile 共用同一份清洗 / 格式化逻辑，供写前预览（Plan*）使用：
+// 授权前展示的 diff 因此与真正落盘的内容一致。内容为空（含纯空白）时返回 nil。
+func RenderDagDefinition(path, content string) ([]byte, error) {
+	if strings.TrimSpace(content) == "" {
+		return nil, nil
+	}
+	normalized := normalizeDagDefinition([]byte(content))
+	// 画布只编辑 nodes/edges，提交的 dag_definition 通常不含 inputs；
+	// 整体覆盖前沿用磁盘上已有的工作流级输入，避免保存一次就把 inputs 清空。
+	normalized = preserveDagInputsIfMissing(path, normalized)
+	formatted, err := FormatJSONIndent(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("invalid dag_definition json: %w", err)
+	}
+	return formatted, nil
+}
+
 // writeDagDefinitionFile 将 dag_definition 内容格式化（两空格缩进）后写入指定路径。
 //
 // 落盘前先做 normalizeDagDefinition 清理：
@@ -54,16 +73,12 @@ const WorkflowInputNodePrefix = "__workflow_input__"
 // 内容为空（含纯空白）时不写入（保留磁盘上已有文件），因此局部保存不会用空值覆盖历史 DAG；
 // 内容不是合法 JSON 时返回错误且不落盘，避免把非法内容固化到磁盘。
 func writeDagDefinitionFile(path, content string) error {
-	if strings.TrimSpace(content) == "" {
-		return nil
-	}
-	normalized := normalizeDagDefinition([]byte(content))
-	// 画布只编辑 nodes/edges，提交的 dag_definition 通常不含 inputs；
-	// 整体覆盖前沿用磁盘上已有的工作流级输入，避免保存一次就把 inputs 清空。
-	normalized = preserveDagInputsIfMissing(path, normalized)
-	formatted, err := FormatJSONIndent(normalized)
+	formatted, err := RenderDagDefinition(path, content)
 	if err != nil {
-		return fmt.Errorf("invalid dag_definition json: %w", err)
+		return err
+	}
+	if len(formatted) == 0 {
+		return nil
 	}
 	return WriteFileEnsureDir(path, formatted)
 }

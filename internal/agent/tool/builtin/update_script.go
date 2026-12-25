@@ -38,35 +38,27 @@ type UpdateScriptInput struct {
 
 // UpdateScriptOutput 是 update_script 工具返回给模型的结果。
 //
-// 除更新后的元数据外，回传脚本主文件与 io_schema.json 路径，便于模型继续读写脚本内容。
+// 直接内嵌 runtimecontext.ScriptWriteResult（更新后的脚本信息 / 路径 / changed），
+// 只额外补 error；脚本主文件与 io_schema.json 路径便于模型继续读写脚本内容。
 type UpdateScriptOutput struct {
-	ScriptID       int64  `json:"script_id,string"`
-	ScriptName     string `json:"script_name,omitempty"`
-	Description    string `json:"description,omitempty"`
-	ScriptType     string `json:"script_type,omitempty"`
-	ScriptFilePath string `json:"script_file_path,omitempty"`
-	IOSchemaPath   string `json:"io_schema_path,omitempty"`
-	// ContainerTemplateID / ContainerTemplateName 是脚本当前绑定的容器模板
-	// （未修改时回传原绑定值）。
-	ContainerTemplateID   int64  `json:"container_template_id,string,omitempty"`
-	ContainerTemplateName string `json:"container_template_name,omitempty"`
-	// Changed 列出本次实际被修改的字段（name / description / container_template_id / script_type）。
-	Changed []string `json:"changed,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	runtimecontext.ScriptWriteResult
+	Error string `json:"error,omitempty"`
 }
 
-// UpdateScript 返回一个「更新脚本 name / description / container_template_id / script_type」工具。
+// UpdateScript 返回一个「更新脚本」工具。
 //
-// 行为：
+// 行为（PlanEdit / PlanUpdate → 授权 → Apply）：
 //   - script_id 为必填，缺省直接报错；
+//   - 给出 old_string / new_string 时走文本替换计划（PlanEdit），否则走字段覆盖计划（PlanUpdate）；
 //   - 只覆盖本次给出的字段，未给出的字段保持数据库原值；
 //   - container_template_id 给出时必须是已存在的容器模板（正整数）；
 //   - script_type 给出时必须是 r / python / shell / jupyter / qmd 之一（切换类型会迁移主文件名）；
 //   - 项目归属取自执行事实（tool.ProjectIDFrom），脚本必须属于当前激活项目，否则报错；
+//   - 计划阶段就算好每个目标文件的真实路径与 before → after，授权通过后再按计划落库落盘；
 //   - 回传更新后的名称 / 描述 / 容器模板与脚本主文件、io_schema.json 路径。
 //
-// 该工具会修改业务数据（写库），因此声明 write 授权：上层在执行前会先走权限门禁。
-func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.ScriptBrowser) tool.Tool {
+// 该工具会修改业务数据（写库 + 写盘），因此声明 write 授权：上层在执行前会先走权限门禁。
+func UpdateScript(writer runtimecontext.ScriptWriter) tool.Tool {
 	return tool.NewFunc(
 		UpdateScriptToolName,
 		"更新已有分析脚本。script_id 必填。可同时修改元数据（name / description / container_template_id / script_type）与脚本文件：file 取 script_file / io_schema / readme，配合 content（整体覆盖）或 old_string → new_string（唯一文本替换）直接编辑文件正文，无需再用 write / edit / bash。container_template_id 用于替换脚本绑定的容器模板（必须是已存在的模板；用户消息里的 @container:<id> 直接用冒号后的 ID），无需新建脚本或节点，已创建脚本节点运行时会沿用新模板。script_type 可选（r / python / shell / jupyter / qmd），切换类型时会把脚本主文件重命名为对应后缀。未给出的字段保持原值；返回更新后的名称、描述、容器模板、脚本类型与脚本文件路径。",
@@ -120,37 +112,13 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 				return UpdateScriptOutput{}, fmt.Errorf("update_script: at least one of name / description / container_template_id / script_type / file edit must be provided")
 			}
 
-			if updater == nil {
-				return UpdateScriptOutput{}, fmt.Errorf("update_script: script updater is not available in this runtime")
+			if writer == nil {
+				return UpdateScriptOutput{}, fmt.Errorf("update_script: script writer is not available in this runtime")
 			}
 
 			scriptID, err := parseScriptID(in.ScriptID)
 			if err != nil {
 				return UpdateScriptOutput{}, fmt.Errorf("update_script: %w", err)
-			}
-
-			// 先算 diff：读取目标文件当前正文，按编辑模式得到 after，授权前展示给用户。
-			preview := tool.PermissionPreview{}
-			if !edit.IsZero() {
-				if browser == nil {
-					// 无浏览器时退化为「无旧值」的预览，不影响授权与写入本身。
-					if edit.Content != nil {
-						preview = previewNewFiles([]newFilePreview{{Path: string(file), Content: *edit.Content}})
-					}
-				} else {
-					current, readErr := browser.ReadScriptFile(ctx, projectID, scriptID, file)
-					if readErr != nil {
-						return UpdateScriptOutput{ScriptID: scriptID, Error: readErr.Error()}, nil
-					}
-					after, applyErr := edit.Apply(current.Content)
-					if applyErr != nil {
-						return UpdateScriptOutput{ScriptID: scriptID, Error: applyErr.Error()}, nil
-					}
-					preview = previewFileEdit(current.Path, current.Content, after)
-				}
-			}
-			if err := authorizeResourceWrite(ctx, UpdateScriptToolName, fmt.Sprintf("Update script %d", scriptID), preview); err != nil {
-				return UpdateScriptOutput{}, err
 			}
 
 			updateInput := runtimecontext.ScriptUpdateInput{
@@ -170,22 +138,32 @@ func UpdateScript(updater runtimecontext.ScriptUpdater, browser runtimecontext.S
 				updateInput.Description = &description
 			}
 
-			result, err := updater.UpdateScriptInfo(ctx, updateInput)
+			// 两种写法走不同的计划入口：文本替换（PlanEdit）与字段覆盖（PlanUpdate）。
+			planEdit := strings.TrimSpace(in.OldString) != "" || strings.TrimSpace(in.NewString) != ""
+			var plan runtimecontext.ScriptWritePlan
+			if planEdit {
+				plan, err = writer.PlanEdit(ctx, updateInput)
+			} else {
+				plan, err = writer.PlanUpdate(ctx, updateInput)
+			}
 			if err != nil {
 				return UpdateScriptOutput{Error: err.Error()}, nil
 			}
 
-			return UpdateScriptOutput{
-				ScriptID:              result.ScriptID,
-				ScriptName:            result.ScriptName,
-				Description:           result.Description,
-				ScriptType:            result.ScriptType,
-				ScriptFilePath:        result.ScriptFilePath,
-				IOSchemaPath:          result.IOSchemaPath,
-				ContainerTemplateID:   result.ContainerTemplateID,
-				ContainerTemplateName: result.ContainerTemplateName,
-				Changed:               result.Changed,
-			}, nil
+			// 授权描述带上脚本名（「名称 (ID)」比纯 ID 易辨认）。
+			scriptLabel := strconv.FormatInt(scriptID, 10)
+			if labelName := strings.TrimSpace(plan.Name); labelName != "" {
+				scriptLabel = fmt.Sprintf("%s (%d)", labelName, scriptID)
+			}
+			if err := authorizeResourceWrite(ctx, UpdateScriptToolName, fmt.Sprintf("Update script %s", scriptLabel), previewFilePlans(plan.Files)); err != nil {
+				return UpdateScriptOutput{}, err
+			}
+
+			result, err := writer.Apply(ctx, plan)
+			if err != nil {
+				return UpdateScriptOutput{Error: err.Error()}, nil
+			}
+			return UpdateScriptOutput{ScriptWriteResult: result}, nil
 		},
 	)
 }

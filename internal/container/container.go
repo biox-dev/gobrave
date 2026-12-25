@@ -222,17 +222,17 @@ type agentToolDeps struct {
 	AgentRunner runtimecontext.AgentAnalysisRunner
 	Terminal    runtimecontext.ContainerTerminalRunner
 	// UIActions 把 Agent 的 UI 动作推给当前用户（ui_action）。
-	UIActions       runtimecontext.UIActionPusher
-	ContainerShell  hostshell.ContainerShellService
-	FileReader      runtimecontext.FileReader
-	ScriptCreator   runtimecontext.ScriptCreator
-	NodeCreator     runtimecontext.AnalysisNodeCreator
-	ParamsBuilder   runtimecontext.AnalysisNodeParamsBuilder
-	NodeUpdater     runtimecontext.AnalysisNodeUpdater
-	WorkflowCreator runtimecontext.WorkflowCreator
-	AnalysisRunner  runtimecontext.AnalysisRunner
-	MemorySaver     runtimecontext.MemorySaver
-	Browser         *projectResourceBrowser
+	UIActions      runtimecontext.UIActionPusher
+	ContainerShell hostshell.ContainerShellService
+	FileReader     runtimecontext.FileReader
+	ScriptWriter   runtimecontext.ScriptWriter
+	NodeCreator    runtimecontext.AnalysisNodeCreator
+	ParamsBuilder  runtimecontext.AnalysisNodeParamsBuilder
+	NodeUpdater    runtimecontext.AnalysisNodeUpdater
+	WorkflowWriter runtimecontext.WorkflowWriter
+	AnalysisRunner runtimecontext.AnalysisRunner
+	MemorySaver    runtimecontext.MemorySaver
+	Browser        *projectResourceBrowser
 	// ReportWriter 创建 / 更新项目报告（create_report / update_report）。
 	ReportWriter *projectReportWriter
 	// StoreTools 组件仓库（store）查询 / 发布 / 安装 / 发布到远程（page_store / publish_* /
@@ -284,11 +284,11 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		Terminal:          in.Terminal,
 		UIActions:         in.UIActions,
 		FileReader:        in.FileReader,
-		ScriptCreator:     in.ScriptCreator,
+		ScriptWriter:      in.ScriptWriter,
 		NodeCreator:       in.NodeCreator,
 		ParamsBuilder:     in.ParamsBuilder,
 		NodeUpdater:       in.NodeUpdater,
-		WorkflowCreator:   in.WorkflowCreator,
+		WorkflowWriter:    in.WorkflowWriter,
 		AnalysisRunner:    in.AnalysisRunner,
 		MemorySaver:       in.MemorySaver,
 		SessionUpdater:    newSessionUpdater(in.Sessions, in.UIActions, sessionTemplateLookup),
@@ -660,9 +660,9 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// 文件读取器：把「按 go_file 主键解析文件路径 + 读取文件内容」能力暴露给内置工具
 	// get_file，用于读取用户输入 @file:<id> 引用指向的文件（agent 传裸 ID）。
 	must(container.Provide(newFileReader))
-	// 脚本业务能力：agentscript.Creator 同时实现 runtimecontext.ScriptCreator（create_script）与
-	// runtimecontext.ScriptUpdater（update_script），故只需注入一次。
-	must(container.Provide(agentscript.NewCreator))
+	// 脚本写能力：agentscript.NewWriter 返回 runtimecontext.ScriptWriter，同时服务
+	// create_script（PlanCreate + Apply）与 update_script（PlanEdit / PlanUpdate + Apply）。
+	must(container.Provide(agentscript.NewWriter))
 	// 脚本分析节点创建器：把「读取脚本契约 → 创建独立分析节点 → 准备工作目录」能力
 	// 暴露给内置工具 create_analysis_node_script。
 	must(container.Provide(agentanalysis.NewScriptNodeCreator))
@@ -672,7 +672,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// 分析节点更新器：把「更新分析节点名称 / 命令型节点 / 脚本型节点」能力暴露给内置工具
 	// update_analysis_node_job / update_analysis_node_script。
 	must(container.Provide(agentanalysis.NewNodeUpdater))
-	// 工作流写能力：创建工作流 / 更新工作流（create_workflow / update_workflow）。
+	// 工作流写能力：agentworkflow.NewManager 返回 runtimecontext.WorkflowWriter，
+	// 同时服务 create_workflow（PlanCreate + Apply）与 update_workflow（PlanEdit / PlanUpdate + Apply）。
 	must(container.Provide(agentworkflow.NewManager))
 	// 分析运行能力：创建 / 更新 / 提交分析运行（create_analysis_workflow / update_analysis_workflow / run_analysis_workflow）。
 	must(container.Provide(agentanalysis.NewManager))

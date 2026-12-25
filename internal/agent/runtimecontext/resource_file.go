@@ -199,3 +199,21 @@ func (e ResourceFileEdit) Apply(before string) (string, error) {
 	}
 	return after, nil
 }
+
+// FileWritePlan 是一次写入计划中的单个目标文件。
+//
+// 写能力（脚本 / 工作流）在 Plan* 阶段就把最终绝对路径与正文算好（创建时由预分配的
+// 目录名推导，未知 JSON 已按落盘口径格式化），工具据此生成授权前的 diff 预览；
+// Apply 按同一份计划落盘，因此「用户批准的内容」与「真正写入的内容」完全一致。
+type FileWritePlan struct {
+	// File 是资源内的文件类型（如 script_file / io_schema / dag_definition / readme）。
+	File ResourceFile
+	// FilePath 是目标文件的绝对路径。
+	FilePath string
+	// Before 是写入前正文（新建 / 文件不存在时为空）。
+	Before string
+	// After 是校验通过、待写入的正文；Delete 为 true 时为空。
+	After string
+	// Delete 为 true 表示落盘时删除该文件（用于脚本类型切换时清理旧主文件）。
+	Delete bool
+}
