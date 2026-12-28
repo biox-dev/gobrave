@@ -12,6 +12,7 @@ import (
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
+	"github.com/openai/openai-go/packages/resp"
 )
 
 // openaiClient 是 OpenAI Chat Completions 协议客户端。
@@ -52,11 +53,20 @@ func (c *openaiClient) Stream(ctx context.Context, messages []Message, tools []T
 			acc := openai.ChatCompletionAccumulator{}
 			content := ""
 			chunks := 0
+			// 最后一个带 usage 的原始 chunk（IncludeUsage=true 时在流末尾，choices 为空）。
+			// accumulator 只累加 prompt/completion/total_tokens，不累加 prompt_tokens_details，
+			// 缓存命中数必须从原始 chunk 读，否则会一直是 0。
+			lastUsage := openai.CompletionUsage{}
+			hasUsage := false
 
 			for stream.Next() {
 				chunks++
 				chunk := stream.Current()
 				acc.AddChunk(chunk)
+				if chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0 || chunk.Usage.TotalTokens > 0 {
+					lastUsage = chunk.Usage
+					hasUsage = true
+				}
 				for _, choice := range chunk.Choices {
 					if reasoning := reasoningDelta(choice.Delta); reasoning != "" {
 						events <- Event{Type: EventThinkingDelta, Thinking: reasoning}
@@ -81,7 +91,11 @@ func (c *openaiClient) Stream(ctx context.Context, messages []Message, tools []T
 					}
 					return
 				}
-				events <- Event{Type: EventComplete, Response: c.response(acc, content)}
+				usage := acc.Usage
+				if hasUsage {
+					usage = lastUsage
+				}
+				events <- Event{Type: EventComplete, Response: c.response(acc, usage, content)}
 				return
 			}
 
@@ -210,7 +224,7 @@ func (c *openaiClient) convertTools(tools []Tool) []openai.ChatCompletionToolPar
 	return out
 }
 
-func (c *openaiClient) response(acc openai.ChatCompletionAccumulator, content string) *Response {
+func (c *openaiClient) response(acc openai.ChatCompletionAccumulator, usage openai.CompletionUsage, content string) *Response {
 	completion := acc.ChatCompletion
 	finishReason := FinishUnknown
 	toolCalls := make([]ToolCall, 0)
@@ -228,17 +242,57 @@ func (c *openaiClient) response(acc openai.ChatCompletionAccumulator, content st
 		finishReason = FinishToolUse
 	}
 
-	cachedTokens := completion.Usage.PromptTokensDetails.CachedTokens
 	return &Response{
 		Content:      content,
 		ToolCalls:    toolCalls,
 		FinishReason: finishReason,
-		Usage: Usage{
-			InputTokens:     completion.Usage.PromptTokens - cachedTokens,
-			OutputTokens:    completion.Usage.CompletionTokens,
-			CacheReadTokens: cachedTokens,
-		},
+		Usage:        openaiUsage(usage),
 	}
+}
+
+// openaiUsage 把 OpenAI 兼容网关的 usage 归一化为内部 Usage。
+//
+// 两个坑导致缓存命中数经常是 0：
+//  1. openai-go 的 ChatCompletionAccumulator 只累加 prompt_tokens / completion_tokens /
+//     total_tokens，**不累加 prompt_tokens_details**，所以 CachedTokens 必须取自
+//     原始的 usage chunk（见 Stream 里的 lastUsage），不能用 accumulator 里的 usage；
+//  2. DeepSeek 等厂商不使用标准字段 prompt_tokens_details.cached_tokens，而是在 usage
+//     顶层返回 prompt_cache_hit_tokens / prompt_cache_miss_tokens（落在 ExtraFields）。
+//
+// 口径：InputTokens 仅未命中缓存的输入，CacheReadTokens 为命中缓存的输入。
+// OpenAI 兼容协议没有「写缓存」的 token 概念（那是 Anthropic 的 cache_creation_input_tokens），
+// 所以这里的 CacheCreationTokens 恒为 0。
+func openaiUsage(u openai.CompletionUsage) Usage {
+	cached := u.PromptTokensDetails.CachedTokens
+	if cached == 0 {
+		cached = extraInt64(u.JSON.ExtraFields, "prompt_cache_hit_tokens")
+	}
+	input := u.PromptTokens - cached
+	// 部分厂商直接给出未命中数量（prompt_tokens = hit + miss），优先用它。
+	if miss := extraInt64(u.JSON.ExtraFields, "prompt_cache_miss_tokens"); miss > 0 {
+		input = miss
+	}
+	if input < 0 {
+		input = 0
+	}
+	return Usage{
+		InputTokens:     input,
+		OutputTokens:    u.CompletionTokens,
+		CacheReadTokens: cached,
+	}
+}
+
+// extraInt64 从 usage 的厂商扩展字段（未知字段）里读取整数；缺失或非法时返回 0。
+func extraInt64(fields map[string]resp.Field, key string) int64 {
+	field, ok := fields[key]
+	if !ok {
+		return 0
+	}
+	var value int64
+	if err := json.Unmarshal([]byte(field.Raw()), &value); err != nil {
+		return 0
+	}
+	return value
 }
 
 func openaiFinishReason(reason string) FinishReason {

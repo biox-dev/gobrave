@@ -202,10 +202,17 @@ func (g *geminiClient) response(resp *genai.GenerateContentResponse, content str
 
 	usage := Usage{}
 	if resp.UsageMetadata != nil {
+		cached := int64(resp.UsageMetadata.CachedContentTokenCount)
+		// Gemini 的 promptTokenCount 已包含缓存命中的部分，减掉后与其他厂商口径一致
+		// （InputTokens 只统计未命中缓存的输入，CacheReadTokens 单独计缓存命中）。
+		input := int64(resp.UsageMetadata.PromptTokenCount) - cached
+		if input < 0 {
+			input = 0
+		}
 		usage = Usage{
-			InputTokens:     int64(resp.UsageMetadata.PromptTokenCount),
+			InputTokens:     input,
 			OutputTokens:    int64(resp.UsageMetadata.CandidatesTokenCount),
-			CacheReadTokens: int64(resp.UsageMetadata.CachedContentTokenCount),
+			CacheReadTokens: cached,
 		}
 	}
 	return &Response{Content: content, ToolCalls: toolCalls, FinishReason: finishReason, Usage: usage}
