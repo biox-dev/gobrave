@@ -133,8 +133,15 @@ func (s *AgentService) historyBudget(req Request) (int, bool) {
 
 // compactIfNeeded 在估算用量超过 ratio 时执行一次压缩。
 //
-// 返回最新的摘要（未压缩时原样返回）。压缩失败只记日志并降级：本轮继续使用原文，
-// 绝不因为压缩失败让对话失败。
+// 判定口径是「本轮历史消息估算 token 数 used / 历史消息可用预算 budget」：
+//   - budget（分母）：模型上下文窗口扣除「本轮输出预留 + SystemPrompt + 结构安全余量」后，
+//     真正留给历史消息（摘要 + 原文）的 token 预算，由 historyBudget 计算；
+//   - used（分子）：本轮按「摘要 + 水位之后的原文」实际拼出的历史 Prompt 的估算 token 数，
+//     由 estimateTokens 粗略估算，不含 SystemPrompt / 工具定义，也不等于厂商计费 token。
+//
+// 仅当 used > budget × ratio 时才触发压缩（ratio 由调用方指定：同步压缩传 TriggerRatio，
+// 轮末异步预压缩传 PreCompactRatio）。未压缩时原样返回 summary；压缩失败只记日志并降级：
+// 本轮继续使用原文，绝不因为压缩失败让对话失败。
 func (s *AgentService) compactIfNeeded(
 	ctx context.Context,
 	task *Task,
@@ -143,11 +150,22 @@ func (s *AgentService) compactIfNeeded(
 	summary *SessionSummary,
 	ratio float64,
 ) (*SessionSummary, error) {
+	// budget：留给「历史消息」的 token 预算（上下文窗口 - 输出预留 - SystemPrompt - 安全余量）。
+	// 计算口径见 historyBudget：reserve = max(模型默认最大输出, req.MaxTokens)。
+	// ok=false 表示预算不可用（压缩被关闭 / 模型未配置 context_window / 预算低于下限），
+	// 此时无法可靠判断是否超窗，直接跳过压缩（返回 false / 0），避免误删上下文。
 	budget, ok := s.historyBudget(req)
 	if !ok {
 		return summary, nil
 	}
+	// used：本轮即将发给模型的历史消息估算 token 数 = estimateTokens(historyPrompt(...))。
+	// 构成：已有摘要消息（若有）+ 水位之后的历史原文（排除本轮自己的 Agent 侧消息，
+	// 它们由 Provider 回放补齐）。估算规则：ASCII 约 4 字符 / token、非 ASCII 约 1 字符 / token，
+	// 再加每条消息的固定结构开销；只用于阈值判断，宁可高估，不是实际计费 / UI 展示用 token。
 	used := estimateTokens(s.historyPrompt(msgs, summary, task))
+	// 未达到阈值（used <= budget × ratio）不压缩。
+	// 同步路径 ratio=TriggerRatio（硬阈值，接近窗口才压）；
+	// 异步预压缩路径 ratio=PreCompactRatio（软阈值，提前在后台压好）。
 	if used <= int(float64(budget)*ratio) {
 		return summary, nil
 	}
