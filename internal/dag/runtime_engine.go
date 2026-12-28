@@ -102,7 +102,24 @@ func (e *RuntimeEngine) GetSnapshot(ctx context.Context, analysisID int64) (*Run
 	}, nil
 }
 
+// RefreshReadyStatus promotes pending nodes whose upstreams all hold a reusable
+// result to ready. It is the legacy refresh path used by the static DAG scheduler
+// and the runtime snapshot endpoint.
+//
+// 对 dynamic2 调度器必须跳过：dynamic2 的就绪态由它自己的 reconciler 推导，
+// 并且只有 reconcile 的 probe 阶段（nodebuild.Probe）才会用上游最新的
+// output_file_ids / resolved_outputs 重建下游的 resolved_inputs 和 request_param。
+// 如果在这里把 pending 直接改成 ready，reconciler 会把它当成「已经排好队、等待
+// 执行」（status == ready && !cache_hit）而跳过 probe，节点就会带着上一次运行
+// 的文件路径快照被派发——上游重跑后改了输出路径（例如修改 analysis_name），
+// 下游 params.json 里的路径就会失效并报文件不存在。
 func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64) error {
+	if e == nil || e.repo == nil {
+		return nil
+	}
+	if e.readinessDerivedByScheduler(ctx, analysisID) {
+		return nil
+	}
 	nodes, err := e.repo.ListAnalysisNodesByAnalysisID(ctx, analysisID)
 	if err != nil {
 		return err
@@ -160,6 +177,20 @@ func (e *RuntimeEngine) RefreshReadyStatus(ctx context.Context, analysisID int64
 	}
 
 	return nil
+}
+
+// readinessDerivedByScheduler 报告该分析的调度器是否自己在 reconciler 里推导
+// 就绪态（目前只有 dynamic2）。
+//
+// 只在 scheduler_mode 显式解析为 dynamic2 时返回 true：历史/未知取值继续走
+// 静态图调度器的兜底逻辑，保持原有行为不变。
+func (e *RuntimeEngine) readinessDerivedByScheduler(ctx context.Context, analysisID int64) bool {
+	analysis, err := e.repo.GetAnalysisByID(ctx, analysisID)
+	if err != nil || analysis == nil {
+		return false
+	}
+	canonical, ok := types.ParseSchedulerMode(analysis.SchedulerMode)
+	return ok && canonical == types.SchedulerModeDynamic2
 }
 
 func (e *RuntimeEngine) ClaimNextReadyNode(ctx context.Context, analysisID int64) (*types.AnalysisNode, error) {
