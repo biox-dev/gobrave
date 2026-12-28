@@ -364,7 +364,9 @@ func (s *ChatService) hasTaskErrorMessage(ctx context.Context, sessionID, taskID
 //
 // user 消息按原顺序保留（它们是轮次边界）；error 之类不是模型对话内容，分组时自然忽略。
 // 用户消息之间的 Agent 侧消息逐段归组，保证跨任务的轮次不会因为 turn_id 为空而被合并。
-func promptMessages(history []Message) []Message {
+//
+// opts 控制历史裁剪（零值即上述默认行为）。
+func promptMessagesWith(history []Message, opts HistoryOptions) []Message {
 	out := make([]Message, 0, len(history))
 	segment := make([]Message, 0, len(history))
 
@@ -373,7 +375,14 @@ func promptMessages(history []Message) []Message {
 			return
 		}
 		for _, round := range GroupToolRounds(segment) {
-			out = append(out, round.Messages()...)
+			if opts.SkipToolCalls && len(round.Calls) > 0 {
+				// 不回放工具往返：只保留助手正文，没有正文的轮次整轮丢弃。
+				if strings.TrimSpace(round.Content) != "" {
+					out = append(out, Message{Role: RoleAssistant, Content: round.Content})
+				}
+				continue
+			}
+			out = append(out, truncateToolResults(round.Messages(), opts.ToolResultMaxRunes)...)
 		}
 		segment = segment[:0]
 	}
@@ -386,13 +395,31 @@ func promptMessages(history []Message) []Message {
 			}
 			continue
 		}
-		if m.Kind == KindReasoning {
+		// 思考内容默认不回放；开启 IncludeReasoning 后交给 GroupToolRounds 归入轮次。
+		if m.Kind == KindReasoning && !opts.IncludeReasoning {
 			continue
 		}
 		segment = append(segment, m)
 	}
 	flush()
 	return out
+}
+
+// truncateToolResults 把工具结果正文截断到 maxRunes（保留首尾、省略中间）；
+// maxRunes <= 0 时不截断。只改内存中的 Prompt 副本，不动落库消息。
+func truncateToolResults(msgs []Message, maxRunes int) []Message {
+	if maxRunes <= 0 {
+		return msgs
+	}
+	for i := range msgs {
+		if msgs[i].Role != RoleTool {
+			continue
+		}
+		for j := range msgs[i].ToolResults {
+			msgs[i].ToolResults[j].Content = clipMiddle(msgs[i].ToolResults[j].Content, maxRunes)
+		}
+	}
+	return msgs
 }
 
 // sessionTitleMaxRunes 是自动生成的会话标题最大字符数（与 opencode 一致）。

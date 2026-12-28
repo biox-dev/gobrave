@@ -166,6 +166,18 @@ agent:
     # 单次摘要调用超时（秒）。
     timeout_seconds: 90
 
+  # 跨轮会话历史裁剪：只影响「发给模型的历史」，agent_messages 原文、前端时间线
+  # 与恢复执行都不受影响。
+  history:
+    # false 时历史中不回放工具往返（assistant(tool_calls) + tool 结果），
+    # 只保留 assistant 正文。默认 true。
+    include_tool_calls: true
+    # true 时历史中回放思考内容（仅随带 tool_calls 的 assistant 消息回传）。
+    # 默认 false：思考只服务当次决策，跨轮回放既贵也易干扰后续推理。
+    include_reasoning: false
+    # 历史中单条工具结果的截断长度（保留首尾、省略中间）；0 表示不截断。
+    tool_result_max_runes: 0
+
   # 模型提供商配置表（key 为模型名，与 Profile.model 对应，统一小写）。
   # 一次请求使用的模型由 Profile.model 指定，据此在此表中查找 base_url / api_key 等 LLM 配置。
   #

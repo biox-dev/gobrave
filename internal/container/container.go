@@ -755,6 +755,13 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 			}
 		}
 
+		history := agentservice.HistoryOptions{}
+		if cfg != nil && cfg.Agent != nil {
+			history.SkipToolCalls = !cfg.Agent.History.IncludeToolCallsEnabled()
+			history.IncludeReasoning = cfg.Agent.History.IncludeReasoningEnabled()
+			history.ToolResultMaxRunes = cfg.Agent.History.ToolResultMaxRunes
+		}
+
 		return agentservice.NewService(agentservice.ServiceConfig{
 			Client:    client,
 			Tasks:     tasks,
@@ -764,6 +771,7 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 			Messages:   messages,
 			Summaries:  summaries,
 			Compaction: compaction,
+			History:    history,
 			Memory:     mems,
 			Profiles:   profiles,
 			Skills:     skills,

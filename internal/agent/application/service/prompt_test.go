@@ -6,6 +6,11 @@ import (
 	. "github.com/biox-dev/gobrave/internal/agent/types"
 )
 
+// promptMessages 是测试用的默认选项包装（零值 opts 即默认配置）。
+func promptMessages(history []Message) []Message {
+	return promptMessagesWith(history, HistoryOptions{})
+}
+
 // agentMsg 构造一条 Agent 侧时间线消息（assistant 文本 / 思考 / 工具调用 / 结果）。
 func agentMsg(kind, turnID, callID string, data any) Message {
 	return Message{Role: RoleAssistant, Kind: kind, TurnID: turnID, ToolCallID: callID, Data: data}

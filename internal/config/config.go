@@ -234,6 +234,39 @@ type AgentConfig struct {
 
 	// Compaction 是跨轮会话历史压缩配置。
 	Compaction AgentCompactionConfig `yaml:"compaction" json:"compaction"`
+
+	// History 是跨轮会话历史的裁剪配置：只影响「发给模型的历史」，
+	// agent_messages 原文、前端时间线与恢复执行都不受影响。
+	History AgentHistoryConfig `yaml:"history" json:"history"`
+}
+
+// AgentHistoryConfig 控制跨轮会话历史发给模型时的裁剪。
+type AgentHistoryConfig struct {
+	// IncludeToolCalls 为 false 时历史中不回放工具往返（assistant(tool_calls) + tool 结果），
+	// 只保留 assistant 正文。未配置时默认 true。
+	IncludeToolCalls *bool `yaml:"include_tool_calls" json:"include_tool_calls"`
+	// IncludeReasoning 为 true 时历史中回放思考内容（思考只随带 tool_calls 的
+	// assistant 消息回传）。未配置时默认 false。
+	IncludeReasoning *bool `yaml:"include_reasoning" json:"include_reasoning"`
+	// ToolResultMaxRunes 是历史中单条工具结果的截断长度（保留首尾、省略中间）。
+	// <=0（默认）表示不截断。
+	ToolResultMaxRunes int `yaml:"tool_result_max_runes" json:"tool_result_max_runes"`
+}
+
+// IncludeToolCallsEnabled 报告历史中是否回放工具往返；未配置时默认 true。
+func (c *AgentHistoryConfig) IncludeToolCallsEnabled() bool {
+	if c == nil || c.IncludeToolCalls == nil {
+		return true
+	}
+	return *c.IncludeToolCalls
+}
+
+// IncludeReasoningEnabled 报告历史中是否回放思考内容；未配置时默认 false。
+func (c *AgentHistoryConfig) IncludeReasoningEnabled() bool {
+	if c == nil || c.IncludeReasoning == nil {
+		return false
+	}
+	return *c.IncludeReasoning
 }
 
 // AgentCompactionConfig 控制跨轮会话历史压缩。

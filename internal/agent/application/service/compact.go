@@ -307,7 +307,7 @@ func (s *AgentService) historyPrompt(msgs []Message, summary *SessionSummary, ta
 		}
 		out = append(out, m)
 	}
-	return promptMessages(out)
+	return promptMessagesWith(out, s.history)
 }
 
 // compactionCutSeq 返回「第一个需要保留原文的任务」的首条消息 Seq。

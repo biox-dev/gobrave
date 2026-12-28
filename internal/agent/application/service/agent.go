@@ -44,6 +44,8 @@ type AgentService struct {
 	summaries SessionSummaryService
 	// compaction 是历史压缩配置（零值在 NewService 中补齐）。
 	compaction CompactionOptions
+	// history 是「历史 → 模型消息」的裁剪选项（零值即默认行为）。
+	history HistoryOptions
 	// live 保存会话「尚未落库」的流式尾巴，供中途进入的客户端续播。
 	live     *liveTail
 	bus      EventBus
@@ -75,11 +77,13 @@ type ServiceConfig struct {
 	Summaries SessionSummaryService
 	// Compaction 是历史压缩配置。
 	Compaction CompactionOptions
-	Bus        EventBus
-	Policy     PermissionPolicy
-	Memory     *MemoryManager
-	Profiles   *ProfileManager
-	Skills     *skill.Registry
+	// History 是「历史 → 模型消息」的裁剪选项。
+	History  HistoryOptions
+	Bus      EventBus
+	Policy   PermissionPolicy
+	Memory   *MemoryManager
+	Profiles *ProfileManager
+	Skills   *skill.Registry
 }
 
 // NewService 创建 AgentService，未提供的依赖使用安全的默认值。
@@ -103,6 +107,7 @@ func NewService(cfg ServiceConfig) *AgentService {
 		messages:   cfg.Messages,
 		summaries:  cfg.Summaries,
 		compaction: cfg.Compaction.withDefaults(),
+		history:    cfg.History,
 		live:       newLiveTail(),
 		bus:        cfg.Bus,
 		policy:     cfg.Policy,
