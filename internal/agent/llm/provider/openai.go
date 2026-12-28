@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -50,8 +51,10 @@ func (c *openaiClient) Stream(ctx context.Context, messages []Message, tools []T
 			stream := c.client.Chat.Completions.NewStreaming(ctx, params, extraOptions...)
 			acc := openai.ChatCompletionAccumulator{}
 			content := ""
+			chunks := 0
 
 			for stream.Next() {
+				chunks++
 				chunk := stream.Current()
 				acc.AddChunk(chunk)
 				for _, choice := range chunk.Choices {
@@ -67,6 +70,17 @@ func (c *openaiClient) Stream(ctx context.Context, messages []Message, tools []T
 
 			err := stream.Err()
 			if err == nil || errors.Is(err, io.EOF) {
+				// 正常流式响应至少有一个 chunk（首个 chunk 带 role）。一个都收不到，说明网关
+				// 在 2xx 响应里返回了非 SSE 的内容（如 JSON 错误体），SDK 的 SSE 解码器解不出
+				// 任何事件，既不报错也没有内容；这里按空响应报错，避免上层把「什么都没发生」
+				// 当成一次成功的空回答。
+				if chunks == 0 {
+					events <- Event{
+						Type:  EventError,
+						Error: fmt.Errorf("provider returned an empty stream (no SSE chunks): %s", c.apiModel()),
+					}
+					return
+				}
 				events <- Event{Type: EventComplete, Response: c.response(acc, content)}
 				return
 			}
@@ -265,25 +279,90 @@ func reasoningDelta(delta openai.ChatCompletionChunkChoiceDelta) string {
 	return ""
 }
 
+// shouldRetryOpenAI 判定一次调用错误是否值得重试，并返回应抛给上层的错误。
+//
+// 只有限流（429）与 5xx 值得重试，但 429 并不总是限流：厂商也用它表示「余额不足 /
+// 资源包耗尽」（智谱 code=1113、OpenAI insufficient_quota 等）。这类错误重试多久都不会
+// 成功，只会让调用方在指数退避的几分钟里收不到任何事件——表现为 UI 一直卡住，
+// 用户点取消才收到 ctx.Canceled。因此额度类错误必须立即失败并透出厂商原文。
 func shouldRetryOpenAI(attempts int, err error) (bool, int64, error) {
 	var apiErr *openai.Error
 	if !errors.As(err, &apiErr) {
 		return false, 0, err
 	}
-	if apiErr.StatusCode != 429 && apiErr.StatusCode != 500 {
-		return false, 0, err
+	apiErrText := openaiErrorText(apiErr)
+	if apiErr.StatusCode != 429 && apiErr.StatusCode < 500 {
+		return false, 0, apiErrText
+	}
+	if isAccountQuotaError(apiErr) {
+		return false, 0, apiErrText
 	}
 	if attempts > maxRetries {
-		return false, 0, fmt.Errorf("maximum retry attempts reached: %d retries", maxRetries)
+		// 重试耗尽时带上厂商的真实错误，而不是只有一句 "maximum retry attempts reached"。
+		return false, 0, fmt.Errorf("%w (after %d attempts)", apiErrText, attempts)
 	}
 
 	retryMs := 2000 * (1 << (attempts - 1))
 	retryMs += retryMs / 5
-	if values := apiErr.Response.Header.Values("Retry-After"); len(values) > 0 {
-		var seconds int
-		if _, scanErr := fmt.Sscanf(values[0], "%d", &seconds); scanErr == nil {
-			retryMs = seconds * 1000
+	if apiErr.Response != nil {
+		if values := apiErr.Response.Header.Values("Retry-After"); len(values) > 0 {
+			var seconds int
+			if _, scanErr := fmt.Sscanf(values[0], "%d", &seconds); scanErr == nil {
+				retryMs = seconds * 1000
+			}
 		}
 	}
 	return true, int64(retryMs), nil
+}
+
+// openaiErrorText 把 SDK 的 APIError 转成可读错误。
+//
+// SDK 的 Error() 会把整段 HTTP 响应体原样拼进字符串，这里优先用结构化的 code / message
+// （OpenAI 兼容网关都会返回），缺失时回退到原始响应体，不丢厂商给的信息。
+func openaiErrorText(apiErr *openai.Error) error {
+	code := strings.TrimSpace(apiErr.Code)
+	message := strings.TrimSpace(apiErr.Message)
+	if message == "" {
+		message = strings.TrimSpace(apiErr.RawJSON())
+	}
+	if message == "" {
+		message = http.StatusText(apiErr.StatusCode)
+	}
+	if code != "" {
+		return fmt.Errorf("provider api error (status=%d, code=%s): %s", apiErr.StatusCode, code, message)
+	}
+	return fmt.Errorf("provider api error (status=%d): %s", apiErr.StatusCode, message)
+}
+
+// quotaErrorHints 是「账户额度 / 计费」类错误的特征（小写匹配）。
+//
+// 这类错误即便返回 429 也不该重试：重试不会恢复余额，只会把错误延迟几分钟才抛出。
+var quotaErrorHints = []string{
+	"insufficient_quota",
+	"insufficient balance",
+	"insufficient_balance",
+	"exceeded your current quota",
+	"credit balance",
+	"billing",
+	"arrearage",
+	"余额",
+	"欠费",
+	"资源包",
+	"充值",
+}
+
+// isAccountQuotaError 判断错误是否为账户额度 / 计费问题。
+//
+// 匹配范围包含 code / type / message 与原始响应体：不同网关把原因放在不同字段
+// （智谱 code=1113 + 中文 message，OpenAI type=insufficient_quota）。
+func isAccountQuotaError(apiErr *openai.Error) bool {
+	haystack := strings.ToLower(strings.Join([]string{
+		apiErr.Code, apiErr.Type, apiErr.Message, apiErr.RawJSON(),
+	}, " "))
+	for _, hint := range quotaErrorHints {
+		if strings.Contains(haystack, hint) {
+			return true
+		}
+	}
+	return false
 }

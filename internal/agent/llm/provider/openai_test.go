@@ -2,8 +2,11 @@ package provider
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/openai/openai-go"
 )
 
 // TestConvertMessagesPassesReasoningContent 验证思考内容会以厂商扩展字段
@@ -51,5 +54,49 @@ func TestConvertMessagesOmitsEmptyReasoningContent(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "reasoning_content") {
 		t.Fatalf("json = %s, want no reasoning_content", raw)
+	}
+}
+
+// TestShouldRetryOpenAIQuotaErrorNotRetried 验证额度类 429 不会被重试。
+//
+// 智谱在余额不足时返回 HTTP 429 + code=1113（与限流同状态码），如果按限流重试，
+// 调用方会在指数退避里静默等待几分钟，用户只能看到 UI 卡住。
+func TestShouldRetryOpenAIQuotaErrorNotRetried(t *testing.T) {
+	apiErr := &openai.Error{
+		StatusCode: 429,
+		Code:       "1113",
+		Message:    "余额不足或无可用资源包,请充值。",
+	}
+
+	retry, _, err := shouldRetryOpenAI(1, apiErr)
+	if retry {
+		t.Fatalf("retry = true, want false for quota error")
+	}
+	if err == nil || !strings.Contains(err.Error(), "余额不足") {
+		t.Fatalf("err = %v, want vendor message preserved", err)
+	}
+	if !strings.Contains(err.Error(), "1113") {
+		t.Fatalf("err = %v, want vendor code preserved", err)
+	}
+}
+
+// TestShouldRetryOpenAIRateLimitRetried 验证真正的限流（429 且非额度问题）仍然重试。
+func TestShouldRetryOpenAIRateLimitRetried(t *testing.T) {
+	apiErr := &openai.Error{
+		StatusCode: 429,
+		Code:       "1302",
+		Message:    "您当前使用该API的并发数过高，请降低并发。",
+		Response:   &http.Response{Header: http.Header{}},
+	}
+
+	retry, after, err := shouldRetryOpenAI(1, apiErr)
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if !retry {
+		t.Fatal("retry = false, want true for rate limit")
+	}
+	if after <= 0 {
+		t.Fatalf("after = %d, want positive backoff", after)
 	}
 }
