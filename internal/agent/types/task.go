@@ -79,11 +79,67 @@ type Task struct {
 	Resumable bool `json:"resumable" gorm:"-"`
 	// Error 保存最近一次错误信息（Status == failed 时有效）。
 	Error string `json:"error,omitempty" gorm:"column:error;type:text"`
+	// Usage 是本轮任务的 token 用量汇总（一次任务可能多次调用模型，已在执行期累加）。
+	//
+	// 用量是「这一轮对话」的属性，所以挂在 Task 上而不是每条 agent_messages 上：
+	// 一轮会产出 reasoning / assistant / tool_call / tool_result 多条消息，
+	// 重复存会让消息表膨胀且需要额外保持同步。任务完成时随终态一起落库，
+	// 失败 / 取消（Provider 未上报）时为 nil。
+	Usage *Usage `json:"usage,omitempty" gorm:"column:usage;serializer:json"`
 
 	CreatedAt  time.Time  `json:"created_at" gorm:"column:created_at"`
 	UpdatedAt  time.Time  `json:"updated_at" gorm:"column:updated_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty" gorm:"column:started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty" gorm:"column:finished_at"`
+}
+
+// TurnUsage 是一轮对话（一个 Task）的模型用量概览，供会话详情接口返回给前端展示
+// （前端在每轮末尾渲染「Turn usage」）。
+//
+// 它是 Task 的派生快照：Provider / Model / Usage / 起止时间都已在任务行上，
+// 这里只是把前端需要的字段拼成一个稳定结构，不单独落库。
+type TurnUsage struct {
+	Provider            string `json:"provider,omitempty"`
+	Model               string `json:"model,omitempty"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens,omitempty"`
+	// DurationMs 是本轮墙钟耗时（StartedAt → FinishedAt）。
+	DurationMs int64 `json:"duration_ms,omitempty"`
+}
+
+// AddUsage 累加本轮任务的 token 用量。
+//
+// Provider 未上报用量（Usage 全 0）时不写入：保持 Usage 为 nil，
+// 前端据此区分「没有数据」与「用量为 0」。
+func (t *Task) AddUsage(u Usage) {
+	if t == nil || u.IsZero() {
+		return
+	}
+	if t.Usage == nil {
+		t.Usage = &Usage{}
+	}
+	t.Usage.Add(u)
+}
+
+// TurnUsage 返回本轮用量的对外快照；没有任何用量时返回 nil。
+func (t *Task) TurnUsage() *TurnUsage {
+	if t == nil || t.Usage == nil || t.Usage.IsZero() {
+		return nil
+	}
+	u := &TurnUsage{
+		Provider:            t.Provider,
+		Model:               t.Model,
+		InputTokens:         t.Usage.InputTokens,
+		OutputTokens:        t.Usage.OutputTokens,
+		CacheReadTokens:     t.Usage.CacheReadTokens,
+		CacheCreationTokens: t.Usage.CacheCreationTokens,
+	}
+	if t.StartedAt != nil && t.FinishedAt != nil && !t.FinishedAt.Before(*t.StartedAt) {
+		u.DurationMs = t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
+	}
+	return u
 }
 
 // TableName 返回任务表的表名。

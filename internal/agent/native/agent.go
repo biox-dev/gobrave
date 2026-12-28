@@ -76,12 +76,21 @@ func (c *Config) Run(ctx context.Context, req agenttypes.Request, rt agentinterf
 	}
 
 	var final string
+	// 一次请求内会经历多轮模型调用（模型 → 工具 → 模型），token 用量在整轮范围内累加，
+	// 而不是只保留最后一轮：否则带工具调用的长任务会少算前面每一轮的输入 / 输出。
+	var totalUsage agenttypes.Usage
 	for i := 0; i < maxIterations; i++ {
 		response, thinking, err := c.streamOnce(ctx, history, tools, rt)
 		if err != nil {
 			logger.Errorf(ctx, "native agent: iteration %d failed: %v", i+1, err)
 			return nil, err
 		}
+		totalUsage.Add(agenttypes.Usage{
+			InputTokens:         response.Usage.InputTokens,
+			OutputTokens:        response.Usage.OutputTokens,
+			CacheReadTokens:     response.Usage.CacheReadTokens,
+			CacheCreationTokens: response.Usage.CacheCreationTokens,
+		})
 
 		// 本次模型响应的轮次标识：同轮的 assistant 文本 / 思考 / tool_call /
 		// tool_result 共享它。恢复执行与跨轮 prompt 还原都据此分组，因此每一轮
@@ -113,7 +122,7 @@ func (c *Config) Run(ctx context.Context, req agenttypes.Request, rt agentinterf
 			_ = rt.Emit(ctx, agenttypes.StreamEvent{Type: agenttypes.StreamEventDone})
 			return &agenttypes.Result{
 				Content: final,
-				Usage:   agenttypes.Usage{InputTokens: response.Usage.InputTokens, OutputTokens: response.Usage.OutputTokens},
+				Usage:   totalUsage,
 			}, nil
 		}
 

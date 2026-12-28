@@ -12,6 +12,7 @@ type HistoryOptions struct {
 	// assistant 消息回传。来源：config.agent.history.include_reasoning=true。
 	IncludeReasoning bool
 	// ToolResultMaxRunes 是历史中单条工具结果的截断长度（保留首尾、省略中间）；
-	// <=0 表示不截断。来源：config.agent.history.tool_result_max_runes。
+	// <=0 表示不截断。来源：config.agent.history.tool_result_max_runes，
+	// 未显式配置时由配置层默认取 2000。
 	ToolResultMaxRunes int
 }

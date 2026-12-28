@@ -341,6 +341,33 @@ func TestLoadConfigDatabaseLogLevel(t *testing.T) {
 	}
 }
 
+// TestAgentHistoryToolResultMaxRunes 校验 agent.history.tool_result_max_runes：
+// 未配置时默认 2000，显式 0 表示不截断，显式正数按配置生效。
+func TestAgentHistoryToolResultMaxRunes(t *testing.T) {
+	cfg := defaultConfig(LoadOptions{})
+	if got := cfg.Agent.History.ToolResultMaxRunesValue(); got != DefaultToolResultMaxRunes {
+		t.Fatalf("default = %d, want %d", got, DefaultToolResultMaxRunes)
+	}
+
+	writeConfig(t, "agent:\n  history:\n    tool_result_max_runes: 0\n")
+	loaded, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := loaded.Agent.History.ToolResultMaxRunesValue(); got != 0 {
+		t.Errorf("explicit 0 = %d, want 0 (disable truncation)", got)
+	}
+
+	writeConfig(t, "agent:\n  history:\n    tool_result_max_runes: 3000\n")
+	loaded, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := loaded.Agent.History.ToolResultMaxRunesValue(); got != 3000 {
+		t.Errorf("explicit 3000 = %d, want 3000", got)
+	}
+}
+
 // clearProxyEnv 清空代理相关的环境变量（含大写形式），避免宿主机环境影响测试。
 func clearProxyEnv(t *testing.T) {
 	t.Helper()

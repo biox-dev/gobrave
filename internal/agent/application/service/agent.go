@@ -320,6 +320,9 @@ func (s *AgentService) run(ctx context.Context, task *Task, rt Runtime) (*Result
 	case result == nil:
 		return s.failTask(ctx, task, rt, fmt.Errorf("agent: empty result"))
 	default:
+		// 本轮 token 用量写回任务行：随下面的 transitionTask 一起落库（同一条 Save），
+		// 会话详情接口按消息的 task_id 批量回填给前端渲染「Turn usage」。
+		task.AddUsage(result.Usage)
 		// Provider 只发增量（没有完整 message 块）时，用最终结果补一条 assistant 消息。
 		// 必须在 transitionTask 之前：终态会清理时间线缓存。
 		s.timeline.RecordResult(ctx, task.SessionID, task.ID, profile.ID, result.Content)

@@ -16249,6 +16249,13 @@
                         "$ref": "#/definitions/types.SessionResourceType"
                     }
                 },
+                "task_usages": {
+                    "description": "TaskUsages 是本页消息涉及的每一轮的模型用量概览（key = 消息的 task_id）。\n\n用量落在 agent_tasks.usage（一轮任务一行），这里按本页消息去重出 task_id 后\nIN 批量回填（一次查询），前端按 task_id 找到轮末行展示「Turn usage」。\n只包含有有效用量的轮次：未完成 / Provider 未上报用量的历史任务不会出现在其中。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/types.TurnUsage"
+                    }
+                },
                 "title": {
                     "type": "string"
                 },
@@ -18551,6 +18558,14 @@
                 "updated_at": {
                     "type": "string"
                 },
+                "usage": {
+                    "description": "Usage 是本轮任务的 token 用量汇总（一次任务可能多次调用模型，已在执行期累加）。\n\n用量是「这一轮对话」的属性，所以挂在 Task 上而不是每条 agent_messages 上：\n一轮会产出 reasoning / assistant / tool_call / tool_result 多条消息，\n重复存会让消息表膨胀且需要额外保持同步。任务完成时随终态一起落库，\n失败 / 取消（Provider 未上报）时为 nil。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/types.Usage"
+                        }
+                    ]
+                },
                 "user_id": {
                     "description": "UserID 是任务归属用户（0 表示后台任务 / 无登录用户）。",
                     "type": "string",
@@ -18620,6 +18635,33 @@
                 }
             }
         },
+        "types.TurnUsage": {
+            "type": "object",
+            "properties": {
+                "cache_creation_tokens": {
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "duration_ms": {
+                    "description": "DurationMs 是本轮墙钟耗时（StartedAt → FinishedAt）。",
+                    "type": "integer"
+                },
+                "input_tokens": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                }
+            }
+        },
         "types.UpdateDatasetRequest": {
             "type": "object",
             "required": [
@@ -18645,6 +18687,23 @@
                 },
                 "shared": {
                     "type": "boolean"
+                }
+            }
+        },
+        "types.Usage": {
+            "type": "object",
+            "properties": {
+                "cache_creation_tokens": {
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "input_tokens": {
+                    "type": "integer"
+                },
+                "output_tokens": {
+                    "type": "integer"
                 }
             }
         },

@@ -240,6 +240,14 @@ type AgentConfig struct {
 	History AgentHistoryConfig `yaml:"history" json:"history"`
 }
 
+// DefaultToolResultMaxRunes 是 agent.history.tool_result_max_runes 的默认值：
+// 历史中单条工具结果超过该长度时保留首尾、省略中间，避免反复回放旧轮次的
+// 大段工具输出消耗 token。
+const DefaultToolResultMaxRunes = 2000
+
+// newIntPtr 返回指向给定 int 的指针，用于区分「未配置」与显式零值。
+func newIntPtr(v int) *int { return &v }
+
 // AgentHistoryConfig 控制跨轮会话历史发给模型时的裁剪。
 type AgentHistoryConfig struct {
 	// IncludeToolCalls 为 false 时历史中不回放工具往返（assistant(tool_calls) + tool 结果），
@@ -249,8 +257,16 @@ type AgentHistoryConfig struct {
 	// assistant 消息回传）。未配置时默认 false。
 	IncludeReasoning *bool `yaml:"include_reasoning" json:"include_reasoning"`
 	// ToolResultMaxRunes 是历史中单条工具结果的截断长度（保留首尾、省略中间）。
-	// <=0（默认）表示不截断。
-	ToolResultMaxRunes int `yaml:"tool_result_max_runes" json:"tool_result_max_runes"`
+	// 未配置时默认 DefaultToolResultMaxRunes（2000）；显式 <=0 表示不截断。
+	ToolResultMaxRunes *int `yaml:"tool_result_max_runes" json:"tool_result_max_runes"`
+}
+
+// ToolResultMaxRunesValue 返回历史工具结果的截断上限；未配置时默认 2000。
+func (c *AgentHistoryConfig) ToolResultMaxRunesValue() int {
+	if c == nil || c.ToolResultMaxRunes == nil {
+		return DefaultToolResultMaxRunes
+	}
+	return *c.ToolResultMaxRunes
 }
 
 // IncludeToolCallsEnabled 报告历史中是否回放工具往返；未配置时默认 true。
@@ -1031,6 +1047,9 @@ func defaultConfig(opts LoadOptions) *Config {
 			// 内置默认模型配置表：即使 config.yml 未配置 agent 段，也能在可视化配置页
 			// 直接看到「厂商 / 模型 / api_key」，填完 API Key 即可使用。
 			Providers: defaultBuiltinModelProviders(),
+			History: AgentHistoryConfig{
+				ToolResultMaxRunes: newIntPtr(DefaultToolResultMaxRunes),
+			},
 		},
 		MCP:       DefaultMCPConfig(),
 		Container: container,

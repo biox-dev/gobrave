@@ -87,9 +87,35 @@ type Request struct {
 }
 
 // Usage 统计 token 用量。
+//
+// 口径：InputTokens 只统计「未命中缓存的输入」；命中缓存与写入缓存的输入分别记在
+// CacheReadTokens / CacheCreationTokens，三者互不重叠。OpenAI 兼容厂商的 prompt_tokens
+// 含缓存部分，provider 侧已减去缓存命中量，因此汇总时可以直接相加。
 type Usage struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
+	InputTokens         int64 `json:"input_tokens"`
+	OutputTokens        int64 `json:"output_tokens"`
+	CacheReadTokens     int64 `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
+}
+
+// Add 累加另一份用量。
+//
+// 一次 Agent 任务会经过多轮「模型 → 工具 → 模型」调用（见 native.Run），
+// 每轮返回的用量在这里累加，得到整轮的 token 消耗。
+func (u *Usage) Add(other Usage) {
+	if u == nil {
+		return
+	}
+	u.InputTokens += other.InputTokens
+	u.OutputTokens += other.OutputTokens
+	u.CacheReadTokens += other.CacheReadTokens
+	u.CacheCreationTokens += other.CacheCreationTokens
+}
+
+// IsZero 判断是否没有任何用量（Provider 未上报时返回 true）。
+func (u Usage) IsZero() bool {
+	return u.InputTokens == 0 && u.OutputTokens == 0 &&
+		u.CacheReadTokens == 0 && u.CacheCreationTokens == 0
 }
 
 // Result 是一次 Invoke / Stream 调用的最终聚合结果。

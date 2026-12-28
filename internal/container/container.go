@@ -755,11 +755,11 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 			}
 		}
 
-		history := agentservice.HistoryOptions{}
+		history := agentservice.HistoryOptions{ToolResultMaxRunes: config.DefaultToolResultMaxRunes}
 		if cfg != nil && cfg.Agent != nil {
 			history.SkipToolCalls = !cfg.Agent.History.IncludeToolCallsEnabled()
 			history.IncludeReasoning = cfg.Agent.History.IncludeReasoningEnabled()
-			history.ToolResultMaxRunes = cfg.Agent.History.ToolResultMaxRunes
+			history.ToolResultMaxRunes = cfg.Agent.History.ToolResultMaxRunesValue()
 		}
 
 		return agentservice.NewService(agentservice.ServiceConfig{

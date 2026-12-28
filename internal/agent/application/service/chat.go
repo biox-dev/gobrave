@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	. "github.com/biox-dev/gobrave/internal/agent/types"
 	. "github.com/biox-dev/gobrave/internal/agent/types/interface"
+	"github.com/biox-dev/gobrave/internal/logger"
 	coretypes "github.com/biox-dev/gobrave/internal/types"
 	coreinterfaces "github.com/biox-dev/gobrave/internal/types/interfaces"
 	"github.com/biox-dev/gobrave/internal/utils"
@@ -855,6 +857,12 @@ type SessionDetail struct {
 	// ActiveTask 是 CurrentTaskID 指向的任务状态快照（仅当 CurrentTaskID 非 0 时返回）。
 	// 前端据此一次请求即可判断「运行中 / 等待授权 / 可续跑」，无需再按 taskId 查任务。
 	ActiveTask *ActiveTaskStatus `json:"active_task,omitempty"`
+	// TaskUsages 是本页消息涉及的每一轮的模型用量概览（key = 消息的 task_id）。
+	//
+	// 用量落在 agent_tasks.usage（一轮任务一行），这里按本页消息去重出 task_id 后
+	// IN 批量回填（一次查询），前端按 task_id 找到轮末行展示「Turn usage」。
+	// 只包含有有效用量的轮次：未完成 / Provider 未上报用量的历史任务不会出现在其中。
+	TaskUsages map[string]*TurnUsage `json:"task_usages,omitempty"`
 }
 
 // ActiveTaskStatus 是会话当前轮次的状态快照。
@@ -917,7 +925,51 @@ func (s *ChatService) GetSession(ctx context.Context, id int64, q SessionMessage
 		HasMore:    hasMore,
 		NextCursor: nextCursor,
 		ActiveTask: activeTask,
+		TaskUsages: s.loadTaskUsages(ctx, id, msgs),
 	}, nil
+}
+
+// loadTaskUsages 批量回填本页消息涉及的轮次用量（task_id → TurnUsage）。
+//
+// 用量是「一轮任务」的属性（agent_tasks.usage），不随每条 agent_messages 重复存储；
+// 本页消息按 task_id 去重后一次 IN 查询即可（一页最多 MaxSessionMessageLimit 条），
+// 避免逐条 N+1。查询失败只记 Warn：详情本身仍应正常返回，前端按「无用量」处理。
+func (s *ChatService) loadTaskUsages(ctx context.Context, sessionID int64, msgs []Message) map[string]*TurnUsage {
+	if s.agent == nil || len(msgs) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(msgs))
+	seen := make(map[int64]struct{}, len(msgs))
+	for _, m := range msgs {
+		if m.TaskID <= 0 {
+			continue
+		}
+		if _, ok := seen[m.TaskID]; ok {
+			continue
+		}
+		seen[m.TaskID] = struct{}{}
+		ids = append(ids, m.TaskID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tasks, err := s.agent.GetTasksByIDs(ctx, ids)
+	if err != nil {
+		logger.Warnf(ctx, "[agent] load turn usage failed: session=%d err=%v", sessionID, err)
+		return nil
+	}
+	usages := make(map[string]*TurnUsage, len(tasks))
+	for _, t := range tasks {
+		u := t.TurnUsage()
+		if u == nil {
+			continue
+		}
+		usages[strconv.FormatInt(t.ID, 10)] = u
+	}
+	if len(usages) == 0 {
+		return nil
+	}
+	return usages
 }
 
 // fillContainerTemplateName 按会话的 ContainerTemplateID 回填容器模板展示名。
