@@ -50,3 +50,31 @@ type SessionUpdateResult struct {
 	ContainerTemplateUpdated bool
 	ContainerTemplateID      int64
 }
+
+// SessionReader 抽象「查看当前会话概要」的能力（标题 / 资源类型 / 默认容器模板）。
+//
+// 与 SessionUpdater 一样是进程级静态依赖，由 container 装配后经 builtin.Deps 注入；
+// 会话 / 用户取自执行事实（tool.SessionIDFrom / tool.UserIDFrom）。它是 update_session
+// 的只读对应端口：模型用它确认当前会话状态，再决定是否需要 update_session。
+type SessionReader interface {
+	// GetSession 返回会话概要快照（见 SessionSnapshot）。
+	//
+	// userID > 0 且与会话归属不一致时返回错误；会话不存在时返回错误。
+	// ContainerTemplateName 由实现按 ContainerTemplateID 实时回填；模板已删除或
+	// 查询失败时为空串（不阻塞返回）。
+	GetSession(ctx context.Context, sessionID, userID int64) (SessionSnapshot, error)
+}
+
+// SessionSnapshot 是会话概要的只读快照（get_session 工具返回给模型的字段）。
+//
+// 字段口径与 SessionUpdateResult 对齐，便于模型在 get → update 之间对照。
+type SessionSnapshot struct {
+	SessionID int64
+	Title     string
+	// Resources 是会话结果资源类型列表（与 update_session 的 resources 同一口径）。
+	Resources []string
+	// ContainerTemplateID 是会话默认容器模板 ID（exec / create_analysis_node_job 固定使用）。
+	ContainerTemplateID int64
+	// ContainerTemplateName 是该模板的展示名；模板已删除或查询失败时为空串。
+	ContainerTemplateName string
+}

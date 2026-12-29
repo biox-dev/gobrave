@@ -292,6 +292,7 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		AnalysisRunner:    in.AnalysisRunner,
 		MemorySaver:       in.MemorySaver,
 		SessionUpdater:    newSessionUpdater(in.Sessions, in.UIActions, sessionTemplateLookup),
+		SessionReader:     newSessionReader(in.Sessions, sessionTemplateLookup),
 		ScriptBrowser:     in.Browser,
 		NodeBrowser:       in.Browser,
 		WorkflowBrowser:   in.Browser,

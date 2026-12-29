@@ -48,6 +48,8 @@ type Deps struct {
 	MemorySaver runtimecontext.MemorySaver
 	// SessionUpdater 更新当前会话的标题 / 资源类型 / 默认容器模板（update_session）。
 	SessionUpdater runtimecontext.SessionUpdater
+	// SessionReader 查看当前会话的标题 / 资源类型 / 默认容器模板（get_session）。
+	SessionReader runtimecontext.SessionReader
 
 	// 以下为只读浏览能力，按资源拆成窄接口。
 	ScriptBrowser   runtimecontext.ScriptBrowser

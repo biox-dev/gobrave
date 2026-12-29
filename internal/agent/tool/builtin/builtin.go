@@ -31,6 +31,8 @@ func All(d Deps) []tool.Tool {
 		SaveMemory(d.MemorySaver),
 		// 会话：只允许更新当前会话（标题 / 资源类型 / 默认容器模板，目标取自执行事实，不接受模型指定 session_id）。
 		UpdateSession(d.SessionUpdater),
+		// 查看当前会话概要（标题 / 资源类型 / 默认容器模板，只读，目标同样取自执行事实）。
+		GetSession(d.SessionReader),
 
 		// 文件 / 数据集。
 		ListFile(d.FileBrowser),
