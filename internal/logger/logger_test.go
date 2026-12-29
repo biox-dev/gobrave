@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // brokenStdout 用一个已关闭的文件冒充无效 stdout：桌面端 GUI 构建
@@ -88,5 +89,70 @@ func TestConfigureOutputStdoutSkipsFile(t *testing.T) {
 
 	if _, err := os.Stat(logPath); err == nil {
 		t.Fatalf("Output=stdout 不应创建日志文件 %s", logPath)
+	}
+}
+
+// AgentLogf 应写入 agent_log 目录下的按天文件，且不写 stdout。
+func TestAgentLogfWritesFileSkipsStdout(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("BRAVE_CONFIG_DIR", configDir)
+
+	stdoutSink := filepath.Join(t.TempDir(), "stdout.txt")
+	f, err := os.Create(stdoutSink)
+	if err != nil {
+		t.Fatalf("创建 stdout 临时文件失败: %v", err)
+	}
+	orig := os.Stdout
+	os.Stdout = f
+	t.Cleanup(func() {
+		os.Stdout = orig
+		_ = f.Close()
+	})
+
+	AgentLogf(context.Background(), "[LLM] request %s %s\n%s", "POST", "http://example.com", `{"model":"x"}`)
+
+	day := time.Now().Format("2006-01-02")
+	path := filepath.Join(configDir, "agent_log", "llm_request-"+day+".log")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取 agent 日志失败: %v", err)
+	}
+	if !strings.Contains(string(data), "[LLM] request POST http://example.com") ||
+		!strings.Contains(string(data), `{"model":"x"}`) {
+		t.Fatalf("agent 日志内容不符合预期: %q", string(data))
+	}
+
+	if out, err := os.ReadFile(stdoutSink); err != nil {
+		t.Fatalf("读取 stdout 临时文件失败: %v", err)
+	} else if strings.Contains(string(out), "[LLM]") {
+		t.Fatalf("AgentLogf 不应输出到 stdout: %q", string(out))
+	}
+}
+
+// agent 日志文件被外部删除后，下一条日志应重新创建该文件，
+// 而不是继续写已 unlink 的 inode（否则表现为删除后不再生成日志，直到重启）。
+func TestAgentLogfRecreatesFileAfterDeleted(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("BRAVE_CONFIG_DIR", configDir)
+
+	day := time.Now().Format("2006-01-02")
+	path := filepath.Join(configDir, "agent_log", "llm_request-"+day+".log")
+
+	AgentLogf(context.Background(), "第一条 %s", "before-delete")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("首次写入应创建 agent 日志: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("删除 agent 日志失败: %v", err)
+	}
+
+	AgentLogf(context.Background(), "第二条 %s", "after-delete")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("删除后应重新创建 agent 日志: %v", err)
+	}
+	if !strings.Contains(string(data), "after-delete") {
+		t.Fatalf("重新创建的文件缺少新日志: %q", string(data))
 	}
 }
