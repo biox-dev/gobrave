@@ -1405,7 +1405,7 @@ type AnalysisNodeFile struct {
 
 // AnalysisNodeBrief 是分析节点的只读摘要（工具回传给模型的最小字段集）。
 type AnalysisNodeBrief struct {
-	AnalysisNodeID int64  `json:"analysis_node_id"`
+	AnalysisNodeID int64  `json:"analysis_node_id,string"`
 	Name           string `json:"name"`
 	// CreationSource 是落库的 creation_source 原值（agent / script / scheduler）。
 	CreationSource string `json:"creation_source,omitempty"`
@@ -1413,7 +1413,7 @@ type AnalysisNodeBrief struct {
 	NodeType string `json:"node_type,omitempty"`
 	// NodeTypeDescription 是节点类型的中文说明（含可用的更新 / 运行工具指引）。
 	NodeTypeDescription string `json:"node_type_description,omitempty"`
-	ScriptID            int64  `json:"script_id,omitempty"`
+	ScriptID            int64  `json:"script_id,string,omitempty"`
 	WorkspaceDir        string `json:"workspace_dir"`
 	// Language 是命令节点的脚本语言（shell / R / python）；script / scheduler 节点为空。
 	Language string `json:"language,omitempty"`
