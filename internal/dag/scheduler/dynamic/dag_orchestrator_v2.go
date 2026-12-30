@@ -988,15 +988,31 @@ func (o *dynamicDagOrchestratorV2) decideExistingNode(
 
 	policy := o.cachePolicies.Resolve(analysis.CacheType)
 
-	// Policies that do not compare fingerprints decide from the persisted node alone,
-	// so both the script query and the probe are skipped entirely. The node itself is
-	// reused as the probe: the rerun only resets its execution state.
+	// Policies that do not compare fingerprints decide from the persisted node alone:
+	// the decision needs neither the script query nor fingerprints.
 	if !policy.RequiresFingerprint() {
 		decision := policy.Decide(dagruntime.CacheFacts{CacheType: analysis.CacheType, Existing: existing})
 		if !decision.Rerun {
 			return nil, decision, nil
 		}
-		return existing, decision, nil
+		// The rerun reset below persists probe.ResolvedInputs, and the probe is the
+		// only step that re-pulls upstream resolved_outputs / output_file_ids into
+		// the downstream resolved_inputs (nodebuild.MergeUpstreamInputs). A
+		// downstream persisted while its upstream had not succeeded yet (e.g.
+		// materialized as skipped after an upstream failure) carries the stale
+		// snapshot taken at that moment; resetting it without probing would rerun
+		// it against inputs that never received the upstream output. The decision
+		// itself stays fingerprint-free, and a probe failure degrades to the
+		// persisted node: probing must never fail the run.
+		script, err := o.workflowRepo.GetScriptByScriptID(ctx, analysis.ProjectID, dynamicToString(planned.template["script_id"]))
+		if err != nil {
+			return existing, decision, nil
+		}
+		probe := o.buildCacheProbe(ctx, script, existing, strings.TrimSpace(existing.NodeID), planned.template, planned.incoming, state.nodes)
+		if probe == nil {
+			return existing, decision, nil
+		}
+		return probe, decision, nil
 	}
 
 	// The script is only loaded for the fingerprint policies: it is the input the
@@ -1074,8 +1090,10 @@ func (o *dynamicDagOrchestratorV2) markExistingNodeReadyForRerun(ctx context.Con
 	return nil
 }
 
-// applyRerunToNode mirrors a rerun reset onto the in-memory node. The probe may be the
-// node itself (non-fingerprint policies), in which case the field copies are no-ops.
+// applyRerunToNode mirrors a rerun reset onto the in-memory node. The probe is
+// normally a freshly probed payload (upstream outputs re-pulled); it is the node
+// itself only when the probe could not be built, in which case the field copies
+// are no-ops.
 func applyRerunToNode(node *types.AnalysisNode, probe *types.AnalysisNode, reason string) {
 	if node == nil || probe == nil {
 		return

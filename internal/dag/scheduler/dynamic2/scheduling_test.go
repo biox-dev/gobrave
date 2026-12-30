@@ -120,6 +120,9 @@ func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["resolved_outputs"]; ok {
 		node.ResolvedOutputs, _ = value.(types.JSONMap)
 	}
+	if value, ok := values["resolved_inputs"]; ok {
+		node.ResolvedInputs, _ = value.(types.JSONMap)
+	}
 	if value, ok := values["output_file_ids"]; ok {
 		node.OutputFileIDs, _ = value.(types.JSONMap)
 	}
@@ -370,6 +373,47 @@ func TestInheritedFailureIsRevivable(t *testing.T) {
 	}
 	if len(fixture.repo.nodes) != 1 {
 		t.Fatalf("dependants must wait for the rerun, got %v", statuses)
+	}
+}
+
+// TestReuseExistingRerunRepullsUpstreamOutputsIntoResolvedInputs pins the
+// reuse_existing rerun path: a downstream node persisted while its upstream had
+// not succeeded yet (e.g. materialized as skipped after an upstream failure)
+// must pull the upstream resolved_outputs into its resolved_inputs when it is
+// reset for rerun, instead of rerunning on the stale snapshot.
+func TestReuseExistingRerunRepullsUpstreamOutputsIntoResolvedInputs(t *testing.T) {
+	upstream := &types.AnalysisNode{
+		ID:              1,
+		AnalysisNodeID:  "node-a",
+		NodeID:          "a",
+		AnalysisID:      7,
+		Status:          types.AnalysisNodeStatusDone,
+		ResolvedOutputs: types.JSONMap{"out": "a-result"},
+	}
+	downstream := &types.AnalysisNode{
+		ID:             2,
+		AnalysisNodeID: "node-b",
+		NodeID:         "b",
+		AnalysisID:     7,
+		Status:         types.AnalysisNodeStatusPending,
+		ResolvedInputs: types.JSONMap{"in": "stale"},
+	}
+	fixture := newReconcileFixture(t, types.CacheTypeReuseExistingNode, upstream, downstream)
+
+	if err := fixture.reconciler.Reconcile(context.Background(), fixture.progress); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	statuses := nodeStatuses(fixture.repo.nodes)
+	if statuses["b"] != types.AnalysisNodeStatusReady {
+		t.Fatalf("downstream should be queued for rerun, got %v", statuses)
+	}
+	refreshed, err := fixture.repo.GetAnalysisNodeByID(context.Background(), downstream.ID)
+	if err != nil || refreshed == nil {
+		t.Fatalf("load downstream node failed: %v", err)
+	}
+	if got, want := refreshed.ResolvedInputs["in"], any("a-result"); got != want {
+		t.Fatalf("resolved_inputs.in = %v (%T), want %v: the upstream output must be pulled when the node is reset for rerun", got, got, want)
 	}
 }
 

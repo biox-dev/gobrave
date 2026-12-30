@@ -17,7 +17,8 @@ import (
 // fingerprint-aware decision: with cache types 3/4 a node whose generated
 // run.sh / params.json changed is reset to ready and dispatched again instead of
 // silently serving a stale result. Policies that do not compare fingerprints
-// (reuse_existing / rerun_all) decide from the persisted row alone.
+// (reuse_existing / rerun_all) also decide from the persisted row alone, but a
+// rerun still probes so the reset persists freshly pulled inputs.
 //
 // The returned bool reports whether the instance must be dispatched (rerun); the
 // returned node is always the persisted row to use.
@@ -46,7 +47,29 @@ func (r *persistentDataflowRuntime) decideExistingInstance(ctx context.Context, 
 		if !decision.Rerun {
 			return false, existing, nil
 		}
-		return true, existing, r.resetExistingNodeForRerun(ctx, existing, existing, decision.Reason)
+		// The rerun reset below persists probe.ResolvedInputs, and the probe is the
+		// only step that rebuilds the inputs from the freshly compiled payload (the
+		// payload carries the upstream outputs the kernel resolved this run). A
+		// downstream persisted while its upstream had not succeeded yet (e.g.
+		// materialized as skipped after an upstream failure) carries the stale
+		// snapshot taken at that moment; resetting it against the persisted row
+		// alone would rerun it against inputs that never received the upstream
+		// output. The decision itself stays fingerprint-free, and a probe failure
+		// degrades to the persisted node: probing must never fail the run.
+		probe, err := r.buildReuseProbe(ctx, payload, existing)
+		if err != nil {
+			logger.Warnf(ctx,
+				"[DataflowDagOrchestratorV3] build reuse probe failed for a fingerprint-free rerun, fall back to persisted node, analysis_id=%d node_id=%s err=%v",
+				payload.AnalysisID,
+				payload.NodeID,
+				err,
+			)
+			probe = nil
+		}
+		if probe == nil {
+			probe = existing
+		}
+		return true, existing, r.resetExistingNodeForRerun(ctx, existing, probe, decision.Reason)
 	}
 
 	probe, err := r.buildReuseProbe(ctx, payload, existing)

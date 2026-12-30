@@ -320,14 +320,28 @@ func (r *Reconciler) decideExisting(
 	policy := r.policies.Resolve(r.analysis.CacheType)
 
 	// Policies that do not compare fingerprints decide from the persisted node
-	// alone, so script lookup and probing are skipped entirely. The node itself
-	// is the probe: a rerun only resets its execution state.
+	// alone: the decision needs neither the script lookup nor fingerprints.
 	if !policy.RequiresFingerprint() {
 		decision := policy.Decide(dagruntime.CacheFacts{
 			CacheType: r.analysis.CacheType,
 			Existing:  existing,
 		})
-		return existing, decision, nil
+		if !decision.Rerun {
+			return existing, decision, nil
+		}
+		// The rerun reset below persists probe.ResolvedInputs, and the probe is
+		// the only step that re-pulls upstream resolved_outputs / output_file_ids
+		// into the downstream resolved_inputs (nodebuild.MergeUpstreamInputs).
+		// A downstream persisted while its upstream had not succeeded yet (e.g.
+		// materialized as skipped after an upstream failure) carries the stale
+		// snapshot taken at that moment; resetting it without probing would rerun
+		// it against inputs that never received the upstream output. A probe
+		// failure degrades to the persisted node: probing must never fail the run.
+		probe, err := r.buildProbe(ctx, state, spec, existing)
+		if err != nil || probe == nil {
+			return existing, decision, nil
+		}
+		return probe, decision, nil
 	}
 
 	probe, err := r.buildProbe(ctx, state, spec, existing)

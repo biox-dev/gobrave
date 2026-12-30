@@ -65,6 +65,9 @@ func applyNodeUpdates(node *types.AnalysisNode, values map[string]any) {
 	if value, ok := values["io_schema_md5"]; ok {
 		node.IOSchemaMD5, _ = value.(string)
 	}
+	if value, ok := values["resolved_inputs"]; ok {
+		node.ResolvedInputs, _ = value.(types.JSONMap)
+	}
 	if value, ok := values["rerun_reason"]; ok {
 		node.RerunReason, _ = value.(string)
 	}
@@ -197,6 +200,42 @@ func TestRerunHoldsBackDownstreamUntilUpstreamIsQueued(t *testing.T) {
 	}
 	if state.canRun("c") {
 		t.Fatal("derived readiness must not report c runnable while its ancestor a reruns")
+	}
+}
+
+// TestReuseExistingRerunRepullsUpstreamOutputsIntoResolvedInputs pins the
+// reuse_existing rerun path: a downstream node persisted while its upstream had
+// not succeeded yet (e.g. materialized as skipped after an upstream failure)
+// must pull the upstream resolved_outputs into its resolved_inputs when it is
+// reset for rerun, instead of rerunning on the stale snapshot.
+func TestReuseExistingRerunRepullsUpstreamOutputsIntoResolvedInputs(t *testing.T) {
+	orchestrator, repo, plan := newRerunOrderingFixture(t, func(nodes []*types.AnalysisNode) {
+		nodes[0].ResolvedOutputs = types.JSONMap{"out": "a-result"}
+		nodes[1].Status = types.AnalysisNodeStatusPending
+		nodes[1].ResolvedInputs = types.JSONMap{"in": "stale"}
+		nodes[2].Status = types.AnalysisNodeStatusPending
+	})
+	analysis := &types.AnalysisWorkflow{ID: 7, ProjectID: 1, CacheType: types.CacheTypeReuseExistingNode}
+
+	if err := orchestrator.reconcilePlan(context.Background(), analysis, plan); err != nil {
+		t.Fatalf("reconcile failed: %v", err)
+	}
+
+	statuses := nodeStatuses(repo)
+	if statuses["b"] != types.AnalysisNodeStatusReady {
+		t.Fatalf("downstream b should be queued for rerun, got %v", statuses)
+	}
+	var refreshed *types.AnalysisNode
+	for _, node := range repo.nodes {
+		if node.NodeID == "b" {
+			refreshed = node
+		}
+	}
+	if refreshed == nil {
+		t.Fatal("node b is missing from the repository")
+	}
+	if got, want := refreshed.ResolvedInputs["in"], any("a-result"); got != want {
+		t.Fatalf("resolved_inputs.in = %v (%T), want %v: the upstream output must be pulled when the node is reset for rerun", got, got, want)
 	}
 }
 

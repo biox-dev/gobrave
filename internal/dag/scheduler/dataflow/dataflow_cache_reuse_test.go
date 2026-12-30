@@ -227,3 +227,31 @@ func TestV3ReusePolicyRerunsFailedNode(t *testing.T) {
 		t.Fatal("the failed node reset must be persisted")
 	}
 }
+
+// TestV3ReuseExistingRerunRepullsFreshInputs pins the reuse_existing rerun path:
+// a node persisted while its upstream had not succeeded yet (or whose inputs the
+// compiler resolved differently this run) carries a stale resolved_inputs
+// snapshot, and the rerun reset must persist the freshly probed inputs carried by
+// this run's payload instead of the stale ones.
+func TestV3ReuseExistingRerunRepullsFreshInputs(t *testing.T) {
+	analysis, existing, repo := materializePersistedV3Node(t, types.CacheTypeReuseExistingNode, "", "")
+	existing.Status = types.AnalysisNodeStatusPending
+	existing.ResolvedInputs = types.JSONMap{"bam": "stale.bam"}
+	runtime := &persistentDataflowRuntime{
+		repo:          repo,
+		workflowRepo:  stubWorkflowRepoV3{script: &types.Script{ID: 42}},
+		projectID:     analysis.ProjectID,
+		cachePolicies: dagruntime.NewCachePolicyRegistry(),
+	}
+
+	node, rerun := persistV3Submit(t, runtime, analysis.ID)
+	if !rerun {
+		t.Fatal("a pending node must be rerun")
+	}
+	if got, want := node.ResolvedInputs["bam"], any("a.bam"); got != want {
+		t.Fatalf("resolved_inputs.bam = %v (%T), want %v: the reset must persist the freshly probed inputs", got, got, want)
+	}
+	if repo.updates[existing.AnalysisNodeID] == nil {
+		t.Fatal("the rerun decision must persist the reset")
+	}
+}
