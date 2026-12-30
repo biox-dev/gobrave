@@ -27,6 +27,12 @@ const (
 	SessionResourceTypePlan SessionResourceType = "plan"
 	// SessionResourceTypeFile 对应会话工作目录（Session.WorkingDir）下的文件。
 	SessionResourceTypeFile SessionResourceType = "file"
+	// SessionResourceTypeAgent 对应本会话派生出的子 Agent 会话（agent 工具创建）。
+	//
+	// 与脚本 / 工作流不同，子 Agent 是会话内部的执行单元（agent_sessions 表里
+	// parent_session_id 指向本会话的子会话）；把它记进 Resources 是为了让会话
+	// 结果面板展示「子 Agent」分区，列表由 /agent/session/children 按需返回。
+	SessionResourceTypeAgent SessionResourceType = "agent"
 )
 
 // Valid 报告资源类型是否是受支持的取值。
@@ -35,7 +41,7 @@ func (t SessionResourceType) Valid() bool {
 	case SessionResourceTypeScript, SessionResourceTypeWorkflow,
 		SessionResourceTypeAnalysisNode, SessionResourceTypeAnalysis,
 		SessionResourceTypeProjectReport, SessionResourceTypePlan,
-		SessionResourceTypeFile:
+		SessionResourceTypeFile, SessionResourceTypeAgent:
 		return true
 	default:
 		return false

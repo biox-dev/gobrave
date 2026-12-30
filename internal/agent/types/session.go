@@ -56,9 +56,10 @@ type Session struct {
 	// 该指针会保留（用于 Continue），因此前端需要状态才能区分「运行中」与「可续跑」。
 	ActiveTaskStatus TaskStatus `json:"active_task_status,omitempty" gorm:"-"`
 	// Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /
-	// analysis / project_report / plan）。
+	// analysis / project_report / plan / agent）。
 	//
-	// 由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。
+	// 由 Agent 内置工具在创建对应资源成功后追加；agent 类型对应本会话派生的子 Agent
+	// 会话（agent 工具），UI 手动创建的资源不写入。
 	// 前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。
 	Resources []SessionResourceType `json:"resources,omitempty" gorm:"column:resources;type:json;serializer:json"`
 	CreatedAt time.Time             `json:"created_at" gorm:"column:created_at"`

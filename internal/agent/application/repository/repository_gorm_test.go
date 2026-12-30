@@ -386,6 +386,28 @@ func TestGormSessionAndMessageStores(t *testing.T) {
 		t.Fatalf("CreateChildSession without parent: err=%v, want ErrInvalidParentSession", err)
 	}
 
+	// ListByParent 返回父会话的全部子会话（task / title / 子 Agent 各一个）；
+	// 顶层会话与无效父会话 ID 返回空列表。
+	children, err := sessions.ListByParent(ctx, sess.ID)
+	if err != nil || len(children) != 3 {
+		t.Fatalf("ListByParent: len=%d err=%v", len(children), err)
+	}
+	childIDs := map[int64]bool{taskSess.ID: false, titleSess.ID: false, childSess.ID: false}
+	for _, child := range children {
+		if _, ok := childIDs[child.ID]; !ok {
+			t.Fatalf("ListByParent unexpected child: %+v", child)
+		}
+		childIDs[child.ID] = true
+	}
+	for id, seen := range childIDs {
+		if !seen {
+			t.Fatalf("ListByParent missing child %d", id)
+		}
+	}
+	if empty, err := sessions.ListByParent(ctx, 0); err != nil || len(empty) != 0 {
+		t.Fatalf("ListByParent(0): len=%d err=%v", len(empty), err)
+	}
+
 	// 更新会话当前轮次任务。
 	sess.CurrentTaskID = 12345
 	if _, err := sessions.Save(ctx, sess); err != nil {

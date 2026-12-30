@@ -1275,6 +1275,59 @@ type sessionMetaQuery struct {
 	ID string `form:"id" binding:"required"`
 }
 
+// ListSessionChildren godoc
+// @Summary      获取会话的子会话（子 Agent）列表
+// @Description  按 parent_session_id 返回本会话派生的子 Agent 会话摘要（ID / 标题 /
+// @Description  模型 / 当前轮次状态，按创建时间升序）。标题生成会话是内部实现细节，
+// @Description  不会出现在结果中。供会话结果面板的「子 Agent」分区展示；点击条目后
+// @Description  前端用既有的 /agent/session/get 与会话订阅接口打开子会话详情。
+// @Tags         Agent
+// @Produce      json
+// @Param        id  query  string  true  "父会话 ID"
+// @Success      200  {array}   agentservice.SessionChildSummary
+// @Failure      400  {object}  errors.AppError
+// @Failure      401  {object}  errors.AppError
+// @Failure      403  {object}  errors.AppError
+// @Failure      404  {object}  errors.AppError
+// @Security     Bearer
+// @Router       /agent/session/children [get]
+func (h *AgentHandler) ListSessionChildren(c *gin.Context) {
+	userID, ok := getCurrentUserID(c)
+	if !ok {
+		return
+	}
+
+	var q sessionMetaQuery
+	if err := c.ShouldBindQuery(&q); err != nil {
+		c.Error(errors.NewValidationError("invalid query parameters").WithDetails(err.Error()))
+		return
+	}
+
+	id, err := parseAgentID(q.ID)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid id").WithDetails(err.Error()))
+		return
+	}
+
+	// 可见性与会话详情一致：会话按项目共享，只有项目成员能读取子会话列表。
+	sess, err := h.chat.GetSessionMeta(c.Request.Context(), id)
+	if err != nil {
+		handleAgentError(c, err, "failed to get session")
+		return
+	}
+	if err := ensureProjectAccessible(c.Request.Context(), h.projects, sess.ProjectID, userID); err != nil {
+		c.Error(err)
+		return
+	}
+
+	children, err := h.chat.ListChildSessions(c.Request.Context(), id)
+	if err != nil {
+		handleAgentError(c, err, "failed to list child sessions")
+		return
+	}
+	c.JSON(http.StatusOK, children)
+}
+
 // GetSessionMeta godoc
 // @Summary      获取会话本体（不含历史消息）
 // @Description  只返回会话对象（标题 / 当前任务状态 / 资源类型等），不查询消息表；

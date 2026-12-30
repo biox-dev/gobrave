@@ -23,6 +23,8 @@ type SessionService interface {
 	ForkWithMessages(ctx context.Context, params types.SessionForkParams, create func(tx *gorm.DB, forked *types.Session) error) (types.Session, error)
 	Get(ctx context.Context, id int64) (types.Session, error)
 	List(ctx context.Context, params types.SessionListParams) ([]types.Session, int64, error)
+	// ListByParent 返回父会话的全部子会话（子 Agent / 标题生成等内部会话，按创建时间升序）。
+	ListByParent(ctx context.Context, parentSessionID int64) ([]types.Session, error)
 	Save(ctx context.Context, session types.Session) (types.Session, error)
 	// UpdateTitleIfUnchanged 仅当当前标题仍等于 priorTitle 时更新标题，返回是否命中。
 	UpdateTitleIfUnchanged(ctx context.Context, id int64, priorTitle, title string) (bool, error)

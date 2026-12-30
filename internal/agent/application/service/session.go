@@ -122,6 +122,21 @@ func (s *sessionService) List(ctx context.Context, params SessionListParams) ([]
 	return out, total, nil
 }
 
+// ListByParent 返回父会话的全部子会话（按创建时间升序）。
+//
+// 供会话详情回填「子 Agent」列表：子会话不在会话列表中展示，只能按父会话追溯。
+func (s *sessionService) ListByParent(ctx context.Context, parentSessionID int64) ([]Session, error) {
+	rows, err := s.store.ListByParent(ctx, parentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Session, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, *row)
+	}
+	return out, nil
+}
+
 func (s *sessionService) Save(ctx context.Context, session Session) (Session, error) {
 	session.UpdatedAt = time.Now().UTC()
 	if err := s.store.Update(ctx, &session); err != nil {
@@ -130,12 +145,15 @@ func (s *sessionService) Save(ctx context.Context, session Session) (Session, er
 	return session, nil
 }
 
-// AddResourceType 把资源类型追加到会话的 resources 列表（已存在则忽略）。
+// AddResourceType 把资源类型追加到会话的 resources 列表（已存在则只更新库，仍推送通知）。
 func (s *sessionService) AddResourceType(ctx context.Context, id int64, resourceType SessionResourceType) error {
-	added, err := s.store.AddResourceType(ctx, id, resourceType)
-	if err != nil || !added {
+	if _, err := s.store.AddResourceType(ctx, id, resourceType); err != nil {
 		return err
 	}
+	// 无论资源类型是否首次出现都推送刷新通知：首次出现让结果面板新增分区；
+	// 已存在时也要让分区内的列表补上新条目（如每次创建子 Agent 都要让
+	// 「子 Agent」列表实时新增）。通知只是轻量提示（前端重拉一次会话本体），
+	// 重复推送无副作用。
 	s.notifyResourceType(ctx, id, resourceType)
 	return nil
 }

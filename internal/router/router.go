@@ -466,6 +466,8 @@ func RegisterAgentRoutes(r *gin.RouterGroup, handler *handler.AgentHandler) {
 	r.GET("/agent/session/get", handler.GetSession)
 	// 只返回会话本体（不含历史消息）：会话结果面板刷新资源类型时使用。
 	r.GET("/agent/session/meta", handler.GetSessionMeta)
+	// 子会话（子 Agent）列表：会话结果面板的「子 Agent」分区按需拉取。
+	r.GET("/agent/session/children", handler.ListSessionChildren)
 	// 编辑会话结果：整体替换 Session.Resources（空数组表示清空）。
 	r.POST("/agent/session/resources", handler.UpdateSessionResources)
 	// 修改会话默认容器模板：只写 container_template_id 一列。

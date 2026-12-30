@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
 	. "github.com/biox-dev/gobrave/internal/agent/types"
@@ -875,6 +876,22 @@ type ActiveTaskStatus struct {
 	Error     string     `json:"error,omitempty"`
 }
 
+// SessionChildSummary 是「子 Agent」列表接口返回的子会话摘要。
+//
+// 只包含展示所需的静态信息（ID / 标题 / 模型溯源 / 时间）：子 Agent 在父任务内
+// 执行，子会话没有独立的任务行，因此不携带运行状态——实时进度由打开的子会话
+// 嵌入视图（既有的 /agent/session/get + 会话订阅）呈现。
+type SessionChildSummary struct {
+	ID              int64  `json:"id,string"`
+	ParentSessionID int64  `json:"parent_session_id,string"`
+	Title           string `json:"title"`
+	// Provider / Model 是子 Agent 执行时写入的溯源信息（可为空）。
+	Provider  string    `json:"provider,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // GetSession 查询会话及一页历史消息（默认最新一页，按 Seq 升序）。
 //
 // 历史消息可能非常大（长回复 / 工具输出），因此不再一次返回全部：
@@ -927,6 +944,38 @@ func (s *ChatService) GetSession(ctx context.Context, id int64, q SessionMessage
 		ActiveTask: activeTask,
 		TaskUsages: s.loadTaskUsages(ctx, id, msgs),
 	}, nil
+}
+
+// ListChildSessions 返回父会话的子会话摘要（「子 Agent」列表，按创建时间升序）。
+//
+// 独立于 GetSession 的轻量接口：前端在「子 Agent」分区按需拉取。
+// 标题生成会话（TitleSessionTitle）是内部实现细节，不进入该列表。
+func (s *ChatService) ListChildSessions(ctx context.Context, parentID int64) ([]SessionChildSummary, error) {
+	if s.sessions == nil || parentID <= 0 {
+		return []SessionChildSummary{}, nil
+	}
+	children, err := s.sessions.ListByParent(ctx, parentID)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]SessionChildSummary, 0, len(children))
+	for _, child := range children {
+		// 标题生成会话是标题生成流程的内部载体，不属于「子 Agent」列表。
+		if strings.TrimSpace(child.Title) == TitleSessionTitle {
+			continue
+		}
+		out = append(out, SessionChildSummary{
+			ID:              child.ID,
+			ParentSessionID: child.ParentSessionID,
+			Title:           child.Title,
+			Provider:        child.Provider,
+			Model:           child.Model,
+			CreatedAt:       child.CreatedAt,
+			UpdatedAt:       child.UpdatedAt,
+		})
+	}
+	return out, nil
 }
 
 // loadTaskUsages 批量回填本页消息涉及的轮次用量（task_id → TurnUsage）。

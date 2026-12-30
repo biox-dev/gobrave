@@ -98,6 +98,11 @@ type SessionStore interface {
 	AddResourceType(ctx context.Context, id int64, resourceType types.SessionResourceType) (bool, error)
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params types.SessionListParams) ([]*types.Session, int64, error)
+	// ListByParent 返回 ParentSessionID 指向父会话的全部子会话（按创建时间升序）。
+	//
+	// 子会话是内部实现细节（子 Agent / 标题生成等），不出现在会话列表里；
+	// 会话详情接口用它回填「子 Agent」列表供前端展示。
+	ListByParent(ctx context.Context, parentSessionID int64) ([]*types.Session, error)
 	// Fork 在一个事务内复制源会话的消息（可选复制文件历史最新版本）到新会话。
 	//
 	// 事务内完成「创建新会话 + 逐条复制消息 + 复制最新文件版本」，任一环节失败

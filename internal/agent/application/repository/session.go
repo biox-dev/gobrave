@@ -552,6 +552,24 @@ func (r *gormSessionStore) List(ctx context.Context, params agent.SessionListPar
 	return r.resolveSessions(rows), total, nil
 }
 
+// ListByParent 返回父会话的全部子会话（按创建时间升序）。
+//
+// 子会话行与顶层会话同表存放（parent_session_id 指向父会话）；parentSessionID <= 0
+// 直接返回空列表，避免把顶层会话误当成子会话返回。
+func (r *gormSessionStore) ListByParent(ctx context.Context, parentSessionID int64) ([]*agent.Session, error) {
+	if parentSessionID <= 0 {
+		return []*agent.Session{}, nil
+	}
+	var rows []*agent.Session
+	if err := r.db.WithContext(ctx).
+		Where("parent_session_id = ?", parentSessionID).
+		Order("created_at ASC, id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return r.resolveSessions(rows), nil
+}
+
 func (r *gormSessionStore) fillUsernames(ctx context.Context, rows []*agent.Session) {
 	if len(rows) == 0 {
 		return

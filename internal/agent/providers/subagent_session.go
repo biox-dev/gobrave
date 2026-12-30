@@ -47,6 +47,12 @@ func (s subAgentSessionStore) CreateChildSession(ctx context.Context, info nativ
 	if err != nil {
 		return 0, err
 	}
+	// 把「子 Agent」追加进父会话的资源类型列表（Session.Resources）：
+	// 会话结果面板据此展示「子 Agent」分区；每次创建都会触发一次资源刷新通知，
+	// 已挂载的子 Agent 列表能实时补上新条目。记录失败不影响子 Agent 本身的执行。
+	if info.ParentSessionID > 0 {
+		_ = s.sessions.AddResourceType(ctx, info.ParentSessionID, agenttypes.SessionResourceTypeAgent)
+	}
 	return sess.ID, nil
 }
 
