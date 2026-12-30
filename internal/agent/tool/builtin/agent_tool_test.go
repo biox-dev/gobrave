@@ -119,33 +119,6 @@ func TestAgentToolRequiresRunner(t *testing.T) {
 	}
 }
 
-func TestTaskAgentToolsAreReadOnly(t *testing.T) {
-	names := make(map[string]bool)
-	for _, item := range TaskAgentTools() {
-		names[item.Definition().Name] = true
-	}
-	for _, want := range []string{"glob", "grep", "ls", "view", "sourcegraph"} {
-		if !names[want] {
-			t.Fatalf("TaskAgentTools() missing %q: %v", want, names)
-		}
-	}
-	for _, forbidden := range []string{"bash", "edit", "write", "patch", "agent"} {
-		if names[forbidden] {
-			t.Fatalf("TaskAgentTools() must not expose %q", forbidden)
-		}
-	}
-
-	toolNames := TaskAgentToolNames()
-	if len(toolNames) != len(TaskAgentTools()) {
-		t.Fatalf("TaskAgentToolNames() = %v, want %d names", toolNames, len(TaskAgentTools()))
-	}
-	for i := 1; i < len(toolNames); i++ {
-		if toolNames[i-1] > toolNames[i] {
-			t.Fatalf("TaskAgentToolNames() not sorted: %v", toolNames)
-		}
-	}
-}
-
 // concurrencyProbe 记录并发峰值，用于证明多个子 Agent 确实同时在跑。
 type concurrencyProbe struct {
 	mu      sync.Mutex

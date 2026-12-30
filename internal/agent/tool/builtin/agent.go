@@ -3,13 +3,11 @@ package builtin
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/biox-dev/gobrave/internal/agent/native"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
-	"github.com/biox-dev/gobrave/internal/agent/tool/coder"
 )
 
 // 本文件是「子 Agent」工具（agent）的实现。
@@ -19,13 +17,13 @@ import (
 //
 //   - 子 Agent 是真实的会话轮次（有独立任务行）：新建会话带 ParentSessionID 指向父会话；
 //   - 时间线落库、实时 WS 事件、任务状态机、权限 / 提问链路全部复用既有设计；
-//   - 子 Agent 使用内置子 Agent Profile（builtin.BuiltinSubAgentProfileID）：只读工具
-//     （glob / grep / ls / view / sourcegraph）与精简回答提示词，不能修改工作区；
+//   - 子 Agent 使用内置子 Agent Profile（builtin.BuiltinSubAgentProfileID）：与默认 Profile
+//     一致，使用全部内置工具（builtinToolNames）与精简回答提示词；
 //   - 子 Agent 复用父请求的模型 / 厂商配置（Provider 经 WithSubAgentOptions 注入）；
 //   - 子 Agent 的最终回答作为本次工具调用的结果返回给父 Agent。
 //
 // agentToolDescription 描述子 Agent 工具的能力与使用方式（对齐 opencode AgentTool 描述）。
-const agentToolDescription = `Launch one or more sub-agents that have access to the following tools: glob, grep, ls, view, sourcegraph, bash. When you are searching for a keyword or file and are not confident that you will find the right match on the first try, use the agent tool to perform the search for you. For example:
+const agentToolDescription = `Launch one or more sub-agents that have access to the built-in tools. When you are searching for a keyword or file and are not confident that you will find the right match on the first try, use the agent tool to perform the search for you. For example:
 
 - If you are searching for a keyword like "config" or "logger", or for questions like "which file does X?", the agent tool is strongly recommended
 - If you want to read a specific file path, use the view or glob tool instead of the agent tool, to find the match more quickly
@@ -37,8 +35,7 @@ Usage notes:
 3. "max_concurrency" (default 4, max 8) caps how many sub-agents run at the same time in batch mode.
 4. Each agent invocation is stateless and returns exactly one final message. The result is not visible to the user; summarize it in your own reply.
 5. Your prompt must be a highly detailed, self-contained task description: the sub-agent cannot ask follow-up questions and cannot see this conversation. Specify exactly what information it must return.
-6. The agent can only read files (glob / grep / ls / view / sourcegraph); it cannot use bash, edit, write or patch. Use those tools yourself when you need to modify files.
-7. The agent's outputs should generally be trusted.`
+6. The agent's outputs should generally be trusted.`
 
 // AgentParams 是 agent 工具的入参。
 //
@@ -92,35 +89,7 @@ type SubAgentRunner interface {
 	RunSubAgent(ctx context.Context, req SubAgentRunRequest) (SubAgentRunResult, error)
 }
 
-// TaskAgentTools 返回子 Agent 的只读工具集合（对齐 opencode TaskAgentTools）。
-//
-// 子 Agent Profile 的工具白名单由 TaskAgentToolNames 生成，保持与该集合同源。
-func TaskAgentTools() []tool.Tool {
-	return []tool.Tool{
-		coder.NewGlob(),
-		coder.NewGrep(),
-		coder.NewLs(),
-		coder.NewView(coder.Deps{}),
-		coder.NewSourcegraph(),
-	}
-}
-
-// TaskAgentToolNames 返回子 Agent 只读工具名（升序）。
-//
-// 供内置子 Agent Profile 显式声明工具白名单，避免名单与 TaskAgentTools 漂移。
-func TaskAgentToolNames() []string {
-	tools := TaskAgentTools()
-	names := make([]string, 0, len(tools))
-	for _, t := range tools {
-		if name := t.Definition().Name; name != "" {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names
-}
-
-// AgentTool 返回「子 Agent」工具（agent）：启动一个只读子 Agent 执行 prompt，
+// AgentTool 返回「子 Agent」工具（agent）：启动一个子 Agent 执行 prompt，
 // 并返回其最终回答。
 //
 // 依赖注入分两层：

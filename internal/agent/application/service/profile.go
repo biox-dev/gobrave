@@ -88,18 +88,17 @@ func BuiltinProfiles() []*Profile {
 			UpdatedAt: now,
 		},
 		{
-			// 子 Agent 工具（agent）内部使用：只暴露只读检索工具，
+			// 子 Agent 工具（agent）内部使用：工具与默认 Profile 一致（builtinToolNames），
 			// Model / Provider 留空，回退到父请求（调用方传入的 Provider / Model）。
 			ID:           BuiltinSubAgentProfileID,
 			Name:         "子 Agent",
-			Description:  "子 Agent 工具内部使用：只读检索工具与精简回答提示词（不展示在 Profile 列表）。",
+			Description:  "子 Agent 工具内部使用：精简回答提示词（不展示在 Profile 列表）。",
 			IsBuiltin:    true,
 			SystemPrompt: mustReadBuiltinPrompt(BuiltinPromptSubAgent),
-			// Tools:        builtin.TaskAgentToolNames(),
-			Tools:     builtinToolNames(),
-			Context:   ContextConfig{InjectMemory: false},
-			CreatedAt: now,
-			UpdatedAt: now,
+			Tools:        builtinToolNames(),
+			Context:      ContextConfig{InjectMemory: false},
+			CreatedAt:    now,
+			UpdatedAt:    now,
 		},
 	}
 }
