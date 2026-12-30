@@ -15,9 +15,9 @@ import (
 
 // 本文件是「流式事件 → 会话消息」的唯一投影规则。
 //
-// TimelineRecorder 在轮内即时写入父会话时间线，子 Agent 会话（执行期实时记录）共用同一规则，
-// 避免两套规则漂移：reasoning / message / tool_call / tool_result 产生消息，其余事件
-// （增量、turn_*、done/error 等）不产生消息——user 消息与轮末的 error 由 ChatService 写入。
+// TimelineRecorder 在轮内即时写入会话时间线（含子 Agent 会话），避免两套规则漂移：
+// reasoning / message / tool_call / tool_result 产生消息，其余事件（增量、turn_*、
+// done/error 等）不产生消息——user 消息与轮末的 error 由 ChatService 写入。
 //
 // 这张表同时是「任务可恢复执行」的唯一事实源：tool_call / tool_result 消息带上
 // turn_id（轮次）与 tool_call_id（调用配对），Agent 循环中断后据此算出还有哪些工具

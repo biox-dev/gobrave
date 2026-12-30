@@ -30,12 +30,12 @@ func TestAgentToolRequiresContextDependencies(t *testing.T) {
 		t.Fatalf("marshal input: %v", err)
 	}
 
-	// 缺 SubAgentOptions（LLM 客户端工厂）：返回失败结果而不是 panic。
+	// 缺 SubAgentRunner（进程级执行端口）：返回失败结果而不是 panic。
 	res := exec.Execute(context.Background(), tool.Call{Name: native.AgentToolName, Arguments: args})
 	if !res.IsError {
-		t.Fatalf("expected error result without context options, got %q", res.Content)
+		t.Fatalf("expected error result without runner, got %q", res.Content)
 	}
-	if !strings.Contains(res.Content, "llm client factory") {
-		t.Fatalf("content = %q, want llm client factory hint", res.Content)
+	if !strings.Contains(res.Content, "sub-agent runner") {
+		t.Fatalf("content = %q, want sub-agent runner hint", res.Content)
 	}
 }

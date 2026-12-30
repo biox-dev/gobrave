@@ -29,24 +29,38 @@ import (
 // ChatService 只负责「历史拼接」与「轮次编排」，把每一轮都当作一次普通的 Request
 // 交给 AgentService 执行；AgentService 完全感知不到「多轮」这个概念。
 
-// TurnInput 是一次「轮次」的输入，由 HTTP 层构造。
+// TurnInput 是一次「轮次」的输入，由 HTTP 层或子 Agent 执行器构造。
 //
-// 会话工作目录由 Session 统一派生（见 Session.EnsureWorkingDir），调用方只需提供
+// 会话工作目录默认由 Session 统一派生（见 Session.EnsureWorkingDir），调用方只需提供
 // 当前激活项目 ID：新建会话时必填，续接已有会话时可省略（沿用会话自身的项目）。
+// 子 Agent 等场景可用 WorkingDir 显式覆盖（继承父工作目录）。
 type TurnInput struct {
 	UserID int64
 	// ProjectID 是当前激活项目 ID：新建会话时必填，续接会话时可为 0。
 	ProjectID int64
 	SessionID int64  // 为 0 则创建新会话
 	Message   string // 本轮用户输入
+	// ParentSessionID 是新建会话时的父会话 ID（>0 表示创建子会话，如子 Agent）：
+	// 新会话会写入 parent_session_id，并把子会话资源类型追加进父会话。
+	ParentSessionID int64
+	// Title 是新建会话的初始标题；为空时由首条消息生成占位标题。
+	Title string
 	// Refs 是本轮用户消息里引用 chip 的展示元数据（资源名称），写入 user 消息的 data，
 	// 不会进入 Prompt；为空表示没有引用。
 	Refs     []MessageRef
 	Provider string
 	Model    string
+	// ReasoningEffort 是本次调用的推理强度（空表示不指定）。
+	ReasoningEffort string
 	// RuntimeContext 是本轮调用的运行时上下文（业务类型 / 变量 / 工作目录）。
 	RuntimeContext *runtimecontext.RuntimeContext
 	ProfileID      int64 // AgentProfile ID（为 0 取默认）
+	// WorkingDir 覆盖本轮使用的工作目录（例如子 Agent 继承父 Agent 的工作目录）；
+	// 为空时由 Session.EnsureWorkingDir 从存储根目录派生并创建。
+	WorkingDir string
+	// DisableTitleGeneration 为 true 时，新建会话不异步调用模型生成标题
+	// （内部子会话使用，避免无意义的额外模型调用）。
+	DisableTitleGeneration bool
 	// TaskID 是调用方预先分配的雪花任务 ID（为 0 时由 AgentService 分配）。
 	//
 	// user 消息在任务创建之前就要写入（历史拼接依赖它），因此任务 ID 必须先确定：
@@ -213,18 +227,24 @@ func (s *ChatService) CreateTurn(ctx context.Context, in TurnInput) (*Task, Sess
 	// 在执行时按会话重建（见 conversationHistory），避免 agent_tasks.request 随对话
 	// 增长而膨胀。
 	req := Request{
-		Provider:       in.Provider,
-		ModelID:        in.Model,
-		RuntimeContext: in.RuntimeContext,
-		ProfileID:      in.ProfileID,
-		Stream:         true, // 会话轮次统一走流式，便于捕获 assistant 文本
+		Provider:        in.Provider,
+		ModelID:         in.Model,
+		ReasoningEffort: in.ReasoningEffort,
+		RuntimeContext:  in.RuntimeContext,
+		ProfileID:       in.ProfileID,
+		Stream:          true, // 会话轮次统一走流式，便于捕获 assistant 文本
 	}
 	// 思考模式 / 推理强度由 Profile 在 run 时覆盖（见 applyProfileOverrides）。
-	// 会话工作目录：<项目目录>/sessions/<sessionID>，必须创建成功，否则本轮直接失败。
-	workingDir, dirErr := sess.EnsureWorkingDir()
-	if dirErr != nil {
-		l.Unlock()
-		return nil, Session{}, fmt.Errorf("failed to resolve session working directory: %w", dirErr)
+	// 会话工作目录：调用方可显式覆盖（子 Agent 继承父工作目录）；否则由会话派生
+	// <项目目录>/sessions/<sessionID>，必须创建成功，否则本轮直接失败。
+	workingDir := strings.TrimSpace(in.WorkingDir)
+	if workingDir == "" {
+		var dirErr error
+		workingDir, dirErr = sess.EnsureWorkingDir()
+		if dirErr != nil {
+			l.Unlock()
+			return nil, Session{}, fmt.Errorf("failed to resolve session working directory: %w", dirErr)
+		}
 	}
 
 	facts := TaskFacts{
@@ -255,7 +275,8 @@ func (s *ChatService) CreateTurn(ctx context.Context, in TurnInput) (*Task, Sess
 
 	// 新建会话：异步用 Agent 根据用户问题生成标题并回写。
 	// 不阻塞本轮执行；失败时保留上面的占位标题。
-	if isNewSession {
+	// 子 Agent 等内部子会话显式指定标题并关闭自动生成。
+	if isNewSession && !in.DisableTitleGeneration {
 		s.scheduleSessionTitle(ctx, sess, in, workingDir)
 	}
 
@@ -878,9 +899,8 @@ type ActiveTaskStatus struct {
 
 // SessionChildSummary 是「子 Agent」列表接口返回的子会话摘要。
 //
-// 只包含展示所需的静态信息（ID / 标题 / 模型溯源 / 时间）：子 Agent 在父任务内
-// 执行，子会话没有独立的任务行，因此不携带运行状态——实时进度由打开的子会话
-// 嵌入视图（既有的 /agent/session/get + 会话订阅）呈现。
+// 只包含展示所需的静态信息（ID / 标题 / 模型溯源 / 时间）；运行状态与实时进度
+// 由打开子会话时的详情接口（/agent/session/get 的 active_task）与会话订阅接口呈现。
 type SessionChildSummary struct {
 	ID              int64  `json:"id,string"`
 	ParentSessionID int64  `json:"parent_session_id,string"`
@@ -1145,17 +1165,42 @@ func (s *ChatService) ForkSession(ctx context.Context, params SessionForkParams)
 }
 
 // getOrCreate 加载已有会话；SessionID 为 0 时在 in.ProjectID 下创建新会话。
+//
+// 带 ParentSessionID 时创建子会话：子会话归属父会话的项目，并把「子 Agent」资源类型
+// 追加到父会话（会话结果面板据此展示子 Agent 分区）。
 func (s *ChatService) getOrCreate(ctx context.Context, in TurnInput) (Session, error) {
-	if in.SessionID == 0 {
-		if in.ProjectID <= 0 {
-			return Session{}, fmt.Errorf("project id is required to create session")
-		}
-		return s.sessions.Create(ctx, SessionCreateParams{
-			UserID:    in.UserID,
-			ProjectID: in.ProjectID,
-			Provider:  in.Provider,
-			Model:     in.Model,
-		})
+	if in.SessionID != 0 {
+		return s.sessions.Get(ctx, in.SessionID)
 	}
-	return s.sessions.Get(ctx, in.SessionID)
+
+	projectID := in.ProjectID
+	if in.ParentSessionID > 0 {
+		parent, err := s.sessions.Get(ctx, in.ParentSessionID)
+		if err != nil {
+			return Session{}, err
+		}
+		if parent.ProjectID > 0 {
+			projectID = parent.ProjectID
+		}
+	}
+	if projectID <= 0 {
+		return Session{}, fmt.Errorf("project id is required to create session")
+	}
+
+	sess, err := s.sessions.Create(ctx, SessionCreateParams{
+		UserID:          in.UserID,
+		ProjectID:       projectID,
+		ParentSessionID: in.ParentSessionID,
+		Title:           strings.TrimSpace(in.Title),
+		Provider:        in.Provider,
+		Model:           in.Model,
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	if in.ParentSessionID > 0 {
+		// 记录失败不影响子会话本身的执行（与旧子 Agent 持久化适配器保持一致）。
+		_ = s.sessions.AddResourceType(ctx, in.ParentSessionID, SessionResourceTypeAgent)
+	}
+	return sess, nil
 }

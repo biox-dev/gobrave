@@ -14,6 +14,10 @@ import (
 const (
 	BuiltinDefaultProfileID int64 = -1 // 内置默认 Profile
 	BuiltinSummaryProfileID int64 = -4 // 内置「摘要总结」Profile
+	// BuiltinSubAgentProfileID 是子 Agent 工具（agent）内部使用的内置 Profile：
+	// 只暴露只读检索工具（glob / grep / ls / view / sourcegraph），系统提示词为精简回答模板。
+	// 不出现在 Profile 列表接口中，也不允许被删除。
+	BuiltinSubAgentProfileID int64 = -5
 )
 
 // RemovedBuiltinProfileIDs 是已删除的历史内置 Profile ID。
@@ -36,8 +40,9 @@ const BuiltinDefaultProfileName = "通用助手"
 // （utils.BuiltinPromptDir，即 builtin/prompts）读取同名 .md 文件：
 // 文件名 = 提示词名（不含 .md 后缀），内容为 pongo2 模板。
 const (
-	BuiltinPromptDefault = "default" // builtin/prompts/default.md
-	BuiltinPromptSummary = "summary" // builtin/prompts/summary.md
+	BuiltinPromptDefault  = "default"  // builtin/prompts/default.md
+	BuiltinPromptSummary  = "summary"  // builtin/prompts/summary.md
+	BuiltinPromptSubAgent = "subagent" // builtin/prompts/subagent.md
 )
 
 // Profile.ReasoningEffort 的可选值。

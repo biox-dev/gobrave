@@ -526,6 +526,68 @@ func (s *AgentService) GetTask(ctx context.Context, id int64) (*Task, error) {
 	return s.tasks.Get(ctx, id)
 }
 
+// WaitTask 阻塞等待任务进入终态（completed / failed / canceled），返回终态任务快照。
+//
+// 事件驱动（订阅 EventBus 的终态事件），不会高频轮询数据库：先订阅再查库，
+// 避免任务在检查与订阅之间完成导致错过通知。ctx 取消时立即返回 ctx.Err()，
+// 任务本身不会被取消（调用方按需调用 CancelTask）。
+func (s *AgentService) WaitTask(ctx context.Context, taskID int64) (*Task, error) {
+	if s == nil || s.tasks == nil {
+		return nil, fmt.Errorf("task repository is not configured")
+	}
+	if s.bus == nil {
+		return nil, fmt.Errorf("event bus is not configured")
+	}
+
+	done := make(chan *Task, 1)
+	unsub := s.bus.Subscribe(func(_ context.Context, event AgentEvent) error {
+		if event.TaskID != taskID {
+			return nil
+		}
+		switch event.Type {
+		case EventTaskCompleted, EventTaskFailed, EventTaskCanceled:
+			select {
+			case done <- taskFromEventPayload(event.Payload):
+			default:
+			}
+		}
+		return nil
+	})
+	defer unsub()
+
+	// 先订阅再查当前状态：任务可能已经结束，或在订阅后、查库前结束。
+	current, err := s.tasks.Get(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if current != nil && isTerminalTaskStatus(current.Status) {
+		return current, nil
+	}
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case task := <-done:
+		if task != nil {
+			return task, nil
+		}
+		return s.tasks.Get(context.WithoutCancel(ctx), taskID)
+	}
+}
+
+// taskFromEventPayload 从终态事件载荷中取出任务快照；类型不符时返回 nil。
+func taskFromEventPayload(payload any) *Task {
+	switch task := payload.(type) {
+	case *Task:
+		return task
+	case Task:
+		copied := task
+		return &copied
+	default:
+		return nil
+	}
+}
+
 // GetTasksByIDs 按 ID 批量查询任务。
 //
 // 供会话列表批量回填 CurrentTaskID 对应的任务状态，避免逐条查询的 N+1。

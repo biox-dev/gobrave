@@ -198,40 +198,21 @@ func (a *customAgent) profileTools(ctx context.Context, req agenttypes.Request, 
 // 通过构造注入（builtin.Deps / coder.Deps），这里不再逐项注入 ctx。
 func (a *customAgent) toolContext(req agenttypes.Request, rt agentinterfaces.Runtime) func(context.Context) context.Context {
 	rc := agentruntime.ToolRuntimeContextFromRequest(req)
-	facts := agentruntime.FactsOf(rt)
 	return func(ctx context.Context) context.Context {
 		ctx = agentruntime.WithToolPermission(ctx, rt)
 		ctx = agentruntime.WithToolFacts(ctx, rt)
 		// Runtime 本身也注入 ctx：注册表级工具（ask_user / agent）在执行期靠它阻塞交互。
 		ctx = agentruntime.WithToolRuntime(ctx, rt)
 		ctx = agentruntime.WithToolRuntimeContext(ctx, rc)
-		// 子 Agent 工具（agent）需要请求级的 LLM 客户端工厂与溯源信息（模型 / 厂商）。
+		// 子 Agent 工具（agent）复用父请求生效的模型 / 厂商 / 推理强度：
+		// 子 Agent 通过 ChatService 创建独立会话轮次，运行时按内置子 Agent Profile
+		// 解析系统提示词与只读工具，但 Model / Provider 仍沿用这里的取值。
 		ctx = builtin.WithSubAgentOptions(ctx, builtin.SubAgentOptions{
-			NewClient: a.subAgentClientFactory(req, facts),
-			Provider:  strings.TrimSpace(req.Provider),
-			Model:     strings.TrimSpace(req.ModelID),
+			Provider:        strings.TrimSpace(req.Provider),
+			Model:           strings.TrimSpace(req.ModelID),
+			ReasoningEffort: strings.TrimSpace(req.ReasoningEffort),
 		})
 		return ctx
-	}
-}
-
-// subAgentClientFactory 返回子 Agent 的 LLM 客户端工厂：沿用父请求的模型 / 厂商配置，
-// 只把系统提示词换成子 Agent 专用的 builtin.TaskAgentSystemPrompt。
-func (a *customAgent) subAgentClientFactory(req agenttypes.Request, facts agenttypes.TaskFacts) func(context.Context) (provider.Client, error) {
-	return func(ctx context.Context) (provider.Client, error) {
-		subReq := req
-		subReq.SystemPrompt = builtin.TaskAgentSystemPrompt
-		llmOpts, err := a.llmOptions(ctx, subReq, facts)
-		if err != nil {
-			logger.Errorf(ctx, "custom provider: sub-agent llm options failed (model=%s session=%d): %v", subReq.ModelID, facts.SessionID, err)
-			return nil, err
-		}
-		client, err := provider.New(llmOpts)
-		if err != nil {
-			logger.Errorf(ctx, "custom provider: sub-agent client creation failed (model=%s session=%d): %v", subReq.ModelID, facts.SessionID, err)
-			return nil, err
-		}
-		return client, nil
 	}
 }
 

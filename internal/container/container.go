@@ -248,9 +248,10 @@ type agentToolDeps struct {
 	Profiles *agentservice.ProfileManager
 	Files    agentinterfaces.HistoryService
 	LSP      *lspmanager.Manager
-	// Sessions / Messages 供注册表级 agent 工具（子 Agent）落库自己的会话。
+	// Sessions 供注册表级工具更新当前会话（update_session / get_session 等）。
 	Sessions agentinterfaces.SessionService
-	Messages agentinterfaces.MessageService
+	// SubAgentTurns 子 Agent 工具的会话轮次执行器（延迟绑定 ChatService，避免构造环）。
+	SubAgentTurns *agentservice.SubAgentTurnRunner
 	// Plan agent 计划读写（create / list / get / update / delete_plan）。
 	Plan agentinterfaces.PlanService
 }
@@ -328,8 +329,10 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		// Profile 写能力：修改当前 Profile 的系统提示词（update_profile_prompt）。
 		// 同时告知 Writer 启动时是否会覆盖内置提示词，使其能提醒用户「本次修改会在重启后被覆盖」。
 		ProfilePromptWriter: profilePromptWriter(in),
-		// 子 Agent 工具的进程级依赖：会话 / 消息服务在容器里装配成 builtin.SubAgentSessionStore。
-		SubAgentSessions: agentservice.NewSubAgentSessionStore(in.Sessions, in.Messages),
+		// 子 Agent 工具复用 ChatService 的会话轮次链路（CreateTurn + StartTurn），
+		// 由容器延迟绑定 ChatService，避免 工具注册表 → ChatService → AgentService →
+		// Provider → 工具注册表 的构造环。
+		SubAgentRuns: in.SubAgentTurns,
 	}
 	for _, t := range builtin.All(builtinDeps) {
 		tools.Register(t)
@@ -695,6 +698,8 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	// 长期记忆写回器：把「保存一条用户记忆」能力暴露给内置工具 save_memory，
 	// 使模型可把「遇到的可复现错误 / 注意事项」写入记忆，后续轮次随背景注入避免重复踩坑。
 	must(container.Provide(newMemorySaver))
+	// 子 Agent 轮次执行器：先以未绑定状态提供，容器启动时再绑定 ChatService。
+	must(container.Provide(agentservice.NewSubAgentTurnRunner))
 	// 工具注册表：进程内单例。buildAgentTools 构造注册表并注册全部工具，同一份
 	// 实例同时交给 Agent Client（Provider 暴露给模型）与工具目录接口
 	//（/agent/tool/*），保证两边口径一致。
@@ -1101,10 +1106,13 @@ func BuildContainer(container *dig.Container, cfg *config.Config) *dig.Container
 	}))
 
 	// Startup agent task recovery：重启后重建运行态（见 design.md 第 6 / 19 节）。
-	// 先确保 ChatService 已构造：它在构造函数里注册任务终态回调（会话轮次收尾）。
-	// dig 是懒加载的，若不显式 Invoke，Recover 先把 running 任务置为 failed 时
-	// onTaskFinished 尚未注册，会话 CurrentTaskID / 错误消息就不会被清理。
-	must(container.Invoke(func(_ *agentservice.ChatService) {}))
+	// 先确保 ChatService 已构造：它在构造函数里注册任务终态回调（会话轮次收尾），
+	// 同时绑定到子 Agent 轮次执行器。dig 是懒加载的，若不显式 Invoke，Recover 先把
+	// running 任务置为 failed 时 onTaskFinished 尚未注册，会话 CurrentTaskID /
+	// 错误消息就不会被清理。
+	must(container.Invoke(func(runner *agentservice.SubAgentTurnRunner, chat *agentservice.ChatService) {
+		runner.BindChatService(chat)
+	}))
 	// Agent 实时事件流：全局只订阅一次 EventBus，按会话订阅关系路由到 WS
 	// （页面通过 /agent/session/subscribe 登记会话）。
 	// 必须在 Recover 之前注册：Recover 可能立即自动续跑任务并产生事件。
