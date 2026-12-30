@@ -66,7 +66,7 @@ func GetPersistentShell(sessionID int64, workingDir string) *PersistentShell {
 
 // ClosePersistentShell 关闭 sessionID 对应的 shell（会话结束后调用）。
 //
-// TODO: 子 Agent 复用父 Agent 的 SessionID（见 native.NewAgentTool 的 ParentSessionID），
+// TODO: 子 Agent 复用父 Agent 的 SessionID（见 tool/builtin agent 工具的 TaskFacts.SessionID），
 // 因此父请求结束时直接关闭会打断子 Agent 正在执行的命令。待实现：按会话统计活跃执行数，
 // 归零时才真正 kill（OnStart +1 / OnFinish -1），子 Agent 复用同会话时计数不会归零。
 func ClosePersistentShell(sessionID int64) {

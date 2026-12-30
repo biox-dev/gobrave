@@ -11,6 +11,7 @@ import (
 	"github.com/biox-dev/gobrave/internal/agent/native"
 	agentruntime "github.com/biox-dev/gobrave/internal/agent/runtime"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
+	"github.com/biox-dev/gobrave/internal/agent/tool/builtin"
 	"github.com/biox-dev/gobrave/internal/agent/tool/coder/hostshell"
 	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 	agentinterfaces "github.com/biox-dev/gobrave/internal/agent/types/interface"
@@ -205,7 +206,7 @@ func (a *customAgent) toolContext(req agenttypes.Request, rt agentinterfaces.Run
 		ctx = agentruntime.WithToolRuntime(ctx, rt)
 		ctx = agentruntime.WithToolRuntimeContext(ctx, rc)
 		// 子 Agent 工具（agent）需要请求级的 LLM 客户端工厂与溯源信息（模型 / 厂商）。
-		ctx = native.WithSubAgentOptions(ctx, native.SubAgentOptions{
+		ctx = builtin.WithSubAgentOptions(ctx, builtin.SubAgentOptions{
 			NewClient: a.subAgentClientFactory(req, facts),
 			Provider:  strings.TrimSpace(req.Provider),
 			Model:     strings.TrimSpace(req.ModelID),
@@ -215,11 +216,11 @@ func (a *customAgent) toolContext(req agenttypes.Request, rt agentinterfaces.Run
 }
 
 // subAgentClientFactory 返回子 Agent 的 LLM 客户端工厂：沿用父请求的模型 / 厂商配置，
-// 只把系统提示词换成子 Agent 专用的 TaskAgentSystemPrompt。
+// 只把系统提示词换成子 Agent 专用的 builtin.TaskAgentSystemPrompt。
 func (a *customAgent) subAgentClientFactory(req agenttypes.Request, facts agenttypes.TaskFacts) func(context.Context) (provider.Client, error) {
 	return func(ctx context.Context) (provider.Client, error) {
 		subReq := req
-		subReq.SystemPrompt = native.TaskAgentSystemPrompt
+		subReq.SystemPrompt = builtin.TaskAgentSystemPrompt
 		llmOpts, err := a.llmOptions(ctx, subReq, facts)
 		if err != nil {
 			logger.Errorf(ctx, "custom provider: sub-agent llm options failed (model=%s session=%d): %v", subReq.ModelID, facts.SessionID, err)

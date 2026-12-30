@@ -1,4 +1,4 @@
-package native
+package builtin
 
 import (
 	"context"
@@ -10,9 +10,41 @@ import (
 	"time"
 
 	"github.com/biox-dev/gobrave/internal/agent/llm/provider"
+	"github.com/biox-dev/gobrave/internal/agent/native"
+	agentruntime "github.com/biox-dev/gobrave/internal/agent/runtime"
 	"github.com/biox-dev/gobrave/internal/agent/tool"
 	agenttypes "github.com/biox-dev/gobrave/internal/agent/types"
 )
+
+// stubTaskRuntime 是测试用的最小父 Runtime：丢弃事件，权限一律拒绝、无法提问。
+type stubTaskRuntime struct{}
+
+func (stubTaskRuntime) Facts() agenttypes.TaskFacts { return agenttypes.TaskFacts{} }
+
+func (stubTaskRuntime) Emit(context.Context, agenttypes.StreamEvent) error { return nil }
+
+func (stubTaskRuntime) RequestPermission(context.Context, agenttypes.Operation) (agenttypes.PermissionDecision, error) {
+	return agenttypes.DecisionDeny, agentruntime.ErrNoPermissionResolver
+}
+
+func (stubTaskRuntime) WaitPermission(context.Context, int64) (agenttypes.PermissionDecision, error) {
+	return agenttypes.DecisionDeny, agentruntime.ErrNoPermissionResolver
+}
+
+func (stubTaskRuntime) AskUser(context.Context, agenttypes.AskUserInput) (agenttypes.AskUserAnswer, error) {
+	return agenttypes.AskUserAnswer{}, agenttypes.ErrNoUserInputResolver
+}
+
+// subAgentCtx 组装 agent 工具执行所需的请求级依赖：LLM 客户端工厂 + 父 Runtime。
+func subAgentCtx(t *testing.T, newClient func(context.Context) (provider.Client, error)) context.Context {
+	t.Helper()
+	ctx := WithSubAgentOptions(context.Background(), SubAgentOptions{
+		NewClient: newClient,
+		Provider:  "custom",
+		Model:     "test-model",
+	})
+	return agentruntime.WithToolRuntime(ctx, stubTaskRuntime{})
+}
 
 // fakeClient 是 provider.Client 的测试实现：按预置响应逐轮返回 complete 事件。
 type fakeClient struct {
@@ -50,21 +82,19 @@ func (s stubTool) Definition() tool.Definition {
 
 func (s stubTool) Execute(context.Context, json.RawMessage) (any, error) { return "stub", nil }
 
-func TestNewAgentToolRunsNestedAgent(t *testing.T) {
+func TestAgentToolRunsNestedAgent(t *testing.T) {
 	client := &fakeClient{responses: []*provider.Response{{Content: "found config in internal/config"}}}
 	created := 0
 
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			created++
-			return client, nil
-		},
-		Tools:        tool.NewRegistryWith(stubTool{name: "probe"}),
-		SystemPrompt: "test task prompt",
-		SessionStore: &fakeSubAgentStore{},
+	agentTool := AgentTool(Deps{
+		SubAgentSessions: &fakeSubAgentStore{},
+		SubAgentTools:    tool.NewRegistryWith(stubTool{name: "probe"}),
 	})
 
-	out, err := agentTool.Execute(context.Background(), json.RawMessage(`{"prompt":"where is config?"}`))
+	out, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		created++
+		return client, nil
+	}), json.RawMessage(`{"prompt":"where is config?"}`))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -88,14 +118,12 @@ func TestNewAgentToolRunsNestedAgent(t *testing.T) {
 
 func TestAgentToolRequiresPrompt(t *testing.T) {
 	called := false
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
+	agentTool := AgentTool(Deps{})
+	for _, args := range []string{`{}`, `{"prompt":"   "}`} {
+		if _, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
 			called = true
 			return &fakeClient{}, nil
-		},
-	})
-	for _, args := range []string{`{}`, `{"prompt":"   "}`} {
-		if _, err := agentTool.Execute(context.Background(), json.RawMessage(args)); err == nil {
+		}), json.RawMessage(args)); err == nil {
 			t.Fatalf("Execute(%s) expected error", args)
 		}
 	}
@@ -105,13 +133,10 @@ func TestAgentToolRequiresPrompt(t *testing.T) {
 }
 
 func TestAgentToolRejectsEmptyResponse(t *testing.T) {
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &fakeClient{responses: []*provider.Response{{Content: "   "}}}, nil
-		},
-		SessionStore: &fakeSubAgentStore{},
-	})
-	if _, err := agentTool.Execute(context.Background(), json.RawMessage(`{"prompt":"hi"}`)); err == nil {
+	agentTool := AgentTool(Deps{SubAgentSessions: &fakeSubAgentStore{}})
+	if _, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &fakeClient{responses: []*provider.Response{{Content: "   "}}}, nil
+	}), json.RawMessage(`{"prompt":"hi"}`)); err == nil {
 		t.Fatal("expected error for empty nested response")
 	}
 }
@@ -126,7 +151,7 @@ func TestTaskAgentToolsAreReadOnly(t *testing.T) {
 			t.Fatalf("TaskAgentTools() missing %q: %v", want, names)
 		}
 	}
-	for _, forbidden := range []string{"bash", "edit", "write", "patch", AgentToolName} {
+	for _, forbidden := range []string{"bash", "edit", "write", "patch", native.AgentToolName} {
 		if names[forbidden] {
 			t.Fatalf("TaskAgentTools() must not expose %q", forbidden)
 		}
@@ -205,14 +230,11 @@ func TestAgentToolRunsBatchConcurrently(t *testing.T) {
 	watchdog := time.AfterFunc(2*time.Second, closeRelease)
 	defer watchdog.Stop()
 
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &barrierClient{probe: probe, started: &started, release: release}, nil
-		},
-		SessionStore: &fakeSubAgentStore{},
-	})
+	agentTool := AgentTool(Deps{SubAgentSessions: &fakeSubAgentStore{}})
 
-	out, err := agentTool.Execute(context.Background(), json.RawMessage(
+	out, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &barrierClient{probe: probe, started: &started, release: release}, nil
+	}), json.RawMessage(
 		`{"prompts":[{"name":"alpha","prompt":"task alpha"},{"name":"beta","prompt":"task beta"}]}`))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
@@ -253,14 +275,11 @@ func (c *promptErrorClient) Stream(_ context.Context, messages []provider.Messag
 }
 
 func TestAgentToolBatchKeepsGoingAfterFailure(t *testing.T) {
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &promptErrorClient{failOn: "b"}, nil
-		},
-		SessionStore: &fakeSubAgentStore{},
-	})
+	agentTool := AgentTool(Deps{SubAgentSessions: &fakeSubAgentStore{}})
 
-	out, err := agentTool.Execute(context.Background(), json.RawMessage(
+	out, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &promptErrorClient{failOn: "b"}, nil
+	}), json.RawMessage(
 		`{"prompts":[{"name":"good","prompt":"a"},{"name":"bad","prompt":"b"}],"max_concurrency":2}`))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
@@ -275,13 +294,11 @@ func TestAgentToolBatchKeepsGoingAfterFailure(t *testing.T) {
 }
 
 func TestAgentToolRejectsPromptAndPromptsTogether(t *testing.T) {
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			t.Fatal("NewClient must not be called for invalid params")
-			return nil, nil
-		},
-	})
-	_, err := agentTool.Execute(context.Background(), json.RawMessage(
+	agentTool := AgentTool(Deps{})
+	_, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		t.Fatal("NewClient must not be called for invalid params")
+		return nil, nil
+	}), json.RawMessage(
 		`{"prompt":"a","prompts":[{"prompt":"b"}]}`))
 	if err == nil {
 		t.Fatal("expected error when both prompt and prompts are provided")
@@ -335,8 +352,8 @@ func (s *fakeSubAgentStore) AppendUserMessage(_ context.Context, sessionID, _ in
 
 // AppendEvent 内联最小投影：测试只关心事件类型对应的消息 kind。
 //
-// 不直接复用 service.ProjectTimelineEvent：agent 工具迁入 tool/builtin 后，
-// native 的测试导入 service 会构成 service → builtin → native 的测试导入环。
+// 不直接复用 service.ProjectTimelineEvent：本测试在 builtin 包内，导入 service 会构成
+// service → builtin 的测试导入环。
 func (s *fakeSubAgentStore) AppendEvent(_ context.Context, sessionID, _ int64, event agenttypes.StreamEvent) error {
 	switch event.Type {
 	case agenttypes.StreamEventReasoning:
@@ -364,16 +381,11 @@ func (s *fakeSubAgentStore) add(sessionID int64, role, kind, content string) err
 
 func TestAgentToolPersistsChildSessionAndMessages(t *testing.T) {
 	store := &fakeSubAgentStore{}
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &eventClient{content: "结论：工具在 registry.go 注册"}, nil
-		},
-		SessionStore: store,
-		Provider:     "custom",
-		Model:        "test-model",
-	})
+	agentTool := AgentTool(Deps{SubAgentSessions: store})
 
-	ctx := tool.WithTaskFacts(context.Background(), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
+	ctx := tool.WithTaskFacts(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &eventClient{content: "结论：工具在 registry.go 注册"}, nil
+	}), agenttypes.TaskFacts{SessionID: 42, UserID: 7})
 	out, err := agentTool.Execute(ctx, json.RawMessage(`{"prompt":"查工具注册位置"}`))
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
@@ -409,14 +421,11 @@ func TestAgentToolPersistsChildSessionAndMessages(t *testing.T) {
 
 func TestAgentToolCreatesStandaloneSessionWithoutParentSession(t *testing.T) {
 	store := &fakeSubAgentStore{}
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &fakeClient{responses: []*provider.Response{{Content: "ok"}}}, nil
-		},
-		SessionStore: store,
-	})
+	agentTool := AgentTool(Deps{SubAgentSessions: store})
 
-	if _, err := agentTool.Execute(context.Background(), json.RawMessage(`{"prompt":"hi"}`)); err != nil {
+	if _, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &fakeClient{responses: []*provider.Response{{Content: "ok"}}}, nil
+	}), json.RawMessage(`{"prompt":"hi"}`)); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
@@ -438,13 +447,11 @@ func TestAgentToolCreatesStandaloneSessionWithoutParentSession(t *testing.T) {
 }
 
 func TestAgentToolRequiresSessionStore(t *testing.T) {
-	agentTool := NewAgentTool(AgentToolConfig{
-		NewClient: func(context.Context) (provider.Client, error) {
-			return &fakeClient{responses: []*provider.Response{{Content: "ok"}}}, nil
-		},
-	})
+	agentTool := AgentTool(Deps{})
 
-	if _, err := agentTool.Execute(context.Background(), json.RawMessage(`{"prompt":"hi"}`)); err == nil {
+	if _, err := agentTool.Execute(subAgentCtx(t, func(context.Context) (provider.Client, error) {
+		return &fakeClient{responses: []*provider.Response{{Content: "ok"}}}, nil
+	}), json.RawMessage(`{"prompt":"hi"}`)); err == nil {
 		t.Fatalf("Execute() error = nil, want session store error")
 	}
 }

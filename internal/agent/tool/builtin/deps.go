@@ -1,8 +1,8 @@
 package builtin
 
 import (
-	"github.com/biox-dev/gobrave/internal/agent/native"
 	"github.com/biox-dev/gobrave/internal/agent/runtimecontext"
+	"github.com/biox-dev/gobrave/internal/agent/tool"
 )
 
 // Deps 是内置工具集的进程级静态依赖。
@@ -102,11 +102,15 @@ type Deps struct {
 	// ProfilePromptWriter 修改当前 Profile 系统提示词的能力（update_profile_prompt）。
 	ProfilePromptWriter runtimecontext.ProfilePromptWriter
 
-	// SubAgentSessions 子 Agent 的会话 / 消息落库（agent 工具使用）。
+	// SubAgentSessions 子 Agent 的会话 / 消息落库端口（agent 工具使用）。
 	//
-	// 进程级服务（会话 + 消息服务）由 container 装配成该端口；agent 工具的其余
-	// 请求级依赖（LLM 客户端工厂 / Runtime）在执行期从工具 ctx 读取。
-	SubAgentSessions native.SubAgentSessionStore
+	// 进程级服务（会话 + 消息服务）由 container 装配成该端口
+	// （见 application/service.NewSubAgentSessionStore）；agent 工具的其余请求级依赖
+	// （LLM 客户端工厂 / Runtime）在执行期从工具 ctx 读取。
+	SubAgentSessions SubAgentSessionStore
+	// SubAgentTools 覆盖子 Agent 的工具集合（agent 工具使用）；为 nil 时使用
+	// TaskAgentTools()（只读集合）。生产装配不注入，仅供测试替换。
+	SubAgentTools *tool.Registry
 }
 
 // analysisUpdater 返回「更新分析运行」能力。

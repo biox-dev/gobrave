@@ -183,6 +183,12 @@ func (c *Config) streamOnce(ctx context.Context, history []provider.Message, too
 	return nil, thinking.String(), err
 }
 
+// AgentToolName 是子 Agent 工具名（与 opencode 的 AgentToolName 保持一致）。
+//
+// 原生执行循环用它识别 agent 调用（同轮 agent 调用并发执行，见 executeTools）；
+// 工具定义与实现见 tool/builtin.AgentTool。
+const AgentToolName = "agent"
+
 // maxConcurrentAgentCalls 限制同一轮内并发执行的子 Agent 调用数。
 //
 // 只对 agent 工具生效：子 Agent 彼此独立且只读；其它工具仍顺序执行，避免同一文件上的

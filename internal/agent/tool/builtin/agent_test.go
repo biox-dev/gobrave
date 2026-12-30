@@ -25,7 +25,7 @@ func TestAgentToolDefinition(t *testing.T) {
 
 func TestAgentToolRequiresContextDependencies(t *testing.T) {
 	exec := tool.NewExecutor(tool.NewRegistryWith(AgentTool(Deps{})))
-	args, err := json.Marshal(native.AgentParams{Prompt: "find the logger"})
+	args, err := json.Marshal(AgentParams{Prompt: "find the logger"})
 	if err != nil {
 		t.Fatalf("marshal input: %v", err)
 	}

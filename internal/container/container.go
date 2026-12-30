@@ -328,8 +328,8 @@ func buildAgentTools(in agentToolDeps) *tool.Registry {
 		// Profile 写能力：修改当前 Profile 的系统提示词（update_profile_prompt）。
 		// 同时告知 Writer 启动时是否会覆盖内置提示词，使其能提醒用户「本次修改会在重启后被覆盖」。
 		ProfilePromptWriter: profilePromptWriter(in),
-		// 子 Agent 工具的进程级依赖：会话 / 消息服务在容器里装配成 native.SubAgentSessionStore。
-		SubAgentSessions: agentproviders.NewSubAgentSessionStore(in.Sessions, in.Messages),
+		// 子 Agent 工具的进程级依赖：会话 / 消息服务在容器里装配成 builtin.SubAgentSessionStore。
+		SubAgentSessions: agentservice.NewSubAgentSessionStore(in.Sessions, in.Messages),
 	}
 	for _, t := range builtin.All(builtinDeps) {
 		tools.Register(t)

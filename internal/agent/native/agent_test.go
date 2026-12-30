@@ -32,6 +32,35 @@ func (testRuntime) AskUser(context.Context, agenttypes.AskUserInput) (agenttypes
 	return agenttypes.AskUserAnswer{}, agenttypes.ErrNoUserInputResolver
 }
 
+// concurrencyProbe 记录并发峰值，用于证明多个 agent 工具调用确实同时在跑
+// （原 agent_tool_test.go 的测试助手，随测试拆分保留在本文件）。
+type concurrencyProbe struct {
+	mu      sync.Mutex
+	current int
+	max     int
+}
+
+func (p *concurrencyProbe) enter() {
+	p.mu.Lock()
+	p.current++
+	if p.current > p.max {
+		p.max = p.current
+	}
+	p.mu.Unlock()
+}
+
+func (p *concurrencyProbe) leave() {
+	p.mu.Lock()
+	p.current--
+	p.mu.Unlock()
+}
+
+func (p *concurrencyProbe) peak() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.max
+}
+
 // blockingAgentTool 是名为 agent 的测试工具：进入即登记并发，阻塞到 release 后返回。
 type blockingAgentTool struct {
 	probe   *concurrencyProbe
