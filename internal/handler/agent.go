@@ -1163,6 +1163,9 @@ func (h *AgentHandler) PageTasks(c *gin.Context) {
 // 发起人用户名模糊搜索），因此这里不再单独声明。
 type sessionPageRequest struct {
 	types.Pagination
+	// ParentSessionID 非空时只返回该会话派生的子会话（子 Agent）：会话结果面板的
+	// 「子智能体」分区复用会话列表时传入；为空表示项目下的顶层会话。
+	ParentSessionID string `json:"parent_session_id"`
 }
 
 // sessionGetQuery 是获取会话详情的查询参数。
@@ -1176,8 +1179,9 @@ type sessionGetQuery struct {
 }
 
 // PageSessions godoc
-// @Summary      分页查询当前项目下的所有会话
-// @Description  返回当前激活项目下的所有会话（不限定发起人），带 username；按 updated_at 倒序，支持 keyword 标题/用户名搜索
+// @Summary      分页查询当前项目下的会话
+// @Description  默认返回当前激活项目下的顶层会话（不限定发起人），带 username；按 updated_at 倒序，
+// @Description  支持 keyword 标题/用户名搜索；传 parent_session_id 时只返回该会话派生的子会话（子 Agent）
 // @Tags         Agent
 // @Accept       json
 // @Produce      json
@@ -1199,13 +1203,25 @@ func (h *AgentHandler) PageSessions(c *gin.Context) {
 		return
 	}
 
+	parentSessionID, err := parseOptionalAgentID(req.ParentSessionID)
+	if err != nil {
+		c.Error(errors.NewValidationError("invalid parent_session_id").WithDetails(err.Error()))
+		return
+	}
+
 	projectID, err := h.activeProjectID(c.Request.Context(), userID)
 	if err != nil {
 		handleAgentError(c, err, "failed to resolve active project")
 		return
 	}
 
-	sessions, total, err := h.chat.ListSessions(c.Request.Context(), projectID, req.GetKeyword(), req.Offset(), req.Limit())
+	sessions, total, err := h.chat.ListSessions(c.Request.Context(), agenttypes.SessionListParams{
+		ProjectID:       projectID,
+		ParentSessionID: parentSessionID,
+		Keyword:         req.GetKeyword(),
+		Offset:          req.Offset(),
+		Limit:           req.Limit(),
+	})
 	if err != nil {
 		handleAgentError(c, err, "failed to page sessions")
 		return

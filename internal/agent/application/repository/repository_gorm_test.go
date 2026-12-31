@@ -432,6 +432,24 @@ func TestGormSessionAndMessageStores(t *testing.T) {
 		t.Fatalf("List user-1: total=%d len=%d err=%v", total, len(page), err)
 	}
 
+	// List 按 parent_session_id 过滤：返回该父会话的子会话，但标题生成会话是内部实现，不进入列表。
+	subAgents, subTotal, err := sessions.List(ctx, agenttypes.SessionListParams{ParentSessionID: sess.ID, Offset: 0, Limit: 10})
+	if err != nil || subTotal != int64(len(subAgents)) {
+		t.Fatalf("List children: total=%d len=%d err=%v", subTotal, len(subAgents), err)
+	}
+	seenChildAgent := false
+	for _, sub := range subAgents {
+		if sub.ID == titleSess.ID {
+			t.Fatalf("List children should exclude title session: %+v", sub)
+		}
+		if sub.ID == childSess.ID {
+			seenChildAgent = true
+		}
+	}
+	if !seenChildAgent {
+		t.Fatalf("List children missing sub agent session %d", childSess.ID)
+	}
+
 	// 关联数据：任务 / 权限 / 提问 / 会话资源关联 / 记忆 / 文件历史（含子会话消息）。
 	task := agenttypes.NewTask(agenttypes.Request{Provider: agenttypes.ProviderMock}, agenttypes.TaskFacts{SessionID: sess.ID})
 	if err := db.Create(task).Error; err != nil {

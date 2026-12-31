@@ -468,20 +468,16 @@ func sessionTitleFromMessage(message string) string {
 	return ""
 }
 
-// ListSessions 分页查询指定项目下的所有会话（不限定发起人）。
+// ListSessions 分页查询会话列表（不限定发起人）。
 //
-// 会话按项目隔离：projectID 由调用方（HTTP 层）按用户当前激活项目提供，
+// 默认返回顶层会话；params.ParentSessionID > 0 时只返回该会话派生的子会话
+// （子 Agent），供会话结果面板的「子智能体」分区复用会话列表。
+// 会话按项目隔离：ProjectID 由调用方（HTTP 层）按用户当前激活项目提供，
 // 因此同一项目内不同用户发起的会话都会返回（带 username）。
 // keyword 会同时匹配会话标题与发起人用户名，结果按 updated_at 倒序。
-func (s *ChatService) ListSessions(ctx context.Context, projectID int64, keyword string, offset, limit int) ([]Session, int64, error) {
-	if projectID <= 0 {
+func (s *ChatService) ListSessions(ctx context.Context, params SessionListParams) ([]Session, int64, error) {
+	if params.ProjectID <= 0 {
 		return nil, 0, fmt.Errorf("project id is required to list sessions")
-	}
-	params := SessionListParams{
-		ProjectID: projectID,
-		Keyword:   keyword,
-		Offset:    offset,
-		Limit:     limit,
 	}
 	sessions, total, err := s.sessions.List(ctx, params)
 	if err != nil {

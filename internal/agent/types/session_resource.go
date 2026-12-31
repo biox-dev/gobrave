@@ -31,7 +31,7 @@ const (
 	//
 	// 与脚本 / 工作流不同，子 Agent 是会话内部的执行单元（agent_sessions 表里
 	// parent_session_id 指向本会话的子会话）；把它记进 Resources 是为了让会话
-	// 结果面板展示「子 Agent」分区，列表由 /agent/session/children 按需返回。
+	// 结果面板展示「子智能体」分区，列表由会话列表接口按 parent_session_id 过滤返回。
 	SessionResourceTypeAgent SessionResourceType = "agent"
 )
 

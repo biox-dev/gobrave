@@ -511,9 +511,17 @@ func (r *gormSessionStore) copyLatestFiles(ctx context.Context, sourceID, target
 }
 
 func (r *gormSessionStore) List(ctx context.Context, params agent.SessionListParams) ([]*agent.Session, int64, error) {
-	// 会话列表只展示顶层会话：子 Agent / 标题生成等子会话通过 parent_session_id 关联，
-	// 不属于会话列表（需要时按父会话单独查询）。
-	q := r.db.WithContext(ctx).Model(&agent.Session{}).Where("parent_session_id = 0")
+	q := r.db.WithContext(ctx).Model(&agent.Session{})
+	if params.ParentSessionID > 0 {
+		// 子会话视图（子 Agent 列表）：只返回该父会话派生的子会话；
+		// 标题生成会话是内部实现细节，不进入列表。
+		q = q.Where("parent_session_id = ?", params.ParentSessionID).
+			Where("agent_sessions.title <> ?", agent.TitleSessionTitle)
+	} else {
+		// 会话列表只展示顶层会话：子 Agent / 标题生成等子会话通过 parent_session_id 关联，
+		// 不属于会话列表（需要时按父会话单独查询）。
+		q = q.Where("parent_session_id = 0")
+	}
 	// users 表只在真实库中存在；单测等精简库里没有 users，跳过 join 与用户名回填。
 	hasUsers := r.db.Migrator().HasTable("users")
 	if hasUsers {

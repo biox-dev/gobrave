@@ -106,7 +106,7 @@ func TestListSessionsBackfillsActiveTaskStatus(t *testing.T) {
 		t.Fatalf("update task: %v", err)
 	}
 
-	list, total, err := chat.ListSessions(ctx, sess.ProjectID, "", 0, 10)
+	list, total, err := chat.ListSessions(ctx, agenttypes.SessionListParams{ProjectID: sess.ProjectID, Limit: 10})
 	if err != nil {
 		t.Fatalf("ListSessions: %v", err)
 	}

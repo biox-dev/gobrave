@@ -173,6 +173,9 @@ type SessionListParams struct {
 	UserID int64 // 0 表示全部用户
 	// ProjectID 限定只返回该项目的会话；0 表示不按项目过滤。
 	ProjectID int64
+	// ParentSessionID 非 0 时只返回该会话派生的子会话（子 Agent）；
+	// 0 表示只返回顶层会话（子会话不进入会话列表）。
+	ParentSessionID int64
 	// Keyword 按会话标题 / 发起人用户名模糊搜索（空表示不过滤）。
 	Keyword string
 	Offset  int
