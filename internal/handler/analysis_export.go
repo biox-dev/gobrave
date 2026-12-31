@@ -8,6 +8,7 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,6 +197,133 @@ func (h *AnalysisHandler) ExportAnalysisNodesZip(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "no-store")
 	logger.Infof(ctx, "exported %d analysis node(s) to %s", len(nodes), exportRoot)
+	c.File(zipPath)
+}
+
+// ExportAnalysisNodeZip 是 POST /analysis/node/:analysisNodeId/export-zip 的处理函数。
+//
+// 只接收单个分析节点 ID，把该节点 OutputDirectory 下的内容拷贝到
+// <projectDir>/export/<节点名_当前时间>/，再打包成 zip 以附件形式返回。
+func (h *AnalysisHandler) ExportAnalysisNodeZip(c *gin.Context) {
+	if _, ok := getCurrentUserID(c); !ok {
+		return
+	}
+
+	rawNodeID := strings.TrimSpace(c.Param("analysisNodeId"))
+	if rawNodeID == "" {
+		c.Error(appErrors.NewValidationError("analysisNodeId is required"))
+		return
+	}
+	nodeID, err := strconv.ParseInt(rawNodeID, 10, 64)
+	if err != nil || nodeID <= 0 {
+		c.Error(appErrors.NewValidationError("analysisNodeId must be a positive integer"))
+		return
+	}
+
+	ctx := c.Request.Context()
+	node, err := h.analysisService.GetAnalysisNodeByID(ctx, nodeID)
+	if err != nil {
+		if stderrs.Is(err, gorm.ErrRecordNotFound) {
+			c.Error(appErrors.NewNotFoundError(fmt.Sprintf("analysis node %d not found", nodeID)))
+			return
+		}
+		c.Error(appErrors.NewInternalServerError("failed to get analysis node").WithDetails(err.Error()))
+		return
+	}
+
+	baseDir := strings.TrimSpace(node.BaseDir())
+	if baseDir == "" {
+		baseDir = strings.TrimSpace(h.config.Storage.BaseDir)
+	}
+	projectID := node.ProjectID
+	if projectID <= 0 && node.ScriptID > 0 {
+		if script, scriptErr := h.workflowService.GetScriptByID(ctx, node.ScriptID); scriptErr == nil {
+			projectID = script.ProjectID
+		}
+	}
+	if baseDir == "" || projectID <= 0 {
+		c.Error(appErrors.NewInternalServerError("cannot resolve project export directory"))
+		return
+	}
+
+	nodeLabel := exportNodeDisplayName(node)
+	outputDir := strings.TrimSpace(node.OutputDirectory())
+	if outputDir == "" {
+		c.Error(appErrors.NewValidationError(fmt.Sprintf("analysis node %q has no output directory", nodeLabel)))
+		return
+	}
+	info, statErr := os.Stat(outputDir)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			c.Error(appErrors.NewValidationError(fmt.Sprintf("output directory not found for analysis node %q", nodeLabel)))
+			return
+		}
+		c.Error(appErrors.NewInternalServerError("failed to access output directory").WithDetails(statErr.Error()))
+		return
+	}
+	if !info.IsDir() {
+		c.Error(appErrors.NewValidationError(fmt.Sprintf("output path is not a directory for analysis node %q", nodeLabel)))
+		return
+	}
+
+	exportBaseDir := utils.GetProjectExportDir(baseDir, projectID)
+
+	// 目录名：<nodeName>_<YYYYMMDD_HHMMSS>；同一秒内重复导出时追加序号避免互相覆盖。
+	baseName := fmt.Sprintf("%s_%s", sanitizeExportDirName(node.Name, fmt.Sprintf("node-%d", node.ID)), time.Now().Format("20060102_150405"))
+	exportDirName := baseName
+	exportRoot := ""
+	for suffix := 1; ; suffix++ {
+		candidate, pathErr := utils.SafePathUnderBase(exportBaseDir, filepath.Join(exportBaseDir, exportDirName))
+		if pathErr != nil {
+			c.Error(appErrors.NewInternalServerError("invalid export directory").WithDetails(pathErr.Error()))
+			return
+		}
+		if _, statErr := os.Stat(candidate); os.IsNotExist(statErr) {
+			exportRoot = candidate
+			break
+		} else if statErr != nil {
+			c.Error(appErrors.NewInternalServerError("failed to access export directory").WithDetails(statErr.Error()))
+			return
+		}
+		exportDirName = fmt.Sprintf("%s_%d", baseName, suffix)
+	}
+	if err := os.MkdirAll(exportRoot, 0o755); err != nil {
+		c.Error(appErrors.NewInternalServerError("failed to create export directory").WithDetails(err.Error()))
+		return
+	}
+
+	// CopyDir 把 OutputDirectory 的内容直接拷进 exportRoot（保留目录结构）。
+	if err := utils.CopyDir(outputDir, exportRoot); err != nil {
+		c.Error(appErrors.NewInternalServerError(fmt.Sprintf("failed to copy output of analysis node %q", nodeLabel)).WithDetails(err.Error()))
+		return
+	}
+
+	zipPath, err := utils.SafePathUnderBase(exportBaseDir, filepath.Join(exportBaseDir, exportDirName+".zip"))
+	if err != nil {
+		c.Error(appErrors.NewInternalServerError("invalid zip path").WithDetails(err.Error()))
+		return
+	}
+	if err := zipExportDirectory(exportRoot, zipPath); err != nil {
+		c.Error(appErrors.NewInternalServerError("failed to zip export directory").WithDetails(err.Error()))
+		return
+	}
+	// 压缩包只用于本次下载，响应结束后清理；拷贝出来的目录保留供查看。
+	defer func() {
+		if removeErr := os.Remove(zipPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			logger.Warnf(ctx, "failed to remove temporary export zip %s: %v", zipPath, removeErr)
+		}
+	}()
+
+	zipFileName := exportDirName + ".zip"
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": zipFileName})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	c.Header("Content-Type", "application/zip")
+	c.Header("Content-Disposition", disposition)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "no-store")
+	logger.Infof(ctx, "exported analysis node %d to %s", node.ID, exportRoot)
 	c.File(zipPath)
 }
 

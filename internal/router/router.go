@@ -408,6 +408,8 @@ func RegisterAnalysisRoutes(r *gin.RouterGroup, handler *handler.AnalysisHandler
 	r.POST("/script/:scriptId/run-analysis-nodes", handler.RunAnalysisNodeByScriptID)
 	// 把选中节点的 output 目录汇总拷贝到脚本目录下并打包 zip 下载。
 	r.POST("/analysis/node/export-zip", handler.ExportAnalysisNodesZip)
+	// 把单个节点的 output 目录内容拷贝到项目导出目录下并打包 zip 下载。
+	r.POST("/analysis/node/:analysisNodeId/export-zip", handler.ExportAnalysisNodeZip)
 	r.POST("/fast-api/analysis-controller", handler.SaveAnalysisController)
 	r.POST("/analysis/stop/:analysisId", handler.StopAnalysis)
 	r.POST("/analysis/node/stop/:analysisNodeId", handler.StopAnalysisNode)
