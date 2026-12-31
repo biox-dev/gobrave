@@ -56,7 +56,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		AllowOrigins:     []string{"*"},
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-API-Key", "X-Request-ID"},
-		ExposeHeaders:    []string{"Content-Length", "Access-Control-Allow-Origin"},
+		ExposeHeaders:    []string{"Content-Length", "Access-Control-Allow-Origin", "Content-Disposition"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
@@ -406,6 +406,8 @@ func RegisterAnalysisRoutes(r *gin.RouterGroup, handler *handler.AnalysisHandler
 	// WebSocket：xterm.js -> Go -> kubectl exec -it / docker exec -it
 	r.GET("/analysis/node/:analysisNodeId/terminal", handler.AnalysisNodeTerminal)
 	r.POST("/script/:scriptId/run-analysis-nodes", handler.RunAnalysisNodeByScriptID)
+	// 把选中节点的 output 目录汇总拷贝到脚本目录下并打包 zip 下载。
+	r.POST("/analysis/node/export-zip", handler.ExportAnalysisNodesZip)
 	r.POST("/fast-api/analysis-controller", handler.SaveAnalysisController)
 	r.POST("/analysis/stop/:analysisId", handler.StopAnalysis)
 	r.POST("/analysis/node/stop/:analysisNodeId", handler.StopAnalysisNode)
