@@ -70,6 +70,11 @@ func GetProjectDir(baseDir string, projectID int64) string {
 	return filepath.Join(baseDir, "data", projectDirName(projectID))
 }
 
+// GetProjectExportDir 返回项目导出目录：<base>/data/<projectID>/export。
+func GetProjectExportDir(baseDir string, projectID int64) string {
+	return filepath.Join(GetProjectDir(baseDir, projectID), "export")
+}
+
 // EnsureProjectDir 返回项目数据目录（<base>/data/<projectID>），不存在则创建。
 func EnsureProjectDir(baseDir string, projectID int64) (string, error) {
 	dir := GetProjectDir(baseDir, projectID)

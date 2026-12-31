@@ -27,7 +27,7 @@ type exportAnalysisNodesZipRequest struct {
 }
 
 // ExportAnalysisNodesZip 把一组分析节点 OutputDirectory 下的内容拷贝到
-// <script.Dir>/<scriptName_当前时间>/<nodeName>/，再把该顶层目录打包成 zip
+// <projectDir>/export/<scriptName_当前时间>/<nodeName>/，再把该顶层目录打包成 zip
 // 以附件形式返回给浏览器下载。
 func (h *AnalysisHandler) ExportAnalysisNodesZip(c *gin.Context) {
 	if _, ok := getCurrentUserID(c); !ok {
@@ -92,18 +92,26 @@ func (h *AnalysisHandler) ExportAnalysisNodesZip(c *gin.Context) {
 		c.Error(appErrors.NewInternalServerError("failed to get script").WithDetails(err.Error()))
 		return
 	}
-	scriptDir := strings.TrimSpace(script.Dir())
-	if scriptDir == "" {
-		c.Error(appErrors.NewInternalServerError("script directory is empty"))
+	baseDir := strings.TrimSpace(firstNode.BaseDir())
+	if baseDir == "" {
+		baseDir = strings.TrimSpace(h.config.Storage.BaseDir)
+	}
+	projectID := firstNode.ProjectID
+	if projectID <= 0 {
+		projectID = script.ProjectID
+	}
+	if baseDir == "" || projectID <= 0 {
+		c.Error(appErrors.NewInternalServerError("cannot resolve project export directory"))
 		return
 	}
+	exportBaseDir := utils.GetProjectExportDir(baseDir, projectID)
 
 	// 目录名：<scriptName>_<YYYYMMDD_HHMMSS>；同一秒内重复导出时追加序号避免互相覆盖。
 	baseName := fmt.Sprintf("%s_%s", sanitizeExportDirName(script.Name, "script"), time.Now().Format("20060102_150405"))
 	exportDirName := baseName
 	exportRoot := ""
 	for suffix := 1; ; suffix++ {
-		candidate, pathErr := utils.SafePathUnderBase(scriptDir, filepath.Join(scriptDir, exportDirName))
+		candidate, pathErr := utils.SafePathUnderBase(exportBaseDir, filepath.Join(exportBaseDir, exportDirName))
 		if pathErr != nil {
 			c.Error(appErrors.NewInternalServerError("invalid export directory").WithDetails(pathErr.Error()))
 			return
@@ -162,7 +170,7 @@ func (h *AnalysisHandler) ExportAnalysisNodesZip(c *gin.Context) {
 		}
 	}
 
-	zipPath, err := utils.SafePathUnderBase(scriptDir, filepath.Join(scriptDir, exportDirName+".zip"))
+	zipPath, err := utils.SafePathUnderBase(exportBaseDir, filepath.Join(exportBaseDir, exportDirName+".zip"))
 	if err != nil {
 		c.Error(appErrors.NewInternalServerError("invalid zip path").WithDetails(err.Error()))
 		return
