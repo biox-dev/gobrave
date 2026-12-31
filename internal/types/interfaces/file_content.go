@@ -2,6 +2,7 @@ package interfaces
 
 import (
 	"context"
+	"strings"
 
 	"github.com/biox-dev/gobrave/internal/types"
 )
@@ -37,7 +38,44 @@ const (
 	// FilePreviewKindTree means the path is a directory and Tree holds its
 	// (bounded) directory listing so the UI can render a file tree.
 	FilePreviewKindTree FilePreviewKind = "tree"
+	// FilePreviewKindImage means the file is an image. Content stays empty and
+	// the UI loads the bytes from the raw preview endpoint.
+	FilePreviewKindImage FilePreviewKind = "image"
+	// FilePreviewKindPDF means the file is a PDF. Content stays empty and the
+	// UI loads the bytes from the raw preview endpoint.
+	FilePreviewKindPDF FilePreviewKind = "pdf"
 )
+
+// previewMediaMimeTypes maps formats that can be previewed inline as media
+// (images and PDF) to their MIME type. The raw preview endpoint only serves
+// these formats, so HTML/SVG/scripts can never be rendered same-origin.
+var previewMediaMimeTypes = map[string]string{
+	"png":  "image/png",
+	"jpg":  "image/jpeg",
+	"jpeg": "image/jpeg",
+	"gif":  "image/gif",
+	"bmp":  "image/bmp",
+	"webp": "image/webp",
+	"avif": "image/avif",
+	"ico":  "image/x-icon",
+	"tif":  "image/tiff",
+	"tiff": "image/tiff",
+	"pdf":  "application/pdf",
+}
+
+// FilePreviewMediaForFormat reports whether format can be previewed inline as
+// media, returning the preview kind (image / pdf) and its MIME type.
+func FilePreviewMediaForFormat(format string) (FilePreviewKind, string, bool) {
+	normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(format), ".")))
+	mime, ok := previewMediaMimeTypes[normalized]
+	if !ok {
+		return "", "", false
+	}
+	if mime == "application/pdf" {
+		return FilePreviewKindPDF, mime, true
+	}
+	return FilePreviewKindImage, mime, true
+}
 
 // FileTreeNode is one entry of a directory preview tree (Kind == tree).
 type FileTreeNode struct {
@@ -69,8 +107,11 @@ type FilePreviewResult struct {
 	Kind     FilePreviewKind `json:"kind"`
 	// Delimiter is the column separator when Kind == table.
 	Delimiter string `json:"delimiter,omitempty"`
-	// Content is the preview payload. Empty for binary files.
+	// Content is the preview payload. Empty for binary files and media
+	// (image / pdf) previews.
 	Content string `json:"content,omitempty"`
+	// Mime is the content type of an inline media preview (Kind == image/pdf).
+	Mime string `json:"mime,omitempty"`
 	// Offset / LineCount / NextOffset describe the requested line/row window:
 	// Content covers [offset, offset+line_count). NextOffset is set when there
 	// is more data to read.

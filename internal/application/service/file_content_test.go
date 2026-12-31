@@ -262,3 +262,59 @@ func TestReadFileContentGBKText(t *testing.T) {
 		t.Fatalf("unexpected content: %q", res.Content)
 	}
 }
+
+// TestReadFileContentMediaKinds verifies images and PDF are reported as inline
+// media preview kinds (with MIME type and empty Content) instead of binary,
+// while other binary formats keep kind=binary.
+func TestReadFileContentMediaKinds(t *testing.T) {
+	svc := newTestFileContentService(t, map[string]string{
+		"plot.png":       "PNG-BYTES",
+		"figure.pdf":     "%PDF-1.7",
+		"no-ext-figure":  "PNG-BYTES",
+		"bundle.gz":      "GZ-BYTES",
+		"archive.tar.gz": "GZ-BYTES",
+	})
+	ctx := context.Background()
+
+	cases := []struct {
+		name  string
+		input interfaces.FileContentInput
+		kind  interfaces.FilePreviewKind
+		mime  string
+	}{
+		{"png", interfaces.FileContentInput{FilePath: "plot.png"}, interfaces.FilePreviewKindImage, "image/png"},
+		{"pdf", interfaces.FileContentInput{FilePath: "figure.pdf"}, interfaces.FilePreviewKindPDF, "application/pdf"},
+		// format 元信息（无后缀时）同样能命中媒体分支。
+		{"format override", interfaces.FileContentInput{FilePath: "no-ext-figure", Format: "png"}, interfaces.FilePreviewKindImage, "image/png"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := svc.ReadFileContent(ctx, tc.input)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if res.Kind != tc.kind {
+				t.Fatalf("kind = %q, want %q", res.Kind, tc.kind)
+			}
+			if res.Mime != tc.mime {
+				t.Fatalf("mime = %q, want %q", res.Mime, tc.mime)
+			}
+			if res.Content != "" {
+				t.Fatalf("expected empty content, got %q", res.Content)
+			}
+			if res.Message == "" {
+				t.Fatalf("expected a message for text-only consumers")
+			}
+		})
+	}
+
+	for _, name := range []string{"bundle.gz", "archive.tar.gz"} {
+		res, err := svc.ReadFileContent(ctx, interfaces.FileContentInput{FilePath: name})
+		if err != nil {
+			t.Fatalf("%s read: %v", name, err)
+		}
+		if res.Kind != interfaces.FilePreviewKindBinary {
+			t.Fatalf("%s kind = %q, want binary", name, res.Kind)
+		}
+	}
+}

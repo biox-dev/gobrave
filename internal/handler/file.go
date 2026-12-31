@@ -4,6 +4,7 @@ import (
 	stderrs "errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -190,7 +191,8 @@ const previewFileMaxLimit = 2000
 // @Summary      根据文件ID读取文件预览
 // @Description  根据 go_file 主键 ID 查找文件 path，优先用 go_file.format（为空时回退到 path 后缀）确定格式并返回可直接渲染的预览内容：
 // @Description  表格（csv/tsv，xlsx 转 TSV）返回分隔文本由前端解析，fasta/gff 等返回原始文本，
-// @Description  gz/rds 等二进制格式返回不能预览的提示；path 为目录时返回目录树（kind=tree，tree 字段）供前端渲染文件树。
+// @Description  gz/rds 等二进制格式返回不能预览的提示；path 为目录时返回目录树（kind=tree，tree 字段）供前端渲染文件树；
+// @Description  图片（png/jpg/jpeg/gif/bmp/webp/avif/ico/tif/tiff）与 pdf 返回 kind=image/pdf，原始字节由 /file/preview/raw 提供。
 // @Tags         文件
 // @Produce      json
 // @Param        id       query     integer  true   "文件主键 ID"
@@ -248,6 +250,104 @@ func (h *FileHandler) PreviewFileByFileID(c *gin.Context) {
 	result.File = file
 
 	c.JSON(http.StatusOK, result)
+}
+
+type previewFileRawQuery struct {
+	// ID is the go_file primary key (go_file.id).
+	ID int64 `form:"id" binding:"required"`
+}
+
+// PreviewFileRawByFileID godoc
+// @Summary      根据文件ID读取原始文件流（图片 / PDF 内联预览）
+// @Description  当 go_file.format 为图片（png/jpg/jpeg/gif/bmp/webp/avif/ico/tif/tiff）或 pdf 时，
+// @Description  返回带 Content-Type 与 inline Content-Disposition 的原始字节流，供前端 <img> / <iframe> 直接渲染。
+// @Description  其它格式一律拒绝，避免把 HTML/脚本等可执行内容以同源方式回传。
+// @Tags         文件
+// @Produce      application/octet-stream
+// @Param        id   query  integer  true  "文件主键 ID"
+// @Success      200  {file}  binary  "文件流（图片或 PDF）"
+// @Failure      400  {object}  appErrors.AppError
+// @Failure      401  {object}  appErrors.AppError
+// @Failure      404  {object}  appErrors.AppError
+// @Failure      500  {object}  appErrors.AppError
+// @Security     Bearer
+// @Router       /file/preview/raw [get]
+func (h *FileHandler) PreviewFileRawByFileID(c *gin.Context) {
+	if _, ok := getCurrentUserID(c); !ok {
+		return
+	}
+
+	var req previewFileRawQuery
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.Error(appErrors.NewValidationError("invalid query parameters").WithDetails(err.Error()))
+		return
+	}
+
+	file, err := h.dataService.GetFileByID(c.Request.Context(), req.ID)
+	if err != nil {
+		c.Error(appErrors.NewNotFoundError("file not found").WithDetails(err.Error()))
+		return
+	}
+
+	// 只有白名单里的图片 / PDF 才能内联返回（浏览器直接渲染），
+	// 其它格式走 /file/preview 的 JSON 预览。
+	format := strings.TrimSpace(strings.ToLower(strings.TrimPrefix(strings.TrimSpace(file.Format), ".")))
+	if format == "" {
+		format = strings.ToLower(strings.TrimPrefix(filepath.Ext(file.Path), "."))
+	}
+	_, contentType, ok := interfaces.FilePreviewMediaForFormat(format)
+	if !ok {
+		c.Error(appErrors.NewValidationError("file format is not previewable inline").WithDetails(format))
+		return
+	}
+
+	baseDir := ""
+	if h.cfg != nil && h.cfg.Storage != nil {
+		baseDir = strings.TrimSpace(h.cfg.Storage.BaseDir)
+	}
+	if baseDir == "" {
+		c.Error(appErrors.NewInternalServerError("storage base dir is not configured"))
+		return
+	}
+	filePath := strings.TrimSpace(file.Path)
+	if filePath == "" {
+		c.Error(appErrors.NewValidationError("file path is empty"))
+		return
+	}
+	if !filepath.IsAbs(filePath) {
+		filePath = filepath.Join(baseDir, filePath)
+	}
+	resolvedPath, err := utils.SafePathUnderBase(baseDir, filePath)
+	if err != nil {
+		c.Error(appErrors.NewValidationError("invalid file path").WithDetails(err.Error()))
+		return
+	}
+
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		if stderrs.Is(err, os.ErrNotExist) {
+			c.Error(appErrors.NewNotFoundError("file not found").WithDetails(err.Error()))
+			return
+		}
+		c.Error(appErrors.NewInternalServerError("failed to access file").WithDetails(err.Error()))
+		return
+	}
+	if info.IsDir() {
+		c.Error(appErrors.NewValidationError("path is a directory"))
+		return
+	}
+
+	disposition := mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(resolvedPath)})
+	if disposition == "" {
+		disposition = "inline"
+	}
+	c.Header("Content-Type", contentType)
+	c.Header("Content-Disposition", disposition)
+	// 只信任白名单 MIME，禁止浏览器嗅探成其它可执行类型。
+	c.Header("X-Content-Type-Options", "nosniff")
+	// 文件内容可能被覆盖，只做短缓存，避免切标签/刷新时重复读大文件。
+	c.Header("Cache-Control", "private, max-age=60")
+	c.File(resolvedPath)
 }
 
 type createDirRequest struct {

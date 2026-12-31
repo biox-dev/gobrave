@@ -897,6 +897,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/agent/session/children": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "按 parent_session_id 返回本会话派生的子 Agent 会话摘要（ID / 标题 /\n模型 / 当前轮次状态，按创建时间升序）。标题生成会话是内部实现细节，\n不会出现在结果中。供会话结果面板的「子 Agent」分区展示；点击条目后\n前端用既有的 /agent/session/get 与会话订阅接口打开子会话详情。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Agent"
+                ],
+                "summary": "获取会话的子会话（子 Agent）列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "父会话 ID",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/service.SessionChildSummary"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
         "/agent/session/container-template": {
             "post": {
                 "security": [
@@ -1287,7 +1348,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "返回当前激活项目下的所有会话（不限定发起人），带 username；按 updated_at 倒序，支持 keyword 标题/用户名搜索",
+                "description": "默认返回当前激活项目下的顶层会话（不限定发起人），带 username；按 updated_at 倒序，\n支持 keyword 标题/用户名搜索；传 parent_session_id 时只返回该会话派生的子会话（子 Agent）",
                 "consumes": [
                     "application/json"
                 ],
@@ -1297,7 +1358,7 @@ const docTemplate = `{
                 "tags": [
                     "Agent"
                 ],
-                "summary": "分页查询当前项目下的所有会话",
+                "summary": "分页查询当前项目下的会话",
                 "parameters": [
                     {
                         "description": "分页请求参数",
@@ -8852,7 +8913,7 @@ const docTemplate = `{
                         "Bearer": []
                     }
                 ],
-                "description": "根据 go_file 主键 ID 查找文件 path，优先用 go_file.format（为空时回退到 path 后缀）确定格式并返回可直接渲染的预览内容：\n表格（csv/tsv，xlsx 转 TSV）返回分隔文本由前端解析，fasta/gff 等返回原始文本，\ngz/rds 等二进制格式返回不能预览的提示；path 为目录时返回目录树（kind=tree，tree 字段）供前端渲染文件树。",
+                "description": "根据 go_file 主键 ID 查找文件 path，优先用 go_file.format（为空时回退到 path 后缀）确定格式并返回可直接渲染的预览内容：\n表格（csv/tsv，xlsx 转 TSV）返回分隔文本由前端解析，fasta/gff 等返回原始文本，\ngz/rds 等二进制格式返回不能预览的提示；path 为目录时返回目录树（kind=tree，tree 字段）供前端渲染文件树；\n图片（png/jpg/jpeg/gif/bmp/webp/avif/ico/tif/tiff）与 pdf 返回 kind=image/pdf，原始字节由 /file/preview/raw 提供。",
                 "produces": [
                     "application/json"
                 ],
@@ -8880,6 +8941,64 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/interfaces.FilePreviewResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                }
+            }
+        },
+        "/file/preview/raw": {
+            "get": {
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ],
+                "description": "当 go_file.format 为图片（png/jpg/jpeg/gif/bmp/webp/avif/ico/tif/tiff）或 pdf 时，\n返回带 Content-Type 与 inline Content-Disposition 的原始字节流，供前端 \u003cimg\u003e / \u003ciframe\u003e 直接渲染。\n其它格式一律拒绝，避免把 HTML/脚本等可执行内容以同源方式回传。",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "文件"
+                ],
+                "summary": "根据文件ID读取原始文件流（图片 / PDF 内联预览）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "文件主键 ID",
+                        "name": "id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "文件流（图片或 PDF）",
+                        "schema": {
+                            "type": "file"
                         }
                     },
                     "400": {
@@ -15673,6 +15792,10 @@ const docTemplate = `{
                     "type": "integer",
                     "maximum": 1000,
                     "minimum": 1
+                },
+                "parent_session_id": {
+                    "description": "ParentSessionID 非空时只返回该会话派生的子会话（子 Agent）：会话结果面板的\n「子智能体」分区复用会话列表时传入；为空表示项目下的顶层会话。",
+                    "type": "string"
                 }
             }
         },
@@ -15950,20 +16073,24 @@ const docTemplate = `{
                 "table",
                 "text",
                 "binary",
-                "tree"
+                "tree",
+                "image",
+                "pdf"
             ],
             "x-enum-varnames": [
                 "FilePreviewKindTable",
                 "FilePreviewKindText",
                 "FilePreviewKindBinary",
-                "FilePreviewKindTree"
+                "FilePreviewKindTree",
+                "FilePreviewKindImage",
+                "FilePreviewKindPDF"
             ]
         },
         "interfaces.FilePreviewResult": {
             "type": "object",
             "properties": {
                 "content": {
-                    "description": "Content is the preview payload. Empty for binary files.",
+                    "description": "Content is the preview payload. Empty for binary files and media\n(image / pdf) previews.",
                     "type": "string"
                 },
                 "delimiter": {
@@ -15995,6 +16122,10 @@ const docTemplate = `{
                 },
                 "message": {
                     "description": "Message is a human readable note (e.g. why a binary cannot be previewed).",
+                    "type": "string"
+                },
+                "mime": {
+                    "description": "Mime is the content type of an inline media preview (Kind == image/pdf).",
                     "type": "string"
                 },
                 "next_offset": {
@@ -16179,6 +16310,35 @@ const docTemplate = `{
                 }
             }
         },
+        "service.SessionChildSummary": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "parent_session_id": {
+                    "type": "string",
+                    "example": "0"
+                },
+                "provider": {
+                    "description": "Provider / Model 是子 Agent 执行时写入的溯源信息（可为空）。",
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "service.SessionDetail": {
             "type": "object",
             "properties": {
@@ -16250,7 +16410,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "resources": {
-                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan）。\n\n由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
+                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan / agent）。\n\n由 Agent 内置工具在创建对应资源成功后追加；agent 类型对应本会话派生的子 Agent\n会话（agent 工具），UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/types.SessionResourceType"
@@ -18411,7 +18571,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "resources": {
-                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan）。\n\n由 Agent 内置工具在创建对应资源成功后追加；UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
+                    "description": "Resources 是当前会话产出过的资源类型列表（script / workflow / analysis_node /\nanalysis / project_report / plan / agent）。\n\n由 Agent 内置工具在创建对应资源成功后追加；agent 类型对应本会话派生的子 Agent\n会话（agent 工具），UI 手动创建的资源不写入。\n前端会话结果面板据此决定展示哪些分区（每种类型最多出现一次）。",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/types.SessionResourceType"
@@ -18442,7 +18602,8 @@ const docTemplate = `{
                 "analysis",
                 "project_report",
                 "plan",
-                "file"
+                "file",
+                "agent"
             ],
             "x-enum-varnames": [
                 "SessionResourceTypeScript",
@@ -18451,7 +18612,8 @@ const docTemplate = `{
                 "SessionResourceTypeAnalysis",
                 "SessionResourceTypeProjectReport",
                 "SessionResourceTypePlan",
-                "SessionResourceTypeFile"
+                "SessionResourceTypeFile",
+                "SessionResourceTypeAgent"
             ]
         },
         "types.SessionUser": {

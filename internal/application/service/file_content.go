@@ -41,14 +41,15 @@ const (
 )
 
 // binaryPreviewFormats are formats that cannot be rendered as text in the UI.
+// Images and PDF are handled as inline media previews (see
+// interfaces.FilePreviewMediaForFormat) before this table is consulted.
 var binaryPreviewFormats = map[string]bool{
 	"gz": true, "bgz": true, "bz2": true, "xz": true, "zip": true, "tar": true,
 	"tgz": true, "7z": true, "rar": true, "zst": true,
 	"rds": true, "rdata": true, "rda": true,
 	"bam": true, "bai": true, "cram": true, "crai": true, "bcf": true, "tbi": true, "csi": true,
-	"pdf": true, "png": true, "jpg": true, "jpeg": true, "gif": true, "bmp": true,
-	"webp": true, "tif": true, "tiff": true, "ico": true, "svgz": true,
-	"doc": true, "docx": true, "ppt": true, "pptx": true, "xls": true, "xlsb": true,
+	"svgz": true,
+	"doc":  true, "docx": true, "ppt": true, "pptx": true, "xls": true, "xlsb": true,
 	"ods": true, "h5": true, "hdf5": true, "he5": true,
 	"feather": true, "parquet": true, "arrow": true, "npz": true, "npy": true,
 	"pkl": true, "pickle": true, "joblib": true, "db": true, "sqlite": true, "sqlite3": true,
@@ -59,17 +60,16 @@ var binaryPreviewFormats = map[string]bool{
 const (
 	binaryPreviewMessage = "该文件为二进制格式，暂不支持在线预览"
 	imagePreviewMessage  = "图片文件，无法以文本展示；file_path 可直接交给容器命令或其它工具处理。"
+	pdfPreviewMessage    = "PDF 文件，无法以文本展示；file_path 可直接交给容器命令或其它工具处理。"
 )
 
-// binaryContentMessage returns a message explaining why a format cannot be
-// rendered as text. Images get a more specific hint.
-func binaryContentMessage(format string) string {
-	switch format {
-	case "png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff", "ico", "svgz":
-		return imagePreviewMessage
-	default:
-		return binaryPreviewMessage
+// mediaPreviewMessage explains that an image/PDF preview carries no text
+// content for text-only consumers (the Agent get_file tool).
+func mediaPreviewMessage(kind interfaces.FilePreviewKind) string {
+	if kind == interfaces.FilePreviewKindPDF {
+		return pdfPreviewMessage
 	}
+	return imagePreviewMessage
 }
 
 type fileContentService struct {
@@ -133,12 +133,24 @@ func (s *fileContentService) ReadFileContent(ctx context.Context, in interfaces.
 		return s.readDelimitedContent(resolvedPath, normalizedFormat, '\t', offset, in.Limit, maxBytes)
 	}
 
+	// Images and PDF are served as raw bytes by the preview API and rendered
+	// inline by the UI (Content stays empty).
+	if kind, mime, ok := interfaces.FilePreviewMediaForFormat(normalizedFormat); ok {
+		return &interfaces.FilePreviewResult{
+			FilePath: resolvedPath,
+			Format:   normalizedFormat,
+			Kind:     kind,
+			Mime:     mime,
+			Message:  mediaPreviewMessage(kind),
+		}, nil
+	}
+
 	if binaryPreviewFormats[normalizedFormat] {
 		return &interfaces.FilePreviewResult{
 			FilePath: resolvedPath,
 			Format:   normalizedFormat,
 			Kind:     interfaces.FilePreviewKindBinary,
-			Message:  binaryContentMessage(normalizedFormat),
+			Message:  binaryPreviewMessage,
 		}, nil
 	}
 
@@ -153,7 +165,7 @@ func (s *fileContentService) ReadFileContent(ctx context.Context, in interfaces.
 			FilePath: resolvedPath,
 			Format:   normalizedFormat,
 			Kind:     interfaces.FilePreviewKindBinary,
-			Message:  binaryContentMessage(normalizedFormat),
+			Message:  binaryPreviewMessage,
 		}, nil
 	}
 

@@ -176,6 +176,8 @@ func RegisterFileRoutes(r *gin.RouterGroup, handler *handler.FileHandler) {
 	r.GET("/file/list-session-dir", handler.ListSessionDir)
 	// 文件预览：表格返回分隔文本、文本文件返回原文、二进制返回不可预览提示。
 	r.GET("/file/preview", handler.PreviewFileByFileID)
+	// 图片 / PDF 内联预览的原始字节流（仅白名单格式）。
+	r.GET("/file/preview/raw", handler.PreviewFileRawByFileID)
 	r.GET("/file/search", handler.Search)
 	r.GET("/file/download", handler.Download)
 	r.POST("/file/upload", handler.Upload)
